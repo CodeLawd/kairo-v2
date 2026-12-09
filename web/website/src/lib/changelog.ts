@@ -30,6 +30,24 @@ export type ChangelogEntry = {
 
 export const changelog: ChangelogEntry[] = [
   {
+    version: '2.2.0',
+    date: '2026-12-09',
+    title: 'Remote control from Bitfocus Companion',
+    notes: [
+      'Control Kairo from a Stream Deck through Bitfocus Companion: Next, Previous, Clear all, clear one layer, and play or pause live video. Buttons light up with what is on air.',
+      'Turn it on in Settings › Remote Control and pair a device with one Allow click. Kairo is found on the network automatically, and the connection is encrypted.',
+      'Next and Previous step whatever is on air: scripture or a lyric wins over a live slide deck. A clicker’s Page Down and Page Up do the same.',
+      'Audio settings can listen to one channel of a multi-channel input, such as a Dante or audio-interface channel, instead of mixing them all.',
+      'The Prompter can now go to stage displays as well as audience screens.',
+      'The Engage page has a tidier Q&A and Polls header.',
+    ],
+    highlights: [
+      { icon: 'operator', title: 'Stream Deck control', body: 'Pair Bitfocus Companion in Settings › Remote Control and run Next, Previous and Clear from your Stream Deck.' },
+      { icon: 'tip', title: 'Pick an input channel', body: 'In Audio settings, choose which channel of a multi-channel input Kairo listens to.' },
+      { icon: 'screens', title: 'Prompter on any screen', body: 'Send the Prompter to a stage display or an audience screen.' },
+    ],
+  },
+  {
     version: '2.1.2',
     date: '2026-11-28',
     title: 'Imagine finds your key after you sign in',
