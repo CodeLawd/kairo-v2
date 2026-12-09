@@ -1,0 +1,119 @@
+{
+  "name": "@proautomate/server",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Kairo cloud API — accounts, orgs, entitlements, config sync.",
+  "scripts": {
+    "build": "nest build --path tsconfig.build.json",
+    "start": "node dist/server/src/main.js",
+    "start:dev": "node scripts/dev.mjs",
+    "start:debug": "node scripts/dev.mjs --debug",
+    "lint": "eslint \"src/**/*.ts\"",
+    "test": "NODE_OPTIONS=--experimental-vm-modules jest",
+    "test:watch": "NODE_OPTIONS=--experimental-vm-modules jest --watch",
+    "test:e2e": "NODE_OPTIONS=--experimental-vm-modules jest --config ./test/jest-e2e.json --runInBand",
+    "cf:audience:dev": "wrangler dev --config wrangler.audience.local.jsonc --local",
+    "cf:dev": "wrangler dev",
+    "cf:deploy": "wrangler deploy",
+    "cf:check": "tsc --noEmit -p tsconfig.cloudflare.json",
+    "cf:dry-run": "wrangler deploy --dry-run --outdir .wrangler/dry-run"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^0.97.1",
+    "@nestjs/common": "^12.6.0",
+    "@nestjs/config": "^12.1.1",
+    "@nestjs/core": "^12.6.0",
+    "@nestjs/jwt": "^12.0.5",
+    "@nestjs/mongoose": "^12.0.1",
+    "@nestjs/passport": "^12.0.2",
+    "@nestjs/platform-node": "^12.6.0",
+    "@nestjs/throttler": "^6.8.0",
+    "@react-email/components": "^1.0.12",
+    "@react-email/render": "^2.1.0",
+    "argon2": "^0.41.1",
+    "class-transformer": "^0.5.1",
+    "class-validator": "^0.14.1",
+    "cookie-parser": "^1.4.7",
+    "dotenv": "^17.4.2",
+    "helmet": "^8.0.0",
+    "mongoose": "^8.9.5",
+    "passport": "^0.7.0",
+    "passport-google-oauth20": "^2.0.0",
+    "passport-jwt": "^4.0.1",
+    "react": "^19.2.8",
+    "react-dom": "^19.2.8",
+    "react-email": "^6.9.3",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.1",
+    "tailwindcss": "^4.3.3"
+  },
+  "devDependencies": {
+    "@cloudflare/containers": "^0.3.7",
+    "@cloudflare/workers-types": "^5.20261024.1",
+    "@nestjs/cli": "^12.0.15",
+    "@nestjs/schematics": "^10.2.3",
+    "@nestjs/testing": "^12.6.0",
+    "@types/cookie-parser": "^1.4.8",
+    "@types/jest": "^30.0.0",
+    "@types/node": "^20.17.6",
+    "@types/passport-google-oauth20": "^2.0.16",
+    "@types/passport-jwt": "^4.0.1",
+    "@types/react": "^19.2.18",
+    "@types/react-dom": "^19.2.5",
+    "@types/supertest": "^6.0.2",
+    "jest": "^30.5.2",
+    "mongodb-memory-server": "^10.4.3",
+    "supertest": "^7.0.0",
+    "ts-jest": "^29.4.15",
+    "ts-loader": "^9.5.1",
+    "tsconfig-paths": "^4.2.0",
+    "typescript": "^5.6.3",
+    "wrangler": "^4.152.0"
+  },
+  "jest": {
+    "moduleFileExtensions": [
+      "js",
+      "json",
+      "ts",
+      "tsx"
+    ],
+    "extensionsToTreatAsEsm": [
+      ".ts",
+      ".tsx"
+    ],
+    "setupFiles": [
+      "<rootDir>/../test/jest-esm-setup.ts"
+    ],
+    "rootDir": "src",
+    "testRegex": ".*\\.spec\\.ts$",
+    "transform": {
+      "^.+\\.(t|j)sx?$": [
+        "ts-jest",
+        {
+          "useESM": true,
+          "tsconfig": {
+            "module": "ES2022",
+            "moduleResolution": "bundler"
+          },
+          "diagnostics": {
+            "exclude": [
+              "**/components/email/**"
+            ]
+          }
+        }
+      ]
+    },
+    "moduleNameMapper": {
+      "^@contracts/(.*)$": "<rootDir>/../../src/lib/cloud/$1",
+      "^@/(.*)$": "<rootDir>/$1",
+      "^(\\.{1,2}/.*)\\.js$": "$1"
+    },
+    "testEnvironment": "node"
+  },
+  "packageManager": "bun@1.4.2",
+  "trustedDependencies": [
+    "argon2",
+    "esbuild",
+    "workerd"
+  ]
+}
