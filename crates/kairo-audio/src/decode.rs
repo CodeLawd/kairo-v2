@@ -279,7 +279,8 @@ fn to_stereo(frame: &ff::frame::Audio) -> Result<Vec<f32>, String> {
         Sample::I16(_) => 2,
         Sample::I32(_) | Sample::F32(_) => 4,
         Sample::I64(_) | Sample::F64(_) => 8,
-        Sample::None => return Err("no sample format".into()),
+        // None, and DSD (a one-bit bitstream) when built against FFmpeg 9.1.
+        _ => return Err("unsupported sample format".into()),
     };
     let value = |bytes: &[u8]| -> f32 {
         match format {
@@ -294,7 +295,7 @@ fn to_stereo(frame: &ff::frame::Audio) -> Result<Vec<f32>, String> {
             }
             Sample::F32(_) => f32::from_ne_bytes(bytes[..4].try_into().unwrap_or([0; 4])),
             Sample::F64(_) => f64::from_ne_bytes(bytes[..8].try_into().unwrap_or([0; 8])) as f32,
-            Sample::None => 0.0,
+            _ => 0.0,
         }
     };
     let sample = |i: usize, c: usize| -> f32 {
