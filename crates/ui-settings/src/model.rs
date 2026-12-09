@@ -29,6 +29,8 @@ pub enum Section {
     Scripture,
     /// Input device and levels.
     Audio,
+    /// Remote control (Bitfocus Companion and other apps) and pairing.
+    Companion,
     /// Licence and devices.
     ApiKeys,
     /// Keyboard shortcuts.
@@ -45,6 +47,7 @@ impl Section {
             Section::Overlay => "overlay",
             Section::Scripture => "scripture",
             Section::Audio => "audio",
+            Section::Companion => "companion",
             Section::ApiKeys => "apikeys",
             Section::Shortcuts => "shortcuts",
             Section::Account => "account",
@@ -63,6 +66,7 @@ impl Section {
             Section::Overlay => "Verses on screen",
             Section::Scripture => "Scripture",
             Section::Audio => "Audio",
+            Section::Companion => "Remote Control",
             Section::ApiKeys => "Licence & Devices",
             Section::Shortcuts => "Keyboard Shortcuts",
             Section::Account => "Account",
@@ -76,6 +80,7 @@ impl Section {
             Section::Overlay => "Translation & verse numbers",
             Section::Scripture => "Detection & display",
             Section::Audio => "Input device & levels",
+            Section::Companion => "Bitfocus Companion, Stream Deck & pairing",
             Section::ApiKeys => "Activation and managed cloud services",
             Section::Shortcuts => "Commands & key bindings",
             Section::Account => "Sign in, team sync & setup",
@@ -89,6 +94,7 @@ impl Section {
             Section::Overlay => KairoIcon::MonitorPlay,
             Section::Scripture => KairoIcon::BookOpen,
             Section::Audio => KairoIcon::Mic,
+            Section::Companion => KairoIcon::Radio,
             Section::ApiKeys => KairoIcon::Key,
             Section::Account => KairoIcon::CircleUser,
         }
@@ -96,11 +102,12 @@ impl Section {
 }
 
 /// `SECTION_NAV`, in sidebar order.
-pub const SECTIONS: [Section; 7] = [
+pub const SECTIONS: [Section; 8] = [
     Section::General,
     Section::Overlay,
     Section::Scripture,
     Section::Audio,
+    Section::Companion,
     Section::ApiKeys,
     Section::Shortcuts,
     Section::Account,

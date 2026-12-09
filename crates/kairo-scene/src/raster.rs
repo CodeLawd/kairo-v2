@@ -5,7 +5,9 @@
 use crate::color::Rgba;
 use crate::fit;
 use crate::glyphs::{GlyphMask, SUBPIXELS};
-use crate::scene::{BoxKind, Decoration, Fit, Shadow, SlideScene, TextBox, Vertical};
+use crate::scene::{
+    BoxKind, Decoration, Fit, Rect as SceneRect, Shadow, SlideScene, TextBox, Vertical,
+};
 use crate::typeset::{Shaped, ShapedLine, Typesetter, with_typesetter};
 use std::sync::Arc;
 use std::time::Instant;
@@ -45,6 +47,10 @@ pub struct BoxLayout {
     pub size: f32,
     /// Each rendered line's text.
     pub lines: Vec<String>,
+    /// Positioned content bounds for each visible line in frame coordinates.
+    pub line_bounds: Vec<SceneRect>,
+    /// The shaped content still exceeds the available space after fitting.
+    pub overflows: bool,
 }
 
 /// The font size and line breaks of every box, without drawing.
@@ -55,9 +61,26 @@ pub fn analyse(scene: &SlideScene) -> Vec<BoxLayout> {
             .iter()
             .map(|b| {
                 let (size, shaped) = layout_box(ts, b, false);
+                let (width, height) = content_size(b);
+                let (x, y) = text_origin(b, shaped.height);
+                let line_bounds = shaped
+                    .lines
+                    .iter()
+                    .filter(|line| !line.text.is_empty())
+                    .map(|line| SceneRect {
+                        x: x + line.x,
+                        y: y + line.top,
+                        width: line.advance,
+                        height: line.height,
+                    })
+                    .collect();
+                let overflows = shaped.height.round() > height.round() + 1.0
+                    || shaped.width.round() > width.round() + 1.0;
                 BoxLayout {
                     kind: b.kind,
                     size,
+                    line_bounds,
+                    overflows,
                     lines: shaped.lines.into_iter().map(|l| l.text).collect(),
                 }
             })
@@ -180,9 +203,9 @@ struct Placed<'a> {
     region: Bounds,
 }
 
-fn place(b: &TextBox, size: f32, shaped: Shaped, bounds: Bounds) -> Placed<'_> {
+fn text_origin(b: &TextBox, height: f32) -> (f32, f32) {
     let (_, content_h) = content_size(b);
-    let free = content_h - shaped.height;
+    let free = content_h - height;
     let auto_fit = matches!(b.size, Fit::Auto { .. });
     // A fixed-size verse overflows from the top padding (`.pa-verse` shrinks
     // to the box and its text spills downward). The reference is a plain
@@ -198,7 +221,12 @@ fn place(b: &TextBox, size: f32, shaped: Shaped, bounds: Bounds) -> Placed<'_> {
         Vertical::Bottom => free,
         Vertical::Middle => free / 2.0,
     };
-    let origin = (b.rect.x + b.padding, b.rect.y + b.padding + shift);
+    (b.rect.x + b.padding, b.rect.y + b.padding + shift)
+}
+
+fn place(b: &TextBox, size: f32, shaped: Shaped, bounds: Bounds) -> Placed<'_> {
+    let auto_fit = matches!(b.size, Fit::Auto { .. });
+    let origin = text_origin(b, shaped.height);
     let mut region = bounds;
     if b.backdrop.is_none_or(|c| c.a == 0) {
         region = (bounds.0, bounds.1, 0, 0);

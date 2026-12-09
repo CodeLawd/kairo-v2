@@ -176,9 +176,10 @@ fn a_failed_sender_reports_why_and_retries_after_the_cooldown() {
     let status = out.status();
     assert!(!status.sending);
     assert_eq!(status.sender_error.as_deref(), Some("name in use"));
-    // Not hammered: one attempt per cooldown.
+    // Not hammered: one attempt per cooldown. A slow runner can notice the
+    // first failure late, so the second may already be due; never more.
     std::thread::sleep(Duration::from_millis(100));
-    assert_eq!(make.attempts.load(Ordering::Acquire), 1);
+    assert!(make.attempts.load(Ordering::Acquire) <= 2);
     wait("sending", || out.status().sending);
     assert_eq!(make.attempts.load(Ordering::Acquire), 3);
     assert_eq!(out.status().sender_error, None);

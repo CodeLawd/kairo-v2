@@ -190,6 +190,8 @@ pub struct ShapedLine {
     pub glyphs: Vec<PlacedGlyph>,
     pub x: f32,
     pub baseline: f32,
+    pub top: f32,
+    pub height: f32,
     pub advance: f32,
     pub decoration: DecorationMetrics,
 }
@@ -314,6 +316,7 @@ impl Typesetter {
             },
         );
         let top = out.height;
+        let mut line_top = top;
         for line in layout.lines() {
             let range = line.text_range();
             let start = range.start.saturating_sub(prefix.len());
@@ -328,6 +331,8 @@ impl Typesetter {
                 glyphs: Vec::new(),
                 x: metrics.offset,
                 baseline: top + metrics.baseline,
+                top: line_top,
+                height: metrics.line_height,
                 advance: metrics.advance - metrics.trailing_whitespace,
                 decoration: DecorationMetrics::default(),
             };
@@ -367,6 +372,7 @@ impl Typesetter {
                         }));
                 }
             }
+            line_top += metrics.line_height;
             out.lines.push(shaped);
         }
         out.height += layout.height();

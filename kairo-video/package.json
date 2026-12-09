@@ -1,0 +1,31 @@
+{
+  "name": "kairo-video",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "studio": "remotion studio src/index.ts",
+    "voiceover": "node --env-file-if-exists=../.env scripts/voiceover.ts",
+    "music": "node scripts/music.ts",
+    "stills": "node scripts/stills.ts",
+    "render": "remotion render src/index.ts KairoWide out/kairo-launch-16x9.mp4 --concurrency=2 && remotion render src/index.ts KairoTall out/kairo-launch-9x16.mp4 --concurrency=2 && node scripts/master.ts",
+    "web": "node scripts/web.ts",
+    "typecheck": "tsc --noEmit",
+    "foley": "node --env-file-if-exists=../.env scripts/foley.ts"
+  },
+  "dependencies": {
+    "@remotion/bundler": "4.0.548",
+    "@remotion/cli": "4.0.548",
+    "@remotion/google-fonts": "4.0.548",
+    "@remotion/media": "4.0.548",
+    "@remotion/renderer": "4.0.548",
+    "@remotion/transitions": "4.0.548",
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
+    "remotion": "4.0.548"
+  },
+  "devDependencies": {
+    "@types/node": "24.10.1",
+    "@types/react": "19.3.3",
+    "typescript": "5.9.3"
+  }
+}

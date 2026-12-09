@@ -72,8 +72,8 @@ pub enum Request {
     Status,
 }
 
-/// A screen the prompter can be sent to: an audience screen or a stage
-/// display in Teleprompter mode.
+/// A screen the prompter can be sent to: an audience output (screen, NDI,
+/// Syphon or video card) or a stage display in any mode.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Target {
     pub id: String,

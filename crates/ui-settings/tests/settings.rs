@@ -28,8 +28,8 @@ use serde_json::{Value, json};
 use ui_account::{Account, AccountBackend, OnboardingWrite};
 use ui_settings::panes::ids as pane_ids;
 use ui_settings::{
-    BackendEvent, InputDevice, MeterEvent, MeterHandle, Reply, Section, SettingsBackend,
-    SettingsEvent, SettingsWindow, UpdateAction, ids,
+    BackendEvent, CompanionClient, CompanionPairing, CompanionStatus, InputDevice, MeterEvent,
+    MeterHandle, Reply, Section, SettingsBackend, SettingsEvent, SettingsWindow, UpdateAction, ids,
 };
 
 fn ready<T: Send + 'static>(value: T) -> Reply<T> {
@@ -46,11 +46,13 @@ fn defaults() -> AppSettings {
 struct Calls {
     sets: Vec<(&'static str, Value)>,
     meters: Vec<String>,
+    channels: Vec<u16>,
     tests: usize,
     updates: Vec<UpdateAction>,
     downloads: Vec<String>,
     resets: usize,
     resyncs: usize,
+    companion: Vec<String>,
 }
 
 struct Fake {
@@ -65,6 +67,7 @@ struct Fake {
     workspace: Mutex<(WorkspaceInfo, MediaFolderMigration)>,
     download: Mutex<Result<LocalBiblePackStatus, String>>,
     events: Mutex<Vec<UnboundedSender<BackendEvent>>>,
+    companion: Mutex<CompanionStatus>,
 }
 
 /// Counts live meters: dropping the handle stops capture.
@@ -84,6 +87,7 @@ fn device(id: &str, label: &str, default: bool) -> InputDevice {
             is_default: default,
         },
         kind: "External".into(),
+        channels: 2,
     }
 }
 
@@ -129,6 +133,7 @@ impl Default for Fake {
             )),
             download: Mutex::new(Ok(pack_status("NKJV", true))),
             events: Mutex::default(),
+            companion: Mutex::default(),
         }
     }
 }
@@ -160,8 +165,10 @@ impl SettingsBackend for Fake {
     fn start_meter(
         &self,
         device_id: String,
+        channel: u16,
     ) -> Reply<Result<(MeterHandle, UnboundedReceiver<MeterEvent>), String>> {
         self.calls.lock().unwrap().meters.push(device_id);
+        self.calls.lock().unwrap().channels.push(channel);
         if let Some(error) = self.meter_error.lock().unwrap().clone() {
             return ready(Err(error));
         }
@@ -170,6 +177,52 @@ impl SettingsBackend for Fake {
         *self.meter_alive.lock().unwrap() += 1;
         let alive = Alive(self.meter_alive.clone());
         ready(Ok((MeterHandle(Box::new(alive)), rx)))
+    }
+    fn companion(&self) -> CompanionStatus {
+        self.companion.lock().unwrap().clone()
+    }
+    fn companion_set(&self, enabled: bool, port: u16) -> Reply<Result<(), String>> {
+        self.calls
+            .lock()
+            .unwrap()
+            .companion
+            .push(format!("set {enabled} {port}"));
+        let mut status = self.companion.lock().unwrap();
+        status.enabled = enabled;
+        status.running = enabled;
+        ready(Ok(()))
+    }
+    fn companion_pairing(&self, open: bool) {
+        self.calls
+            .lock()
+            .unwrap()
+            .companion
+            .push(format!("pairing {open}"));
+        self.companion.lock().unwrap().pairing = if open {
+            CompanionPairing::Open { seconds_left: 120 }
+        } else {
+            CompanionPairing::Closed
+        };
+    }
+    fn companion_answer(&self, allow: bool) {
+        self.calls
+            .lock()
+            .unwrap()
+            .companion
+            .push(format!("answer {allow}"));
+        self.companion.lock().unwrap().pairing = CompanionPairing::Closed;
+    }
+    fn companion_revoke(&self, id: String) {
+        self.calls
+            .lock()
+            .unwrap()
+            .companion
+            .push(format!("revoke {id}"));
+        self.companion
+            .lock()
+            .unwrap()
+            .clients
+            .retain(|c| c.id != id);
     }
     fn send_test(&self) -> Reply<Result<bool, String>> {
         self.calls.lock().unwrap().tests += 1;
@@ -686,6 +739,109 @@ fn the_meter_runs_only_while_audio_is_open(cx: &mut TestAppContext) {
     // Leaving the pane stops capture.
     click(cx, &opened, ids::nav("general"));
     assert_eq!(*opened.fake.meter_alive.lock().unwrap(), 0);
+}
+
+#[gpui_kit::test]
+fn a_many_channel_input_offers_a_channel_and_meters_it(cx: &mut TestAppContext) {
+    let dante = InputDevice {
+        channels: 64,
+        ..device("dvs", "Dante Virtual Soundcard", false)
+    };
+    let fake = Fake {
+        inputs: Mutex::new(vec![device("default", "System Default", true), dante]),
+        ..Fake::default()
+    };
+    let opened = open_with(cx, fake, Some(Section::Audio), signed_in());
+    // A stereo input has nothing to pick.
+    assert!(!shows(cx, &opened, pane_ids::audio::CHANNEL));
+
+    click(cx, &opened, pane_ids::audio::input(1));
+    assert!(shows(cx, &opened, pane_ids::audio::CHANNEL));
+    opened.view.update(cx, |v, cx| v.pick_channel(5, cx));
+    draw(cx, &opened);
+    assert_eq!(opened.fake.calls.lock().unwrap().channels, vec![0, 0, 5]);
+
+    click(cx, &opened, ids::save("audio"));
+    let saved = sets(&opened, "audio");
+    assert_eq!(saved[0]["deviceId"], "dvs");
+    assert_eq!(saved[0]["channel"], 5);
+
+    // Another input listens to all its channels again.
+    click(cx, &opened, pane_ids::audio::input(0));
+    assert_eq!(opened.fake.calls.lock().unwrap().channels, vec![0, 0, 5, 0]);
+    assert!(!shows(cx, &opened, pane_ids::audio::CHANNEL));
+}
+
+#[gpui_kit::test]
+fn companion_pairs_through_the_window_and_revokes(cx: &mut TestAppContext) {
+    let fake = Fake {
+        companion: Mutex::new(CompanionStatus {
+            port: 47800,
+            name: "Booth Mac".into(),
+            ..CompanionStatus::default()
+        }),
+        ..Fake::default()
+    };
+    let opened = open_with(cx, fake, Some(Section::Companion), signed_in());
+    let c = pane_ids::companion::ENABLED;
+    assert!(shows(cx, &opened, c));
+    assert!(!shows(cx, &opened, pane_ids::companion::PAIR));
+
+    click(cx, &opened, c);
+    assert_eq!(
+        opened.fake.calls.lock().unwrap().companion,
+        vec!["set true 47800"]
+    );
+    assert!(shows(cx, &opened, pane_ids::companion::ADDRESS));
+
+    click(cx, &opened, pane_ids::companion::PAIR);
+    assert!(shows(cx, &opened, pane_ids::companion::CANCEL_PAIR));
+
+    // A device asks: the prompt names it and its address.
+    opened.fake.companion.lock().unwrap().pairing = CompanionPairing::Asking {
+        name: "Booth Companion".into(),
+        ip: "192.168.1.20".into(),
+    };
+    for tx in opened.fake.events.lock().unwrap().iter() {
+        tx.unbounded_send(BackendEvent::Companion).unwrap();
+    }
+    draw(cx, &opened);
+    assert!(shows(cx, &opened, pane_ids::companion::PROMPT));
+    click(cx, &opened, pane_ids::companion::ALLOW);
+    opened
+        .fake
+        .companion
+        .lock()
+        .unwrap()
+        .clients
+        .push(CompanionClient {
+            id: "c1".into(),
+            name: "Booth Companion".into(),
+            ip: "192.168.1.20".into(),
+            connected: true,
+        });
+    opened
+        .view
+        .update(cx, |v, cx| v.companion_pairing(false, cx));
+    draw(cx, &opened);
+    click(cx, &opened, pane_ids::companion::revoke(0));
+    assert!(shows(cx, &opened, pane_ids::companion::NO_CLIENTS));
+
+    // Leaving the pane while pairing closes the window.
+    click(cx, &opened, pane_ids::companion::PAIR);
+    click(cx, &opened, ids::nav("general"));
+    assert_eq!(
+        opened.fake.calls.lock().unwrap().companion,
+        vec![
+            "set true 47800",
+            "pairing true",
+            "answer true",
+            "pairing false",
+            "revoke c1",
+            "pairing true",
+            "pairing false"
+        ]
+    );
 }
 
 #[gpui_kit::test]

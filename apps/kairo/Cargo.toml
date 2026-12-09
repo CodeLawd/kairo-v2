@@ -49,6 +49,8 @@ kairo-documents = { path = "../../crates/kairo-documents" }
 kairo-transfer = { path = "../../crates/kairo-transfer" }
 kairo-native-sys = { path = "../../crates/kairo-native-sys" }
 kairo-net = { path = "../../crates/kairo-net" }
+kairo-remote = { path = "../../crates/kairo-remote" }
+sysinfo = { version = "0.37", default-features = false, features = ["system"] }
 serde_json = "1"
 tokio = { version = "1", features = ["rt", "sync", "time", "macros"] }
 
@@ -61,6 +63,7 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["std
 
 [dev-dependencies]
 tempfile = "3"
+gpui-kit = { workspace = true, features = ["test-support"] }
 kairo-output = { path = "../../crates/kairo-output", features = ["fake"] }
 
 [features]

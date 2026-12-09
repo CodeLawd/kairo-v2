@@ -42,6 +42,8 @@ pub mod ids {
     pub const ERROR: &str = "settings-audio-error";
     /// The playback device picker.
     pub const OUTPUT: &str = "settings-audio-output";
+    /// The input channel picker, for inputs with more than two channels.
+    pub const CHANNEL: &str = "settings-audio-channel";
     /// An input row: `settings-audio-input-<index>`.
     pub fn input(index: usize) -> String {
         format!("settings-audio-input-{index}")
@@ -63,6 +65,8 @@ pub struct AudioPane {
     pub error: Option<String>,
     /// The device being metered.
     pub metering: Option<String>,
+    /// The channel being metered (from 1; 0 mixes them all).
+    metering_channel: u16,
     meter: Option<MeterHandle>,
     meter_task: Option<Task<()>>,
     poll: Option<Task<()>>,
@@ -127,13 +131,17 @@ impl SettingsWindow {
         let Some(selected) = self.audio.selected(&self.settings.audio.device_id) else {
             return;
         };
-        if self.audio.metering.as_deref() == Some(selected.as_str()) {
+        let channel = self.settings.audio.channel;
+        if self.audio.metering.as_deref() == Some(selected.as_str())
+            && self.audio.metering_channel == channel
+        {
             return;
         }
         self.stop_meter(cx);
         self.audio.metering = Some(selected.clone());
+        self.audio.metering_channel = channel;
         self.audio.error = None;
-        let request = self.backend.start_meter(selected.clone());
+        let request = self.backend.start_meter(selected.clone(), channel);
         self.audio.meter_task = Some(cx.spawn(async move |this, cx| {
             let (handle, mut events) = match request.await {
                 Ok(started) => started,
@@ -191,7 +199,18 @@ impl SettingsWindow {
 
     /// Picks an input.
     pub fn pick_input(&mut self, id: String, cx: &mut Context<Self>) {
+        // Another device has other channels: listen to them all again.
+        if self.settings.audio.device_id != id {
+            self.settings.audio.channel = 0;
+        }
         self.settings.audio.device_id = id;
+        self.sync_meter(cx);
+        cx.notify();
+    }
+
+    /// Picks the input channel (from 1; 0 mixes them all).
+    pub fn pick_channel(&mut self, channel: u16, cx: &mut Context<Self>) {
+        self.settings.audio.channel = channel;
         self.sync_meter(cx);
         cx.notify();
     }
@@ -208,6 +227,58 @@ impl SettingsWindow {
             .listening
             .then_some(())
             .and(self.audio.metering.as_deref())
+    }
+
+    /// Which channel of a many-channel input (a Dante Virtual Soundcard, a
+    /// desk over USB) Kairo listens to.
+    fn render_channel(&self, channels: u16, cx: &mut Context<Self>) -> AnyElement {
+        let k = *cx.kairo();
+        let saved = self.settings.audio.channel;
+        let name = |c: u16| {
+            if c == 0 {
+                "All channels, mixed".to_owned()
+            } else {
+                format!("Channel {c}")
+            }
+        };
+        let entity = cx.entity();
+        h_flex()
+            .gap_3()
+            .items_center()
+            .px(px(14.))
+            .pt_2()
+            .child(
+                div()
+                    .flex_1()
+                    .text_size(text::SM.size)
+                    .text_color(k.text_primary)
+                    .child("Listen to"),
+            )
+            .child(
+                Button::new(ids::CHANNEL)
+                    .cursor_pointer()
+                    .outline()
+                    .small()
+                    .w(px(180.))
+                    .label(name(if saved <= channels { saved } else { 0 }))
+                    .dropdown_caret(true)
+                    .accessibility_label("Input channel")
+                    .popover_trigger()
+                    .dropdown_menu(move |mut menu, _, _| {
+                        for c in 0..=channels {
+                            let entity = entity.clone();
+                            menu = menu.item(
+                                PopupMenuItem::new(name(c)).checked(c == saved).on_click(
+                                    move |_, _, cx| {
+                                        entity.update(cx, |this, cx| this.pick_channel(c, cx))
+                                    },
+                                ),
+                            );
+                        }
+                        menu
+                    }),
+            )
+            .into_any_element()
     }
 
     pub(crate) fn render_audio(&mut self, cx: &mut Context<Self>) -> AnyElement {
@@ -293,6 +364,14 @@ impl SettingsWindow {
                 }))
                 .into_any_element(),
         };
+        let channels = self
+            .audio
+            .devices
+            .iter()
+            .flatten()
+            .find(|d| selected.as_deref() == Some(d.device.id.as_str()))
+            .map_or(0, |d| d.channels);
+        let channel_picker = (channels > 2).then(|| self.render_channel(channels, cx));
         let listening = self.audio.listening;
         let segments = meter_segments(self.audio.level.as_ref(), listening);
         let percent = meter_percent(self.audio.level.as_ref(), listening);
@@ -348,6 +427,7 @@ impl SettingsWindow {
                             .child(div().w(px(88.)).child("Type")),
                     )
                     .child(list)
+                    .children(channel_picker)
                     .child(
                         v_flex()
                             .px(px(14.))

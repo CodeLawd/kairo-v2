@@ -7,9 +7,9 @@ use crate::tokens::{TextStep, text};
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::h_flex;
 use gpui_kit::{
-    App, ElementId, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
-    RenderOnce, Role, SharedString, StatefulInteractiveElement, Styled, Toggled, Window, div,
-    prelude::FluentBuilder, relative,
+    App, ElementId, FocusHandle, Hsla, InteractiveElement, IntoElement, KeyDownEvent,
+    ParentElement, RenderOnce, Role, SharedString, StatefulInteractiveElement, Styled, Toggled,
+    Window, div, prelude::FluentBuilder, relative,
 };
 use std::rc::Rc;
 
@@ -57,6 +57,7 @@ pub struct SegmentedControl {
     role: SegmentRole,
     fit: bool,
     compact: bool,
+    track: Option<Hsla>,
     on_change: Option<ChangeHandler>,
 }
 
@@ -71,6 +72,7 @@ impl SegmentedControl {
             role: SegmentRole::RadioGroup,
             fit: false,
             compact: false,
+            track: None,
             on_change: None,
         }
     }
@@ -104,6 +106,13 @@ impl SegmentedControl {
     /// (`LabeledSegmented` in `theme/fields.tsx`).
     pub fn compact(mut self, compact: bool) -> Self {
         self.compact = compact;
+        self
+    }
+
+    /// The strip's color. The default, `surface`, reads only on a panel;
+    /// a control drawn straight on the workspace passes `surface_tertiary`.
+    pub fn track(mut self, color: Hsla) -> Self {
+        self.track = Some(color);
         self
     }
 
@@ -171,7 +180,7 @@ impl RenderOnce for SegmentedControl {
             .role(group_role)
             .aria_label(self.label.clone())
             .rounded(crate::tokens::radius::md())
-            .bg(k.surface)
+            .bg(self.track.unwrap_or(k.surface))
             .p_0p5()
             .children(options.iter().enumerate().map(|(ix, option)| {
                 let selected = self.selected.as_ref() == Some(&option.key);
@@ -221,7 +230,8 @@ impl RenderOnce for SegmentedControl {
                             this.bg(k.surface_elevated).text_color(k.text_primary)
                         } else {
                             this.text_color(k.text(TextStep::T500))
-                                .hover(|s| s.text_color(k.text(TextStep::T300)))
+                                // One step only: hover must not read as the selection.
+                                .hover(|s| s.text_color(k.text(TextStep::T400)))
                         }
                     })
                     .focus_visible(|s| s.border_1().border_color(k.focus_ring()))

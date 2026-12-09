@@ -131,6 +131,8 @@ pub struct SettingsWindow {
     pub(crate) traces: TracePane,
     // Audio.
     pub(crate) audio: AudioPane,
+    // Companion.
+    pub(crate) companion: crate::panes::CompanionPane,
     // Shortcuts.
     pub(crate) shortcuts: ShortcutsPane,
     // Account.
@@ -351,6 +353,7 @@ impl SettingsWindow {
             library: LibraryPane::default(),
             traces: TracePane::default(),
             audio: AudioPane::default(),
+            companion: Default::default(),
             shortcuts,
             account_pane,
             focus: cx.focus_handle(),
@@ -441,6 +444,11 @@ impl SettingsWindow {
         } else {
             self.close_audio(cx);
         }
+        if self.section() == Section::Companion {
+            self.open_companion(cx);
+        } else {
+            self.close_companion(cx);
+        }
         if self.section() == Section::Scripture {
             self.open_library(cx);
             self.load_traces(cx);
@@ -451,6 +459,7 @@ impl SettingsWindow {
     /// Stops the meter: the window is going away.
     pub fn close(&mut self, cx: &mut Context<Self>) {
         self.close_audio(cx);
+        self.close_companion(cx);
     }
 
     // ── Loading ─────────────────────────────────────────────────────────
@@ -540,6 +549,7 @@ impl SettingsWindow {
             }
             BackendEvent::Converter(status) => self.converter = Some(status),
             BackendEvent::PackProgress(progress) => self.on_pack_progress(progress, cx),
+            BackendEvent::Companion => self.read_companion(cx),
         }
         cx.notify();
     }
@@ -703,7 +713,7 @@ impl SettingsWindow {
             Section::Audio => {
                 return self.save_audio(cx);
             }
-            Section::ApiKeys | Section::Shortcuts | Section::Account => return,
+            Section::ApiKeys | Section::Shortcuts | Section::Account | Section::Companion => return,
         };
         let requests: Vec<_> = writes
             .into_iter()
@@ -1086,6 +1096,7 @@ impl SettingsWindow {
             Section::Overlay => self.render_overlay(cx),
             Section::Scripture => self.render_scripture(window, cx),
             Section::Audio => self.render_audio(cx),
+            Section::Companion => self.render_companion(cx),
             Section::ApiKeys => self.account_pane.license.clone().into_any_element(),
             Section::Shortcuts => self.render_shortcuts(cx),
             Section::Account => self.render_account(window, cx),

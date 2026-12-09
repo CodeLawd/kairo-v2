@@ -74,6 +74,7 @@ pub mod ids {
     pub const LOAD_SAMPLE: &str = "engage-load-sample";
     pub const TABS: &str = "engage-question-tabs";
     pub const SORT: &str = "engage-question-sort";
+    pub const HEADER: &str = "engage-header";
     pub const QUESTIONS: &str = "engage-questions";
     pub const QUESTIONS_LOADING: &str = "engage-questions-loading";
     pub const QUESTIONS_EMPTY: &str = "engage-questions-empty";
@@ -2778,7 +2779,7 @@ impl AudiencePage {
             .into_any_element()
     }
 
-    fn render_questions(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_questions(&mut self, cx: &mut Context<Self>) -> Pane {
         let k = *cx.kairo();
         let loading = model::loading_queue(
             &self.state,
@@ -2793,6 +2794,8 @@ impl AudiencePage {
         }
         let tabs = SegmentedControl::new(ids::TABS, "Question status")
             .tabs()
+            .fit()
+            .track(k.surface_tertiary)
             .options(QuestionTab::ALL.map(|t| {
                 let n = self.tab_count(t);
                 SegmentOption::new(
@@ -2809,6 +2812,8 @@ impl AudiencePage {
                 t.set_tab(QuestionTab::from_key(key), cx)
             }));
         let sort = SegmentedControl::new(ids::SORT, "Sort questions")
+            .fit()
+            .track(k.surface_tertiary)
             .options([
                 SegmentOption::new("votes", "Popular"),
                 SegmentOption::new("newest", "Recent"),
@@ -2843,28 +2848,13 @@ impl AudiencePage {
                 .into_any_element()
         } else if questions.is_empty() {
             let (title, body) = self.tab.empty();
-            v_flex()
-                .id(ids::QUESTIONS_EMPTY)
-                .test_support()
-                .flex_1()
-                .items_center()
-                .justify_center()
-                .px_8()
-                .text_center()
-                .child(
-                    div()
-                        .text_size(text::SM.size)
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(title),
-                )
-                .child(
-                    div()
-                        .mt_1()
-                        .text_size(text::XS.size)
-                        .text_color(k.text(TextStep::T500))
-                        .child(body),
-                )
-                .into_any_element()
+            empty_state(
+                ids::QUESTIONS_EMPTY,
+                KairoIcon::MessageSquare,
+                title,
+                body,
+                cx,
+            )
         } else {
             let this = cx.entity();
             let items = Arc::new(questions);
@@ -2884,24 +2874,11 @@ impl AudiencePage {
                 )
                 .into_any_element()
         };
-        v_flex()
-            .flex_1()
-            .min_h_0()
-            .min_w_0()
-            .child(
-                h_flex()
-                    .flex_none()
-                    .gap_2()
-                    .px_4()
-                    .pb_3()
-                    .border_b_1()
-                    .border_color(k.surface_line)
-                    .child(tabs)
-                    .child(div().flex_1())
-                    .child(sort),
-            )
-            .child(body)
-            .into_any_element()
+        (
+            Some(tabs.into_any_element()),
+            Some(sort.into_any_element()),
+            body,
+        )
     }
 
     fn render_question(
@@ -3330,7 +3307,7 @@ impl AudiencePage {
         col.into_any_element()
     }
 
-    fn render_polls(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_polls(&mut self, cx: &mut Context<Self>) -> Pane {
         let k = *cx.kairo();
         let polls = self
             .state
@@ -3339,7 +3316,7 @@ impl AudiencePage {
             .map(|e| e.polls.clone())
             .unwrap_or_default();
         if model::loading_polls(&self.state, self.initial_loading) && polls.is_empty() {
-            return v_flex()
+            let loading = v_flex()
                 .id(ids::POLLS_LOADING)
                 .test_support()
                 .role(Role::Status)
@@ -3355,95 +3332,55 @@ impl AudiencePage {
                         .opacity(0.6)
                 }))
                 .into_any_element();
+            return (None, None, loading);
         }
         if self.state.session.is_none() {
-            return v_flex()
-                .id(ids::POLLS_NONE)
-                .test_support()
-                .flex_1()
-                .items_center()
-                .justify_center()
-                .text_center()
-                .child(
-                    div()
-                        .text_size(text::SM.size)
-                        .font_weight(FontWeight::MEDIUM)
-                        .child("No engagement open"),
-                )
-                .child(
-                    div()
-                        .mt_1()
-                        .text_size(text::XS.size)
-                        .text_color(k.text(TextStep::T500))
-                        .child("Start or open an engagement to run polls."),
-                )
-                .into_any_element();
+            let none = empty_state(
+                ids::POLLS_NONE,
+                KairoIcon::ListChecks,
+                "No engagement open",
+                "Start or open an engagement to run polls.",
+                cx,
+            );
+            return (None, None, none);
         }
         let cards: Vec<AnyElement> = polls.iter().map(|p| self.render_poll(p, cx)).collect();
-        v_flex()
-            .flex_1()
-            .min_h_0()
-            .child(
-                h_flex()
-                    .flex_none()
-                    .justify_between()
-                    .px_4()
-                    .pt_3()
-                    .child(
-                        div()
-                            .text_size(text::XS.size)
-                            .text_color(k.text(TextStep::T500))
-                            .child(if polls.is_empty() {
-                                String::new()
-                            } else {
-                                model::count(polls.len(), "poll", "polls")
-                            }),
-                    )
-                    .child(
-                        Button::new(ids::NEW_POLL)
-                            .cursor_pointer()
-                            .primary()
-                            .small()
-                            .icon(Icon::new(KairoIcon::Plus))
-                            .label("New poll")
-                            .on_click(cx.listener(|t, _, w, cx| t.open_poll(None, w, cx))),
-                    ),
+        let count = (!polls.is_empty()).then(|| {
+            div()
+                .text_size(text::XS.size)
+                .text_color(k.text(TextStep::T500))
+                .child(model::count(polls.len(), "poll", "polls"))
+                .into_any_element()
+        });
+        let new_poll = Button::new(ids::NEW_POLL)
+            .cursor_pointer()
+            .primary()
+            .small()
+            .icon(Icon::new(KairoIcon::Plus))
+            .label("New poll…")
+            .on_click(cx.listener(|t, _, w, cx| t.open_poll(None, w, cx)))
+            .into_any_element();
+        let body = if polls.is_empty() {
+            empty_state(
+                ids::POLLS_EMPTY,
+                KairoIcon::ListChecks,
+                "No polls yet",
+                "Ask the room a question with a few answers to pick from.",
+                cx,
             )
-            .child(if polls.is_empty() {
-                v_flex()
-                    .id(ids::POLLS_EMPTY)
-                    .test_support()
-                    .flex_1()
-                    .items_center()
-                    .justify_center()
-                    .text_center()
-                    .child(
-                        div()
-                            .text_size(text::SM.size)
-                            .font_weight(FontWeight::MEDIUM)
-                            .child("No polls yet"),
-                    )
-                    .child(
-                        div()
-                            .mt_1()
-                            .text_size(text::XS.size)
-                            .text_color(k.text(TextStep::T500))
-                            .child("Ask the room a question with a few answers to pick from."),
-                    )
-                    .into_any_element()
-            } else {
-                v_flex()
-                    .id("engage-polls")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .gap_2()
-                    .px_3()
-                    .py_3()
-                    .children(cards)
-                    .into_any_element()
-            })
-            .into_any_element()
+        } else {
+            v_flex()
+                .id("engage-polls")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .gap_2()
+                .px_4()
+                .py_3()
+                .children(cards)
+                .into_any_element()
+        };
+        (count, Some(new_poll), body)
     }
 
     fn render_poll(&mut self, poll: &PollView, cx: &mut Context<Self>) -> AnyElement {
@@ -4814,13 +4751,15 @@ impl Render for AudiencePage {
         let sidebar = self.render_sidebar(cx);
         let polls_available = model::polls_available(self.active_source().as_deref());
         let activity = self.activity();
-        let middle = if activity == Activity::Qa {
+        let (lead, trail, middle) = if activity == Activity::Qa {
             self.render_questions(cx)
         } else {
             self.render_polls(cx)
         };
         let tabs = SegmentedControl::new(ids::ACTIVITY, "Activity")
             .tabs()
+            .fit()
+            .track(k.surface_tertiary)
             .options(if polls_available {
                 vec![
                     SegmentOption::new("qa", "Q&A"),
@@ -4882,14 +4821,24 @@ impl Render for AudiencePage {
                             .text_color(k.danger_text)
                             .child(e)
                     }))
+                    // One toolbar: what to look at leads, how to order it or
+                    // what to add trails.
                     .child(
                         h_flex()
+                            .id(ids::HEADER)
                             .flex_none()
-                            .justify_center()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_x_4()
+                            .gap_y_2()
                             .px_4()
-                            .pb_2()
-                            .pt_3()
-                            .child(tabs),
+                            .py_3()
+                            .border_b_1()
+                            .border_color(k.surface_line)
+                            .child(tabs)
+                            .children(lead)
+                            .child(div().flex_1())
+                            .children(trail),
                     )
                     .child(middle),
             );
@@ -4912,6 +4861,51 @@ impl Render for AudiencePage {
             .children(self.rail.clone())
             .children(dialog)
     }
+}
+
+/// The middle column's toolbar extras (leading, trailing) and its body.
+type Pane = (Option<AnyElement>, Option<AnyElement>, AnyElement);
+
+/// A centred empty list: what is missing and how it fills up.
+fn empty_state(
+    id: &'static str,
+    icon: KairoIcon,
+    title: &'static str,
+    body: &'static str,
+    cx: &App,
+) -> AnyElement {
+    let k = *cx.kairo();
+    v_flex()
+        .id(id)
+        .test_support()
+        .flex_1()
+        .min_h_0()
+        .items_center()
+        .justify_center()
+        .gap_1()
+        .px_8()
+        .pb_8()
+        .text_center()
+        .child(
+            Icon::new(icon)
+                .size_6()
+                .mb_2()
+                .text_color(k.text(TextStep::T500)),
+        )
+        .child(
+            div()
+                .text_size(text::SM.size)
+                .font_weight(FontWeight::MEDIUM)
+                .child(title),
+        )
+        .child(
+            div()
+                .max_w_80()
+                .text_size(text::XS.size)
+                .text_color(k.text(TextStep::T500))
+                .child(body),
+        )
+        .into_any_element()
 }
 
 /// The accessible name of a question-style control: its row's label.

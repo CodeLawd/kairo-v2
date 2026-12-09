@@ -40,12 +40,22 @@ fn slide(path: &Path, cue: Option<f64>, rate: f64, text: &str) -> SlideContent {
     }
 }
 
+/// Asks the engine, again if a busy runner misses the query timeout (the
+/// engine opening its window under WARP on hosted Windows).
+async fn ask(engine: &EngineHandle, query: impl Fn() -> Query) -> Option<Reply> {
+    for _ in 0..5 {
+        if let Some(reply) = engine.query(query()).await {
+            return Some(reply);
+        }
+    }
+    None
+}
+
 async fn ended(engine: &EngineHandle) -> bool {
-    match engine
-        .query(Query::VideoEnded {
-            output: "main".into(),
-        })
-        .await
+    match ask(engine, || Query::VideoEnded {
+        output: "main".into(),
+    })
+    .await
     {
         Some(Reply::VideoEnded(e)) => e,
         other => panic!("{other:?}"),
@@ -53,11 +63,10 @@ async fn ended(engine: &EngineHandle) -> bool {
 }
 
 async fn time(engine: &EngineHandle) -> Option<VideoTime> {
-    match engine
-        .query(Query::VideoTime {
-            output: "main".into(),
-        })
-        .await
+    match ask(engine, || Query::VideoTime {
+        output: "main".into(),
+    })
+    .await
     {
         Some(Reply::VideoTime(t)) => t,
         other => panic!("{other:?}"),

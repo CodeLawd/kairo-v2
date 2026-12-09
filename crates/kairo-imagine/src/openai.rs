@@ -229,6 +229,10 @@ pub fn endpoint(request: &ImageRequest) -> String {
 pub fn parse_image(body: &str) -> Result<Vec<u8>, ImagineError> {
     let value: Value =
         serde_json::from_str(body).map_err(|_| ImagineError::Api("unreadable response".into()))?;
+    image_bytes(&value)
+}
+
+fn image_bytes(value: &Value) -> Result<Vec<u8>, ImagineError> {
     let b64 = value
         .pointer("/data/0/b64_json")
         .and_then(Value::as_str)
@@ -279,23 +283,43 @@ fn transport_error(e: reqwest::Error) -> ImagineError {
     }
 }
 
+impl OwnKeyTransport {
+    /// Generate an image and retain the provider's usage and effective settings for evaluation.
+    pub async fn image_with_metadata(
+        &self,
+        request: &ImageRequest,
+    ) -> Result<(Vec<u8>, Value), ImagineError> {
+        let response = self
+            .http
+            .post(endpoint(request))
+            .bearer_auth(&self.key)
+            .json(&request_body(request))
+            .send()
+            .await
+            .map_err(transport_error)?;
+        let status = response.status().as_u16();
+        let body = response.text().await.map_err(transport_error)?;
+        if !(200..300).contains(&status) {
+            return Err(ImagineError::from_response(status, &body));
+        }
+        let mut metadata: Value = serde_json::from_str(&body)
+            .map_err(|_| ImagineError::Api("unreadable response".into()))?;
+        let bytes = image_bytes(&metadata)?;
+        if let Some(items) = metadata.get_mut("data").and_then(Value::as_array_mut) {
+            for item in items.iter_mut().filter_map(Value::as_object_mut) {
+                item.remove("b64_json");
+            }
+        }
+        Ok((bytes, metadata))
+    }
+}
+
 impl ImageTransport for OwnKeyTransport {
     fn image(&self, request: ImageRequest) -> BoxFuture<'_, Result<Vec<u8>, ImagineError>> {
         Box::pin(async move {
-            let response = self
-                .http
-                .post(endpoint(&request))
-                .bearer_auth(&self.key)
-                .json(&request_body(&request))
-                .send()
+            self.image_with_metadata(&request)
                 .await
-                .map_err(transport_error)?;
-            let status = response.status().as_u16();
-            let body = response.text().await.map_err(transport_error)?;
-            if !(200..300).contains(&status) {
-                return Err(ImagineError::from_response(status, &body));
-            }
-            parse_image(&body)
+                .map(|(bytes, _)| bytes)
         })
     }
 

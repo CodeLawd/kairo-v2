@@ -917,6 +917,7 @@ fn a_live_deck_steps_from_another_screen_and_owns_the_key_at_its_ends(cx: &mut T
     let o = open(cx, core.clone());
     // Nothing live: the key stays with the open screen.
     act(cx, &o, |p, _, cx| assert!(!p.step_live(1, cx)));
+    act(cx, &o, |p, _, _| assert_eq!(p.live_position(), None));
     click(cx, &o, &ids::document("a"));
     press(cx, &o, "pagedown");
     assert_eq!(core.pushes(), [1]);
@@ -924,6 +925,10 @@ fn a_live_deck_steps_from_another_screen_and_owns_the_key_at_its_ends(cx: &mut T
     click(cx, &o, &ids::document("b"));
     act(cx, &o, |p, _, cx| assert!(p.step_live(1, cx)));
     assert_eq!(core.pushes(), [1, 2]);
+    // Companion reads where the deck is: the last of three pages.
+    act(cx, &o, |p, _, _| {
+        assert_eq!(p.live_position(), Some((2, 3)))
+    });
     // At the end the key is still the deck's, and nothing moves.
     act(cx, &o, |p, _, cx| assert!(p.step_live(1, cx)));
     assert_eq!(core.pushes(), [1, 2]);

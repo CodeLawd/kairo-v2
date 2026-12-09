@@ -644,18 +644,26 @@ impl clients::SttClient for SttAdapter {
         self.stt
             .deepgram()
             .attach_stream(self.relay.create_stream());
-        let id = lock(&self.settings)
-            .data()
-            .get("audio")
-            .and_then(|v| v.get("deviceId"))
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_owned();
+        let (id, channel) = {
+            let settings = lock(&self.settings);
+            let audio = settings.data().get("audio");
+            let id = audio
+                .and_then(|v| v.get("deviceId"))
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned();
+            let channel = audio
+                .and_then(|v| v.get("channel"))
+                .and_then(Value::as_u64)
+                .and_then(|c| u16::try_from(c).ok())
+                .unwrap_or(0);
+            (id, channel)
+        };
         let relay = self.relay.clone();
         let topics = self.topics.clone();
         let core = self.core.clone();
         use kairo_domain::status::HealthStatus;
-        match kairo_stt::capture::start_capture(&id, move |event| match event {
+        match kairo_stt::capture::start_capture(&id, channel, move |event| match event {
             CaptureEvent::Pcm(pcm) => relay.feed(pcm),
             CaptureEvent::Level(level) => topics.publish(level),
             CaptureEvent::Interrupted => audio_health(

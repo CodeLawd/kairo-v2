@@ -75,6 +75,11 @@ impl<S: SettingsPort> TracksService<S> {
         self.publisher.publish(&library);
     }
 
+    /// The playing track, without copying the library.
+    pub fn live_id(&self) -> Option<&str> {
+        self.live_id.as_deref()
+    }
+
     pub fn library(&self) -> TracksLibrary {
         TracksLibrary {
             folder: self.root(),

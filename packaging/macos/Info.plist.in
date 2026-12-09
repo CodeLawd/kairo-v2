@@ -47,10 +47,11 @@
   <key>NSCameraUsageDescription</key>
   <string>Kairo shows a camera or capture card on the screens it drives when you put one live.</string>
   <key>NSLocalNetworkUsageDescription</key>
-  <string>Kairo sends presentation feeds to NDI receivers on your local network.</string>
+  <string>Kairo sends presentation feeds to NDI receivers on your local network, and lets Bitfocus Companion and other remote apps on your network control it when you turn on remote control.</string>
   <key>NSBonjourServices</key>
   <array>
     <string>_ndi._tcp</string>
+    <string>_kairo-remote._tcp</string>
   </array>
   <!-- WKWebView content follows App Transport Security; Electron's
        Chromium did not. The web layer and web tab load any address the

@@ -1040,6 +1040,11 @@ impl<S: SettingsPort> MediaService<S> {
         self.emit();
     }
 
+    /// The clip on screen is paused.
+    pub fn live_paused(&self) -> bool {
+        self.live_paused
+    }
+
     /// Pause or resume the clip on screen. Only a live video can pause; the
     /// state is not persisted, so the next push always plays.
     pub fn set_live_paused(&mut self, paused: bool) -> MediaLibrary {

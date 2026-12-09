@@ -73,6 +73,7 @@ expect_key CFBundleExecutable "$KAIRO_PRODUCT_NAME"
 expect_key CFBundleIconFile icon.icns
 expect_key LSMinimumSystemVersion "$KAIRO_MIN_MACOS"
 expect_key NSBonjourServices:0 _ndi._tcp
+expect_key NSBonjourServices:1 _kairo-remote._tcp
 expect_key CFBundleDocumentTypes:0:CFBundleTypeExtensions:0 kairo
 expect_key CFBundleDocumentTypes:0:CFBundleTypeRole Editor
 version="$(key CFBundleShortVersionString)" || fail "Info.plist has no CFBundleShortVersionString"
@@ -82,7 +83,7 @@ for usage_key in NSMicrophoneUsageDescription NSCameraUsageDescription NSLocalNe
   value="$(key "$usage_key")" || fail "Info.plist has no $usage_key"
   [[ "$value" == Kairo* ]] || fail "$usage_key does not describe Kairo's use: '$value'"
 done
-ok "Info.plist: $KAIRO_BUNDLE_ID $version, macOS $KAIRO_MIN_MACOS, usage strings, .kairo, _ndi._tcp"
+ok "Info.plist: $KAIRO_BUNDLE_ID $version, macOS $KAIRO_MIN_MACOS, usage strings, .kairo, _ndi._tcp, _kairo-remote._tcp"
 
 # 2. Layout.
 engine_rel="Helpers/Kairo Engine.app/Contents/MacOS/kairo-engine"

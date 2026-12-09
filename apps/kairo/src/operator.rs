@@ -66,7 +66,7 @@ impl ServicesBackend {
 }
 
 /// Takes one layer down (`LiveLayerStrip` `clear`).
-async fn clear(services: &ApplicationServices, layer: Layer) -> Result<(), String> {
+pub(crate) async fn clear(services: &ApplicationServices, layer: Layer) -> Result<(), String> {
     match layer {
         Layer::Audio => {
             services

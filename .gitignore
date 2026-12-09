@@ -13,3 +13,8 @@ packaging/linux/node_modules/
 /.agents/
 /.claude/
 /skills-lock.json
+
+# Secrets and launch-film build output
+.env
+kairo-video/node_modules/
+kairo-video/out/

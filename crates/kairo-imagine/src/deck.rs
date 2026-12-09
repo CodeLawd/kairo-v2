@@ -132,28 +132,6 @@ impl Layout {
         )
     }
 
-    /// A layout that holds the same content differently, used so no two
-    /// slides in a row share a layout.
-    pub fn sibling(self) -> Layout {
-        match self {
-            Layout::Title | Layout::Section => Layout::Hero,
-            Layout::Hero => Layout::Section,
-            Layout::Cards => Layout::Bento,
-            Layout::Bento => Layout::Cards,
-            Layout::Checklist | Layout::Bullets => Layout::Editorial,
-            Layout::Editorial => Layout::Checklist,
-            Layout::Steps => Layout::Timeline,
-            Layout::Timeline => Layout::Steps,
-            Layout::Stats | Layout::Chart => Layout::Kpi,
-            Layout::Kpi => Layout::Stats,
-            Layout::Quote => Layout::Hero,
-            Layout::ImageText => Layout::Split,
-            Layout::Split => Layout::ImageText,
-            Layout::FullBleed => Layout::Panoramic,
-            Layout::Panoramic => Layout::FullBleed,
-        }
-    }
-
     /// The archetype's name, for the deck's rhythm map.
     pub fn name(self) -> &'static str {
         match self {
@@ -634,7 +612,7 @@ fn panel(marks: &mut Vec<Mark>, r: Rect, p: Palette, d: &Design) {
 }
 
 /// The WCAG contrast ratio of two colours.
-fn contrast(a: Rgba, b: Rgba) -> f32 {
+pub(crate) fn contrast(a: Rgba, b: Rgba) -> f32 {
     let lum = |c: Rgba| {
         let ch = |v: u8| {
             let v = v as f32 / 255.;
@@ -2157,7 +2135,7 @@ fn pixmap_of(img: image::RgbaImage) -> Option<Pixmap> {
     Pixmap::from_vec(data, IntSize::from_wh(w, h)?)
 }
 
-fn text_box(f: &Frame) -> TextBox {
+pub(crate) fn text_box(f: &Frame) -> TextBox {
     TextBox {
         kind: BoxKind::Verse,
         rect: f.rect,
@@ -2218,11 +2196,20 @@ pub fn render(
     art: Option<&[u8]>,
 ) -> Result<Vec<u8>, ImagineError> {
     let (page, marks) = compose(theme, content);
+    let canvas = paint_background(page, &marks, background, art)?;
+    draw_text(canvas, &marks)
+}
+
+pub(crate) fn paint_background(
+    page: Rgba,
+    marks: &[Mark],
+    background: Option<&[u8]>,
+    art: Option<&[u8]>,
+) -> Result<Pixmap, ImagineError> {
     let fail = || ImagineError::Storage("the slide couldn't be drawn".into());
     let mut canvas = Pixmap::new(WIDTH, HEIGHT).ok_or_else(fail)?;
     canvas.fill(skia(page));
-    let mut texts = Vec::new();
-    for mark in &marks {
+    for mark in marks {
         match mark {
             Mark::Rect {
                 rect: r,
@@ -2309,9 +2296,20 @@ pub fn render(
                     mask.as_ref(),
                 );
             }
-            Mark::Text(f) => texts.push(text_box(f)),
+            Mark::Text(_) => {}
         }
     }
+    Ok(canvas)
+}
+
+pub(crate) fn draw_text(mut canvas: Pixmap, marks: &[Mark]) -> Result<Vec<u8>, ImagineError> {
+    let texts = marks
+        .iter()
+        .filter_map(|m| match m {
+            Mark::Text(frame) => Some(text_box(frame)),
+            _ => None,
+        })
+        .collect();
     let scene = SlideScene {
         frame: (WIDTH, HEIGHT),
         boxes: texts,
@@ -2329,7 +2327,22 @@ pub fn render(
             None,
         );
     }
-    canvas.encode_png().map_err(|_| fail())
+    canvas
+        .encode_png()
+        .map_err(|_| ImagineError::Storage("the slide couldn't be drawn".into()))
+}
+
+fn art_direction(theme: &DeckTheme) -> String {
+    format!(
+        "{}, coordinated with the deck palette ({}, {}, {})",
+        theme.style.trim(),
+        theme.background,
+        theme
+            .title_background
+            .as_deref()
+            .unwrap_or(&theme.background),
+        theme.accent,
+    )
 }
 
 /// The art prompt for the shared background: never any lettering.
@@ -2337,7 +2350,7 @@ pub fn background_prompt(theme: &DeckTheme, prompt: &str) -> String {
     format!(
         "{} Style: {}. A wide 16:9 background with calm, open space. No text, letters, numbers, words or logos anywhere.",
         prompt.trim(),
-        theme.style.trim()
+        art_direction(theme)
     )
 }
 
@@ -2356,6 +2369,8 @@ pub fn art_prompt(theme: &DeckTheme, prompt: &str, layout: Layout, side: Side) -
                 Side::Left => "left",
             }
         ),
+        layout if (layout.is_display() || layout == Layout::Hero) && theme.design.picture == Placement::Split =>
+            "One isolated subject, centred, on a simple backdrop; it must read when cropped to a tall frame.".into(),
         Layout::Split => "One isolated subject, centred, on a clean, simple backdrop; it must still read when cropped to a tall frame.".into(),
         Layout::Panoramic => "A very wide cinematic panorama with detail spread horizontally; it must read when cropped to a wide strip.".into(),
         Layout::ImageText => "A clear focal subject on a simple background; it must read when cropped close to square.".into(),
@@ -2364,7 +2379,7 @@ pub fn art_prompt(theme: &DeckTheme, prompt: &str, layout: Layout, side: Side) -
     format!(
         "{} {framing} Art direction for every picture in this deck: {}. Original, concrete visual metaphor; no stock-photo clichés. No text, letters, numbers, words, labels, interfaces or logos anywhere.",
         prompt.trim(),
-        theme.style.trim()
+        art_direction(theme)
     )
 }
 

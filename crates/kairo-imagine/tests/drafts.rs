@@ -264,7 +264,7 @@ fn deck_plan(slides: &[(Layout, &str, bool)]) -> DeckPlan {
         title: "AI for Church Media".into(),
         rhythm: Vec::new(),
         theme: DeckTheme::default(),
-        background_prompt: "soft hills".into(),
+        background_prompt: Some("soft hills".into()),
         slides: slides
             .iter()
             .map(|(layout, title, keep)| SlidePlan {
@@ -286,6 +286,7 @@ fn deck_plan(slides: &[(Layout, &str, bool)]) -> DeckPlan {
                 notes: "Say hello.".into(),
                 art_prompt: (*layout == Layout::ImageText).then(|| format!("art for {title}")),
                 keep: *keep,
+                source_slide: None,
             })
             .collect(),
     }
@@ -307,11 +308,19 @@ async fn a_deck_is_written_then_drawn_and_edits_keep_what_stays() {
             seen_progress.lock().unwrap().push((done, total));
         }
     };
-    let plan = deck_plan(&[
+    let mut plan = deck_plan(&[
         (Layout::Title, "AI for Church Media", false),
         (Layout::ImageText, "Captions", false),
         (Layout::Bullets, "Planning", false),
     ]);
+    plan.slides[2].notes = "Remind the team to rehearse on Saturday.".into();
+    plan.slides[2].shapes.push(
+        serde_json::from_value(serde_json::json!({
+            "kind": "rect", "x": 96, "y": 2, "w": 2, "h": 2,
+            "color": "accent", "opacity": 1, "radius": 0,
+        }))
+        .unwrap(),
+    );
     let deck = work::deck(
         &store,
         &transport,
@@ -351,18 +360,22 @@ async fn a_deck_is_written_then_drawn_and_edits_keep_what_stays() {
         assert_eq!((img.width(), img.height()), (1920, 1080));
     }
 
-    // Keep 1 and 2, rewrite 3, add a 4th with a new picture.
-    let plan = deck_plan(&[
-        (Layout::Title, "AI for Church Media", true),
-        (Layout::ImageText, "Captions", true),
-        (Layout::Bullets, "Planning ahead", false),
-        (Layout::ImageText, "Streaming", false),
+    // Insert in the middle and reorder the remaining slides.
+    let mut plan = deck_plan(&[
+        (Layout::Title, "unused", true),
+        (Layout::Bullets, "Reflection", false),
+        (Layout::Bullets, "unused", true),
+        (Layout::ImageText, "unused", true),
     ]);
-    let p = work::deck(
+    for (slot, original) in [(0, 1), (2, 3), (3, 2)] {
+        plan.slides[slot].source_slide = Some(format!("{}:{original}", v1.id));
+    }
+    plan.background_prompt = None;
+    let revised = work::deck(
         &store,
         &transport,
         Some((&deck.id, &v1.id)),
-        "change slide 3",
+        "insert and reorder",
         None,
         &plan,
         LOOK,
@@ -370,23 +383,152 @@ async fn a_deck_is_written_then_drawn_and_edits_keep_what_stays() {
     )
     .await
     .unwrap();
-    let v2 = p.current();
-    assert_eq!(v2.slides.len(), 4);
+    let v2 = revised.current();
     assert_eq!(
-        v2.slides[1].art, v1.slides[1].art,
-        "a kept picture is reused"
+        v2.slides
+            .iter()
+            .map(|s| s.title.as_str())
+            .collect::<Vec<_>>(),
+        ["AI for Church Media", "Reflection", "Planning", "Captions"]
     );
+    for (slot, original) in [(0, 0), (2, 2), (3, 1)] {
+        let mut retained = v2.slides[slot].clone();
+        retained.file.clone_from(&v1.slides[original].file);
+        retained.review.clone_from(&v1.slides[original].review);
+        assert_eq!(retained, v1.slides[original]);
+    }
+    assert_eq!(v2.background, v1.background);
+    assert_eq!(transport.seen.lock().unwrap().len(), 2);
+
+    // Branch from the older selected version, delete the middle slide's
+    // neighbors and edit its copy. Reusing its brief should reuse its art.
+    let mut copy_only = deck_plan(&[(Layout::ImageText, "Live captions", false)]);
+    copy_only.slides[0].source_slide = Some(format!("{}:2", v1.id));
+    copy_only.slides[0].art_prompt = Some(v1.slides[1].prompt.clone());
+    let branched = work::deck(
+        &store,
+        &transport,
+        Some((&deck.id, &v1.id)),
+        "keep captions only and rename the slide",
+        None,
+        &copy_only,
+        LOOK,
+        &|_| {},
+    )
+    .await
+    .unwrap();
+    let v3 = branched.current();
+    assert_eq!(v3.parent.as_deref(), Some(v1.id.as_str()));
+    assert_eq!(v3.slides.len(), 1);
+    assert_eq!(v3.slides[0].title, "Live captions");
+    assert_eq!(v3.slides[0].art, v1.slides[1].art);
+    assert_eq!(transport.seen.lock().unwrap().len(), 2);
+
+    // Invalid and duplicate references fail before even the first art request.
+    let mut invalid = copy_only.clone();
+    invalid.slides.push(invalid.slides[0].clone());
+    for (parent, plan) in [(&v1.id, &invalid), (&v2.id, &copy_only)] {
+        let result = work::deck(
+            &store,
+            &transport,
+            Some((&deck.id, parent)),
+            "invalid edit",
+            None,
+            plan,
+            LOOK,
+            &|_| {},
+        )
+        .await;
+        assert!(matches!(result, Err(ImagineError::Api(_))));
+    }
     assert_eq!(
-        v2.background, v1.background,
-        "the background is painted once per deck"
+        store.lock().unwrap().get(&deck.id).unwrap().versions.len(),
+        3
     );
-    assert_eq!(v2.slides[2].title, "Planning ahead");
-    assert!(v2.slides[3].art.is_some());
-    assert_eq!(
-        transport.seen.lock().unwrap().len(),
-        3,
-        "only the new picture was painted"
-    );
+    assert_eq!(transport.seen.lock().unwrap().len(), 2);
+
+    // A new art direction refreshes even a kept slide's illustration.
+    let mut repaint = copy_only;
+    repaint.slides[0].source_slide = Some(format!("{}:1", v3.id));
+    repaint.slides[0].keep = true;
+    repaint.theme.style = "paper collage".into();
+    let repainted = work::deck(
+        &store,
+        &transport,
+        Some((&deck.id, &v3.id)),
+        "change the art direction",
+        None,
+        &repaint,
+        LOOK,
+        &|_| {},
+    )
+    .await
+    .unwrap();
+    assert_ne!(repainted.current().slides[0].art, v3.slides[0].art);
+    assert_eq!(transport.seen.lock().unwrap().len(), 3);
+}
+
+#[tokio::test]
+async fn picture_only_slides_keep_the_original_file_in_a_revised_export() {
+    use kairo_imagine::{Kind, NewVersion, Slide};
+    let dir = tempfile::tempdir().unwrap();
+    let store = open(&dir);
+    let old = {
+        let store = store.lock().unwrap();
+        let file = store.write_image(&png(10)).unwrap();
+        store
+            .create(
+                Kind::Deck,
+                NewVersion {
+                    instruction: "A legacy slide".into(),
+                    model: LOOK.model,
+                    quality: LOOK.quality,
+                    file: file.clone(),
+                    slides: vec![Slide {
+                        title: "Original title".into(),
+                        file,
+                        notes: "Original notes".into(),
+                        ..Slide::default()
+                    }],
+                    reply: None,
+                    prompt: None,
+                    theme: None,
+                    background: None,
+                    background_prompt: None,
+                    deck_title: None,
+                },
+            )
+            .unwrap()
+    };
+    let from = old.current();
+    let mut plan = deck_plan(&[
+        (Layout::Bullets, "Insert", false),
+        (Layout::Title, "unused", true),
+    ]);
+    plan.background_prompt = None;
+    plan.slides[1].source_slide = Some(format!("{}:1", from.id));
+    let result = work::deck(
+        &store,
+        &Scripted::new(Vec::new()),
+        Some((&old.id, &from.id)),
+        "insert first",
+        None,
+        &plan,
+        LOOK,
+        &|_| {},
+    )
+    .await
+    .unwrap();
+    assert_eq!(result.current().slides[1], from.slides[0]);
+    let (_, pptx) = work::export_pptx(&store, &old.id, &result.selected).unwrap();
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(pptx)).unwrap();
+    use std::io::Read;
+    let mut xml = String::new();
+    zip.by_name("ppt/slides/slide2.xml")
+        .unwrap()
+        .read_to_string(&mut xml)
+        .unwrap();
+    assert!(xml.contains("<p:pic>"));
 }
 
 #[tokio::test]
@@ -411,6 +553,23 @@ async fn a_deck_that_fails_part_way_records_nothing() {
     .await
     .unwrap_err();
     assert_eq!(err, ImagineError::Refused);
+    // The second run downloads both assets, but the second is unreadable.
+    // A failure in composition must also roll back the files already written.
+    let damaged = Scripted::new(vec![Ok(png(1)), Ok(vec![1, 2, 3])]);
+    assert!(
+        work::deck(
+            &store,
+            &damaged,
+            None,
+            "2 slides",
+            None,
+            &plan,
+            LOOK,
+            &|_| {},
+        )
+        .await
+        .is_err()
+    );
     assert!(store.lock().unwrap().list().unwrap().is_empty());
     assert_eq!(
         std::fs::read_dir(dir.path().join("imagine/files"))

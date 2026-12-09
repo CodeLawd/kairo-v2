@@ -46,6 +46,23 @@ pub fn list_audio_input_devices() -> Vec<AudioDevice> {
     devices
 }
 
+/// How many channels `device_id` captures by default (`"default"` for the
+/// system default); 0 when it can't be read.
+pub fn input_channel_count(device_id: &str) -> u16 {
+    let host = cpal::default_host();
+    let device = if device_id.is_empty() || device_id == DEFAULT_DEVICE_ID {
+        host.default_input_device()
+    } else {
+        device_id
+            .parse::<cpal::DeviceId>()
+            .ok()
+            .and_then(|id| host.device_by_id(&id))
+    };
+    device
+        .and_then(|d| d.default_input_config().ok())
+        .map_or(0, |c| c.channels())
+}
+
 /// `resolveCaptureDeviceId`: the saved id while present, else the default.
 pub fn resolve_capture_device_id(devices: &[AudioDevice], saved_id: &str) -> String {
     if !saved_id.is_empty() && devices.iter().any(|d| d.id == saved_id) {

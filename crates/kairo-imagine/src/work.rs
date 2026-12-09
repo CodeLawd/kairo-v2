@@ -85,6 +85,8 @@ pub async fn generate(
             slides: Vec::new(),
             theme: None,
             background: None,
+            background_prompt: None,
+            deck_title: None,
         },
     )
 }
@@ -158,6 +160,8 @@ pub async fn refine(
             slides: Vec::new(),
             theme: None,
             background: None,
+            background_prompt: None,
+            deck_title: None,
         },
     )
 }
@@ -182,78 +186,92 @@ pub async fn deck(
     if plan.slides.is_empty() {
         return Err(ImagineError::Api("the deck has no slides".into()));
     }
-    let previous = match edit {
+    let (previous, previous_title) = match edit {
         Some((project, from)) => {
-            let store = locked(store);
-            let p = store.get(project)?;
-            Some(p.version(from).ok_or(ImagineError::Missing)?.clone())
+            let project = locked(store).get(project)?;
+            let version = project.version(from).ok_or(ImagineError::Missing)?.clone();
+            let title = version.deck_title.clone().unwrap_or(project.title);
+            (Some(version), Some(title))
         }
-        None => None,
+        None => (None, None),
     };
-    let previous_title = match edit {
-        Some((project, _)) => Some(locked(store).get(project)?.title),
-        None => None,
-    };
-    let old: &[Slide] = previous.as_ref().map_or(&[], |v| v.slides.as_slice());
-    let theme = plan.theme.clone();
+    let sources = agent::resolve_slides(plan, previous.as_ref())?;
+    let theme = &plan.theme;
+    let old_theme = previous
+        .as_ref()
+        .and_then(|v| v.theme.as_ref())
+        .cloned()
+        .unwrap_or_default();
 
-    // The words and pictures of every slide, before painting.
-    let mut slides: Vec<Slide> = Vec::with_capacity(plan.slides.len());
-    let mut paint: Vec<(Option<usize>, String)> = Vec::new(); // (slide, prompt); None = background
-    for (i, s) in plan.slides.iter().enumerate() {
-        let before = old.get(i).filter(|o| o.editable());
-        let slide = match before {
-            Some(o) if s.keep => o.clone(),
-            _ => {
-                // Only layouts that place a picture get one; a third or more
-                // of a good deck is pure type.
-                let wants_art = s.layout.takes_art()
-                    && s.art_prompt
-                        .as_deref()
-                        .is_some_and(|p| !p.trim().is_empty());
-                let prompt = s.art_prompt.clone().unwrap_or_default();
-                let art = before
-                    .filter(|o| wants_art && o.art.is_some() && o.prompt == prompt)
-                    .and_then(|o| o.art.clone());
-                if wants_art && art.is_none() && !prompt.trim().is_empty() {
-                    paint.push((Some(i), deck::art_prompt(&theme, &prompt, s.layout, s.side)));
-                }
-                Slide {
-                    title: s.title.trim().into(),
-                    prompt,
-                    file: String::new(),
-                    layout: Some(s.layout),
-                    body: Vec::new(),
-                    eyebrow: s.eyebrow.trim().into(),
-                    lead: s.lead.trim().into(),
-                    points: s
-                        .points
-                        .iter()
-                        .filter(|p| !p.heading.trim().is_empty() || !p.text.trim().is_empty())
-                        .cloned()
-                        .collect(),
-                    callout: s.callout.trim().into(),
-                    shapes: s.shapes.clone(),
-                    side: s.side,
-                    role: s.role.trim().into(),
-                    notes: s.notes.trim().into(),
-                    art,
-                }
+    let mut slides = Vec::with_capacity(plan.slides.len());
+    let mut paint = Vec::new();
+    for (i, (s, before)) in plan.slides.iter().zip(sources).enumerate() {
+        let mut slide = if let Some(old) = before.filter(|_| s.keep) {
+            old.clone()
+        } else {
+            Slide {
+                title: s.title.trim().into(),
+                prompt: s.art_prompt.as_deref().unwrap_or_default().trim().into(),
+                layout: Some(s.layout),
+                eyebrow: s.eyebrow.trim().into(),
+                lead: s.lead.trim().into(),
+                points: s
+                    .points
+                    .iter()
+                    .filter(|p| !p.heading.trim().is_empty() || !p.text.trim().is_empty())
+                    .cloned()
+                    .collect(),
+                callout: s.callout.trim().into(),
+                shapes: s.shapes.clone(),
+                side: s.side,
+                role: s.role.trim().into(),
+                notes: s.notes.trim().into(),
+                ..Slide::default()
             }
         };
+        if let Some(layout) = slide.layout {
+            if !layout.takes_art() {
+                slide.art = None;
+            } else if !slide.prompt.trim().is_empty() {
+                let prompt = deck::art_prompt(theme, &slide.prompt, layout, slide.side);
+                slide.art = before
+                    .filter(|old| {
+                        old.layout == Some(layout)
+                            && (layout != Layout::Split || old.side == slide.side)
+                            && deck::art_prompt(&old_theme, &old.prompt, layout, old.side) == prompt
+                    })
+                    .and_then(|old| old.art.clone());
+                if slide.art.is_none() {
+                    paint.push((Some(i), prompt));
+                }
+            }
+        }
         slides.push(slide);
     }
+
+    let old_background_prompt = previous
+        .as_ref()
+        .and_then(|v| v.background_prompt.as_deref());
+    let background_prompt = plan
+        .background_prompt
+        .as_deref()
+        .map(str::trim)
+        .or(old_background_prompt);
     let mut background = previous.as_ref().and_then(|v| v.background.clone());
-    // A picture only behind title, section and quote slides, and only when asked for.
-    let wants_background = !plan.background_prompt.trim().is_empty()
-        && slides
-            .iter()
-            .any(|s| s.layout.is_some_and(Layout::is_dark) && s.art.is_none());
-    if background.is_none() && wants_background {
-        paint.push((
-            None,
-            deck::background_prompt(&theme, &plan.background_prompt),
-        ));
+    let wants_background = slides.iter().enumerate().any(|(i, s)| {
+        s.layout.is_some_and(Layout::is_dark)
+            && s.art.is_none()
+            && !paint.iter().any(|(slot, _)| *slot == Some(i))
+    });
+    if !wants_background || background_prompt == Some("") {
+        background = None;
+    } else if let Some(brief) = background_prompt {
+        let prompt = deck::background_prompt(theme, brief);
+        let compatible = old_background_prompt
+            .is_some_and(|old| deck::background_prompt(&old_theme, old) == prompt);
+        if background.is_none() || !compatible {
+            paint.push((None, prompt));
+        }
     }
 
     let total = paint.len();
@@ -285,45 +303,58 @@ pub async fn deck(
     let painted = painted.into_iter().collect::<Result<Vec<_>, _>>()?;
 
     let store = locked(store);
-    for ((slot, _), bytes) in paint.iter().zip(&painted) {
+    let mut written = Vec::new();
+    let mut write = |bytes: &[u8]| {
         let file = store.write_image(bytes)?;
-        match slot {
-            Some(i) => slides[*i].art = Some(file),
-            None => background = Some(file),
+        written.push(file.clone());
+        Ok(file)
+    };
+    let result = (|| {
+        for ((slot, _), bytes) in paint.iter().zip(&painted) {
+            let file = write(bytes)?;
+            match slot {
+                Some(i) => slides[*i].art = Some(file),
+                None => background = Some(file),
+            }
+        }
+        let title = if plan.title.trim().is_empty() {
+            previous_title.unwrap_or_default()
+        } else {
+            plan.title.trim().to_owned()
+        };
+        draw_all(
+            &store,
+            theme,
+            &title,
+            background.as_deref(),
+            &mut slides,
+            &mut write,
+            progress,
+        )?;
+        let new = NewVersion {
+            instruction: message.into(),
+            model: look.model,
+            quality: look.quality,
+            file: slides[0].file.clone(),
+            reply,
+            prompt: None,
+            slides,
+            theme: Some(theme.clone()),
+            background,
+            background_prompt: background_prompt.map(str::to_owned),
+            deck_title: Some(title),
+        };
+        match edit {
+            Some((project, from)) => store.append(project, from, new),
+            None => store.create(Kind::Deck, new),
+        }
+    })();
+    if result.is_err() {
+        for file in written {
+            let _ = std::fs::remove_file(store.file_path(&file));
         }
     }
-    let title = if plan.title.trim().is_empty() {
-        previous_title.unwrap_or_default()
-    } else {
-        plan.title.trim().to_owned()
-    };
-    draw_all(
-        &store,
-        &theme,
-        &title,
-        background.as_deref(),
-        &mut slides,
-        progress,
-    )?;
-    let new = NewVersion {
-        instruction: message.into(),
-        model: look.model,
-        quality: look.quality,
-        file: slides[0].file.clone(),
-        reply,
-        prompt: None,
-        slides,
-        theme: Some(theme),
-        background,
-    };
-    let mut project = match edit {
-        Some((project, from)) => store.append(project, from, new)?,
-        None => store.create(Kind::Deck, new)?,
-    };
-    if edit.is_none() && !plan.title.trim().is_empty() {
-        project = store.rename(&project.id, plan.title.trim())?;
-    }
-    Ok(project)
+    result
 }
 
 /// How far a deck has got.
@@ -342,6 +373,7 @@ fn draw_all(
     title: &str,
     background: Option<&str>,
     slides: &mut [Slide],
+    write: &mut impl FnMut(&[u8]) -> Result<String, ImagineError>,
     progress: &(dyn Fn(Step) + Sync),
 ) -> Result<(), ImagineError> {
     let background = background.map(|f| store.read_file(f)).transpose()?;
@@ -351,14 +383,19 @@ fn draw_all(
             done: i,
             total: pages,
         });
+        if !slide.editable() {
+            continue;
+        }
         let art = slide
             .art
             .as_deref()
             .map(|f| store.read_file(f))
             .transpose()?;
         let content = slide.content(i + 1, pages, title, background.is_some());
-        let png = deck::render(theme, &content, background.as_deref(), art.as_deref())?;
-        slide.file = store.write_image(&png)?;
+        let (png, review) =
+            crate::review::render(theme, &content, background.as_deref(), art.as_deref())?;
+        slide.review = (!review.is_empty()).then_some(review);
+        slide.file = write(&png)?;
     }
     Ok(())
 }
@@ -389,8 +426,12 @@ pub fn export_pptx(
     for (i, s) in v.slides.iter().enumerate() {
         slides.push(match s.layout {
             Some(_) => {
-                let content = s.content(i + 1, pages, &p.title, background.is_some());
-                let (page, marks) = deck::compose(&theme, &content);
+                let title = v.deck_title.as_deref().unwrap_or(&p.title);
+                let content = s.content(i + 1, pages, title, background.is_some());
+                let (page, mut marks) = deck::compose(&theme, &content);
+                if let Some(review) = &s.review {
+                    review.apply(&mut marks);
+                }
                 crate::pptx::ExportSlide {
                     page,
                     marks,

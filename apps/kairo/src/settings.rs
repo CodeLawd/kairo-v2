@@ -31,6 +31,7 @@ type Senders = Arc<Mutex<Vec<UnboundedSender<BackendEvent>>>>;
 pub struct ServicesSettings {
     services: Arc<ApplicationServices>,
     senders: Senders,
+    remote: Arc<crate::remote::RemoteControl>,
     _progress: kairo_scripture::installer::Unsubscribe,
 }
 
@@ -102,9 +103,16 @@ impl ServicesSettings {
                     broadcast(&senders, BackendEvent::PackProgress(progress.clone()))
                 })
         };
+        let remote = {
+            let senders = senders.clone();
+            crate::remote::RemoteControl::new(services.clone(), move || {
+                broadcast(&senders, BackendEvent::Companion)
+            })
+        };
         Self {
             services,
             senders,
+            remote,
             _progress: progress,
         }
     }
@@ -167,6 +175,7 @@ impl SettingsBackend for ServicesSettings {
                     .into_iter()
                     .map(|device| InputDevice {
                         kind: kairo_stt::devices::input_kind(&device).label().into(),
+                        channels: kairo_stt::devices::input_channel_count(&device.id),
                         device,
                     })
                     .collect()
@@ -193,6 +202,7 @@ impl SettingsBackend for ServicesSettings {
     fn start_meter(
         &self,
         device_id: String,
+        channel: u16,
     ) -> Reply<Result<(MeterHandle, UnboundedReceiver<MeterEvent>), String>> {
         try_on_runtime(&self.services, async move {
             // Without microphone access macOS hands the capture silence, so a
@@ -203,7 +213,7 @@ impl SettingsBackend for ServicesSettings {
             }
             tokio::task::spawn_blocking(move || {
                 let (tx, rx) = unbounded();
-                let handle = kairo_stt::capture::start_capture(&device_id, move |event| {
+                let handle = kairo_stt::capture::start_capture(&device_id, channel, move |event| {
                     let event = match event {
                         CaptureEvent::Level(level) => MeterEvent::Level(level),
                         CaptureEvent::Error(error) => MeterEvent::Error(error.message),
@@ -217,6 +227,30 @@ impl SettingsBackend for ServicesSettings {
             .await
             .map_err(|e| e.to_string())?
         })
+    }
+
+    fn companion(&self) -> ui_settings::CompanionStatus {
+        self.remote.status()
+    }
+
+    fn companion_set(&self, enabled: bool, port: u16) -> Reply<Result<(), String>> {
+        let remote = self.remote.clone();
+        try_on_runtime(
+            &self.services,
+            async move { remote.set(enabled, port).await },
+        )
+    }
+
+    fn companion_pairing(&self, open: bool) {
+        self.remote.pairing(open);
+    }
+
+    fn companion_answer(&self, allow: bool) {
+        self.remote.answer(allow);
+    }
+
+    fn companion_revoke(&self, id: String) {
+        self.remote.revoke(&id);
     }
 
     fn send_test(&self) -> Reply<Result<bool, String>> {

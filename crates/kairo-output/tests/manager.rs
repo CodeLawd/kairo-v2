@@ -1306,3 +1306,117 @@ async fn prompter_goes_over_one_audience_screen_and_comes_off() {
     assert_eq!(r.manager.teleprompter_stage(), None);
     assert!(!r.manager.teleprompter_transport(StageOperation::Play));
 }
+
+#[tokio::test]
+async fn prompter_targets_every_screen_and_stage_and_lends_a_confidence_monitor() {
+    use kairo_domain::{
+        program::StageDisplayMode,
+        teleprompter::{StageContent, StagePayload},
+    };
+    let stage_content =
+        |r: &Rig, id: &str| match r.engine.state(id).unwrap().stage.unwrap().decode() {
+            Ok(StagePayload::Tagged(content)) => content,
+            other => panic!("unexpected stage view: {other:?}"),
+        };
+    let mut r = rig();
+    r.engine.set_displays(vec![
+        display(2, "Main", 0, false),
+        display(3, "Monitor", 1920, false),
+        display(4, "Prompter", 3840, false),
+    ]);
+    let monitor = stage("monitor", Some(3), "Monitor");
+    assert_eq!(monitor.mode, StageDisplayMode::ConfidenceMonitor);
+    let mut prompter = stage("prompter", Some(4), "Prompter");
+    prompter.mode = StageDisplayMode::Teleprompter;
+    r.settings.presentation.lock().unwrap().stage_displays = vec![monitor, prompter];
+    r.manager
+        .reconcile(Some(vec![screen("main", 2, "Main")]))
+        .await;
+    let targets: Vec<String> = r
+        .manager
+        .prompter_targets()
+        .into_iter()
+        .map(|t| t.id)
+        .collect();
+    assert_eq!(targets, ["main", "monitor", "prompter"]);
+    assert!(r.manager.prompter_targets().iter().all(|t| t.ready));
+    r.manager
+        .load_teleprompter("talk".into(), "Olá mundo".into(), 64.0, 0.4, false);
+
+    // A confidence monitor shows the prompter while it is live there.
+    assert!(matches!(
+        stage_content(&r, "monitor"),
+        StageContent::ConfidenceMonitor(_)
+    ));
+    assert!(r.manager.prompter_go_live("monitor".into()));
+    assert_eq!(r.manager.teleprompter_stage(), Some("monitor"));
+    assert!(r.manager.teleprompter_transport(StageOperation::Play));
+    let StageContent::Teleprompter(view) = stage_content(&r, "monitor") else {
+        panic!("missing prompter on the confidence monitor");
+    };
+    assert_eq!(view.text, "Olá mundo");
+
+    // Moving to the audience screen gives the monitor its own view back.
+    assert!(r.manager.prompter_go_live("main".into()));
+    assert!(matches!(
+        stage_content(&r, "monitor"),
+        StageContent::ConfidenceMonitor(_)
+    ));
+    assert!(r.engine.state("main").unwrap().prompter.is_some());
+    assert_eq!(r.manager.teleprompter_stage(), Some("main"));
+
+    // The Teleprompter-mode stage behaves as before.
+    assert!(r.manager.prompter_go_live("prompter".into()));
+    assert!(r.engine.state("main").unwrap().prompter.is_none());
+    let StageContent::Teleprompter(view) = stage_content(&r, "prompter") else {
+        panic!("missing prompter on the stage");
+    };
+    assert_eq!(view.text, "Olá mundo");
+    r.manager.prompter_take_off();
+    let StageContent::Teleprompter(blank) = stage_content(&r, "prompter") else {
+        panic!("Teleprompter-mode stage left the prompter");
+    };
+    assert!(blank.text.is_empty());
+    assert!(matches!(
+        stage_content(&r, "monitor"),
+        StageContent::ConfidenceMonitor(_)
+    ));
+}
+
+#[tokio::test]
+async fn prompter_targets_card_and_syphon_outputs_when_there_is_no_screen() {
+    use kairo_domain::teleprompter::{StageContent, StagePayload};
+    let mut r = rig();
+    let mut syphon = output("syphon", OverlayOutputKind::Syphon);
+    syphon.name = String::new();
+    let outputs = vec![card("card"), syphon];
+    r.manager.reconcile(Some(outputs)).await;
+    r.manager
+        .video_devices_changed(devices(&[("card", true, "")]));
+    let targets = r.manager.prompter_targets();
+    assert_eq!(
+        targets
+            .iter()
+            .map(|t| (t.id.as_str(), t.name.as_str()))
+            .collect::<Vec<_>>(),
+        [("card", "card"), ("syphon", "Syphon")]
+    );
+    assert!(targets.iter().all(|t| t.ready), "{targets:?}");
+
+    r.manager
+        .load_teleprompter("talk".into(), "Olá mundo".into(), 64.0, 0.4, false);
+    assert!(r.manager.prompter_go_live("card".into()));
+    let Ok(StagePayload::Tagged(StageContent::Teleprompter(view))) =
+        r.engine.state("card").unwrap().prompter.unwrap().decode()
+    else {
+        panic!("missing prompter on the card");
+    };
+    assert_eq!(view.text, "Olá mundo");
+    assert!(r.manager.teleprompter_transport(StageOperation::Play));
+
+    assert!(r.manager.prompter_go_live("syphon".into()));
+    assert!(r.engine.state("card").unwrap().prompter.is_none());
+    assert!(r.engine.state("syphon").unwrap().prompter.is_some());
+    r.manager.prompter_take_off();
+    assert!(r.engine.state("syphon").unwrap().prompter.is_none());
+}

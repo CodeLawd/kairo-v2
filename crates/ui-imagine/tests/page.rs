@@ -49,6 +49,8 @@ fn version(id: String, parent: Option<String>, instruction: &str) -> Version {
         slides: Vec::new(),
         theme: None,
         background: None,
+        background_prompt: None,
+        deck_title: None,
     }
 }
 
@@ -146,6 +148,12 @@ impl ImagineBackend for Fake {
                                 file: format!("{i}.png"),
                                 layout: Some(Layout::Bullets),
                                 body: vec!["A point".into()],
+                                review: (i == 1).then(|| {
+                                    serde_json::from_value(serde_json::json!({
+                                        "corrections": [], "issues": ["contrast"]
+                                    }))
+                                    .unwrap()
+                                }),
                                 ..Slide::default()
                             })
                             .collect();
@@ -693,10 +701,13 @@ fn a_deck_opens_in_a_preview_beside_the_chat(cx: &mut TestAppContext) {
     click(cx, &o, &ids::version(0));
     assert!(exists(cx, &o, ids::CANVAS));
     assert!(exists(cx, &o, &ids::page(2)));
+    assert!(!exists(cx, &o, ids::SLIDE_REVIEW));
     click(cx, &o, &ids::page(1));
+    assert!(exists(cx, &o, ids::SLIDE_REVIEW));
     assert_eq!(read(cx, &o, |p| p.canvas().unwrap().page), 1);
     click(cx, &o, ids::CANVAS_NEXT);
     assert_eq!(read(cx, &o, |p| p.canvas().unwrap().page), 2);
+    assert!(!exists(cx, &o, ids::SLIDE_REVIEW));
     click(cx, &o, ids::CANVAS_PREV);
     assert_eq!(read(cx, &o, |p| p.canvas().unwrap().page), 1);
     // The edge between the chat and the slides drags.

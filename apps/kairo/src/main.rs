@@ -39,9 +39,11 @@ mod imagine;
 mod lyrics;
 mod media;
 mod motion;
+mod navigation;
 mod operator;
 mod power;
 mod quote_detector;
+mod remote;
 mod screens;
 mod scripture;
 pub mod services;
@@ -299,6 +301,7 @@ fn open_operator_window(
     let transfer_services = services.clone();
     let teleprompter_services = services.clone();
     let teleprompter_ui_state = ui_state.clone();
+    let program = services.program.clone();
     let opened = gpui_kit::open_window(options, cx, move |window, cx| {
         // "Match system" follows macOS switching between light and dark.
         window
@@ -440,11 +443,17 @@ fn open_operator_window(
             // A live deck owns the clicker everywhere: on any other screen,
             // Page Down and Page Up (what clickers send) step the deck that is
             // on the screens; the arrow keys stay with the open screen.
-            let live_slides = documents_page.downgrade();
+            let targets = navigation::Targets {
+                program: program.clone(),
+                lyrics: lyrics_page.read(cx).model().downgrade(),
+                scripture: scripture_page.read(cx).model().downgrade(),
+                documents: documents_page.downgrade(),
+            };
+            navigation::install(targets.clone(), cx);
             let live_shell = shell.downgrade();
             cx.intercept_keystrokes(move |event, window, cx| {
                 let k = &event.keystroke;
-                let delta = match k.key.as_str() {
+                let delta: i8 = match k.key.as_str() {
                     "pagedown" => 1,
                     "pageup" => -1,
                     _ => return,
@@ -457,19 +466,21 @@ fn open_operator_window(
                     return;
                 };
                 let s = shell.read(cx);
-                // Slides handles its own keys; a field or a dialog keeps them.
+                // A field or a dialog keeps them; Slides pages its own deck.
                 let typing = window.context_stack().iter().any(|c| c.contains("Input"));
+                if s.overlay().is_some() || s.quit_open() || typing {
+                    return;
+                }
+                let source = targets.source(cx);
                 if s.route() == ui_shell::Route::Documents
-                    || s.overlay().is_some()
-                    || s.quit_open()
-                    || typing
+                    && source != navigation::Source::Lyrics
+                    && source != navigation::Source::Scripture
                 {
                     return;
                 }
-                if live_slides
-                    .update(cx, |page, cx| page.step_live(delta, cx))
-                    .unwrap_or(false)
-                {
+                // Companion's Next and Previous take the same path.
+                if source != navigation::Source::Nothing {
+                    targets.step(delta, cx);
                     cx.stop_propagation();
                 }
             })

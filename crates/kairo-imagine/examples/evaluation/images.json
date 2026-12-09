@@ -1,0 +1,16 @@
+[
+  {
+    "prompt": "Make a cool blue worship background with subtle light from the edges and room for centered white lyrics.",
+    "original_prompt": false,
+    "lyrics": "Your steadfast love endures\nYour mercy meets us here"
+  },
+  {
+    "prompt": "Illustrate Paul and Silas singing in prison at midnight in a textured watercolor style, with warm lamplight and muted indigo shadows.",
+    "original_prompt": false
+  },
+  {
+    "prompt": "Soften the existing light while keeping the subject, framing, and cool blue palette.",
+    "original_prompt": false,
+    "reference": "reference.png"
+  }
+]

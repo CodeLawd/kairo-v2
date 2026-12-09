@@ -5,6 +5,7 @@
 
 mod account;
 mod audio;
+mod companion;
 mod general;
 mod overlay;
 mod scripture;
@@ -12,6 +13,7 @@ mod shortcuts;
 
 pub use account::{AccountPane, role_label};
 pub use audio::AudioPane;
+pub use companion::CompanionPane;
 pub use general::{WorkspaceBusy, WorkspacePane};
 pub use scripture::{LibraryPane, TracePane};
 pub use shortcuts::ShortcutsPane;
@@ -20,6 +22,7 @@ pub use shortcuts::ShortcutsPane;
 pub mod ids {
     pub use super::account::ids as account;
     pub use super::audio::ids as audio;
+    pub use super::companion::ids as companion;
     pub use super::general::ids as general;
     pub use super::overlay::ids as overlay;
     pub use super::scripture::ids as scripture;

@@ -40,6 +40,10 @@ pub struct WhatsNewSettings {
 #[serde(rename_all = "camelCase")]
 pub struct AudioSettings {
     pub device_id: String,
+    /// The one input channel to listen to, from 1; 0 mixes them all. Picks a
+    /// mic out of a many-channel input such as Dante Virtual Soundcard.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub channel: u16,
     #[serde(flatten)]
     pub extra: Extra,
 }
@@ -115,6 +119,10 @@ fn default_true() -> bool {
 
 fn is_true(value: &bool) -> bool {
     *value
+}
+
+fn is_zero(value: &u16) -> bool {
+    *value == 0
 }
 
 fn is_false(value: &bool) -> bool {

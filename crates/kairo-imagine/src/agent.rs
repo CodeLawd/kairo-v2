@@ -64,7 +64,10 @@ pub struct SlidePlan {
     pub notes: String,
     /// A picture for a text-and-picture slide.
     pub art_prompt: Option<String>,
-    /// Keep the current deck's slide at this position unchanged.
+    /// The source version and original slide number, e.g. `version:3`.
+    #[serde(default)]
+    pub source_slide: Option<String>,
+    /// Preserve the source slide's copy, layout and art brief.
     pub keep: bool,
 }
 
@@ -72,12 +75,12 @@ pub struct SlidePlan {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DeckPlan {
     pub title: String,
-    /// The sequence of layouts, written before the slides to check variety.
+    /// The sequence of layouts in source order.
     #[serde(default)]
     pub rhythm: Vec<String>,
     pub theme: DeckTheme,
-    /// The shared background art.
-    pub background_prompt: String,
+    /// The shared background brief. On edits, None preserves it and an empty string removes it.
+    pub background_prompt: Option<String>,
     pub slides: Vec<SlidePlan>,
 }
 
@@ -97,6 +100,30 @@ pub struct Plan {
     pub motion: Option<String>,
 }
 
+const BASELINE_IMAGE_DIRECTION: &str = "For image and edit_image, image_prompt is the operator's request rewritten by an expert prompt \
+writer for the image model; the operator's words are often short or loose, so enhance them without changing what \
+they asked for. Keep every detail they gave (subject, scripture story, colours, mood, style, anything to avoid) and \
+add what they left out, in this order: the subject and action, concrete and specific; the setting and era; the \
+composition for a wide 16:9 screen (camera angle, framing, where the subject sits, and calm open space where words \
+will go when it is a background); lighting and time of day; a colour palette; the medium or style (photograph, \
+painting, illustration...) with its texture; and the mood. Write it as flowing sentences of 60 to 120 words, not a \
+list of tags. Keep it reverent and appropriate for church: dignified figures, no gore, no caricature. Unless the \
+operator asks for words in the picture, end with: no text, letters or logos. For edit_image, describe the change \
+precisely and say what must stay the same (composition, subject, faces, palette) unless they asked to change it. \
+deck is null.\n";
+
+const PURPOSE_AWARE_IMAGE_DIRECTION: &str = "For image and edit_image, write image_prompt for the purpose inferred from the request \
+and conversation. Preserve every explicit choice of subject, palette, style, framing, mood and exclusions.\n\
+- Lyric and text-overlay backgrounds: respect the requested text position, or use a quiet center when unspecified. \
+Keep detail and local contrast variation low in that area. Keep the requested palette and atmosphere; leave the \
+subject open when none was requested.\n\
+- Illustrations and general artwork: develop the subject, setting, light and composition where they help express \
+the idea. Use widescreen framing and keep important details legible at a distance for projected artwork.\n\
+- Edits: assume the current image is the reference. State the requested change precisely and preserve unrelated \
+subjects, faces, framing, style and palette. Keep a small edit brief.\n\
+Write only the direction the image needs. Keep it appropriate for church. Omit text, letters and logos unless \
+requested. For images and edits, deck is null.\n";
+
 const INSTRUCTIONS: &str = "You are Imagine, the creative assistant inside Kairo, presentation software for churches. \
 You make images and slide decks.\n\
 Decide the action:\n\
@@ -114,21 +141,10 @@ you cannot animate.\n\
 When they ask for a new or changed picture that moves (flowing, drifting, slow motion, a loop, a motion background), \
 use image or edit_image and also set motion: Kairo makes the still, then moves it. Write image_prompt for the still \
 frame only, leaving out words about movement, looping or video. For deck, edit_slides and ask, motion is null.\n\
-For image and edit_image, image_prompt is the operator's request rewritten by an expert prompt \
-writer for the image model; the operator's words are often short or loose, so enhance them without changing what \
-they asked for. Keep every detail they gave (subject, scripture story, colours, mood, style, anything to avoid) and \
-add what they left out, in this order: the subject and action, concrete and specific; the setting and era; the \
-composition for a wide 16:9 screen (camera angle, framing, where the subject sits, and calm open space where words \
-will go when it is a background); lighting and time of day; a colour palette; the medium or style (photograph, \
-painting, illustration...) with its texture; and the mood. Write it as flowing sentences of 60 to 120 words, not a \
-list of tags. Keep it reverent and appropriate for church: dignified figures, no gore, no caricature. Unless the \
-operator asks for words in the picture, end with: no text, letters or logos. For edit_image, describe the change \
-precisely and say what must stay the same (composition, subject, faces, palette) unless they asked to change it. \
-deck is null.\n\
-For deck and edit_slides, work as a presentation art director and visual systems architect. Kairo \
+{image_direction}For deck and edit_slides, work as a presentation art director and visual systems architect. Kairo \
 draws every slide from your structured content; the image model only paints pictures, which never contain text.\n\
 LAYOUT ENGINE. Read the exact shape of each slide's information and choose the composition that fits it; never \
-force content into a default grid, and never use the same layout on two consecutive slides. Archetypes:\n\
+force content into a default grid. Repeat a layout when consecutive slides express parallel ideas. Archetypes:\n\
 - title: the opening. eyebrow, title, lead as subtitle, callout as a one-line tagline.\n\
 - section: a break between parts. eyebrow, title, optional lead.\n\
 - hero: monumental statement. One oversized thesis as the title in open space, optional eyebrow and a short lead. No points.\n\
@@ -136,23 +152,20 @@ force content into a default grid, and never use the same layout on two consecut
 - kpi: data spotlight. 1 to 3 massive figures as label (or value), heading a micro-label of 2 to 4 words, text one short line. No long text.\n\
 - timeline: sequential flow of 3 to 5 connected milestones; label names the stage (Week 1, 2019), heading and a short text.\n\
 - full_bleed: an edge-to-edge picture (art_prompt required) with minimal high-contrast words in its open space; side is where the subject sits, the words go opposite. Up to 2 points.\n\
-- split: 60/40 split screen, only to contrast two opposing states (exactly 2 points, label Before/After or similar, the stronger state second) or to pair tight copy with a picture (give art_prompt, up to 3 points). side is where the picture or stronger state sits; alternate left and right across the deck.\n\
+- split: 60/40 split screen, only to contrast two opposing states (exactly 2 points, label Before/After or similar, the stronger state second) or to pair tight copy with a picture (give art_prompt, up to 3 points). side is where the picture or stronger state sits.\n\
 - panoramic: headline and takeaway on top, then a wide picture (art_prompt) or a row of 3 to 5 comparison columns below.\n\
 - editorial: a minimalist typographic list, 2 to 5 points with bold lead-in headings, a vertical accent line, no cards.\n\
 - cards: 2 to 6 even cards. checklist: 3 to 5 rules. steps: 2 to 4 boxed stages. stats: 2 to 4 boxed figures.\n\
-- chart: 3 to 7 bars; each point has heading, value (a number) and label (the value as shown). Only real figures the operator gave or well-known ones.\n\
+- chart: 3 to 7 bars; each point has heading, value (a number) and label (the value as shown). Use only figures supplied by the operator or in the source.\n\
 - quote: lead is the quotation, title the attribution.\n\
 - image_text: 2 to 4 points with a picture beside them (art_prompt). bullets: only when nothing else fits.\n\
-Write rhythm first: one entry per slide, like \"1 hook: hero\", so you can check the sequence varies and alternates dense \
-analytical slides with breathing-room slides. For each slide give role (its one job: hook, context, tension, proof, \
+Write rhythm first: one entry per slide, like \"1 hook: hero\", so you can check the sequence follows the source and leaves breathing room. For each slide give role (its one job: hook, context, tension, proof, \
 mechanism, comparison, vision, call_to_action) and plan (one sentence: why this layout fits the content and where things \
 sit on the 16:9 canvas) before its copy.\n\
-COPY. Headlines are sharp standalone takeaways of at most 10 words, never vague topic labels. Points use a bold lead-in \
+COPY. Use the speaker’s named points as headlines when supplied, in their original wording and order. Otherwise use short, specific takeaways. Points use a bold lead-in \
 heading and at most 10 words of text; at most 4 points unless the layout says otherwise. Cut filler. Content slides may \
-have an eyebrow (2 to 4 words), a lead (one framing sentence) and a callout (one memorable line). Add speaker notes of one \
-to three sentences.\n\
-PICTURES. Leave 30 to 40 percent of slides as pure typography, data or geometric structure so the visual slides hit \
-harder. Lock one art direction for the whole deck in theme.style: medium, lighting, colour palette (matching the theme) and \
+have an eyebrow (2 to 4 words), a lead (one framing sentence) and a callout (one memorable line). Move supporting explanations into speaker notes.\n\
+PICTURES. Use artwork where it clarifies the content or sets a scene; typography and geometry can carry the rest. Lock one art direction for the whole deck in theme.style: medium, lighting, colour palette (matching the theme) and \
 texture; every picture follows it. Each art_prompt is a careful brief: a concrete, unexpected visual metaphor for that \
 slide's specific idea (never handshakes, puzzle pieces, light bulbs, glowing brains, people pointing at screens or other \
 stock clichés), framed for its layout (wide with negative space opposite the subject for full_bleed, one isolated subject \
@@ -172,11 +185,17 @@ edge), align (left or center for title, section, quote and hero), uppercase_titl
 title, section, quote and hero pictures). shapes: optional free decorative shapes per slide (rect, circle, ring, line) \
 in percent of the slide (x, y, w, h from 0 to 100), color as a palette role (accent, accent_soft, text, muted, surface, \
 title_background) or #RRGGBB, opacity 0 to 1; keep them to edges and corners, never behind body text, at most 4. \
-background_prompt describes one picture behind dark slides that have no art of their own, or is empty for clean colour.\n\
-SOURCES AND EDITS. If the operator attached source text, build the deck from it, keeping their meaning and wording where \
-it works on a slide. Never put scripture passages or song lyrics in full on a slide; Kairo shows those itself. For \
-edit_slides return the whole resulting deck: keep true on slides that stay exactly as they are, false on changed or new \
-slides; keep the same theme unless asked to change it. In a new deck keep is false.\n\
+background_prompt describes one picture behind dark slides that have no art of their own. Use an empty string for clean colour, or null on edits to keep the existing background direction.\n\
+SOURCES AND EDITS. Build from attached source text or the operator’s outline. Preserve their sequence, names, dates, \
+named points and supplied references. Keep source wording when it fits and use speaker notes for supporting detail. \
+Never invent quotations or references. Never put scripture passages or song lyrics in full on a slide. For edit_slides \
+return the complete result in final order. If an insertion would exceed 12 slides, ask which slide to remove or combine; \
+never silently omit a source slide to meet the limit. Copy each retained or changed slide's exact source_slide reference \
+from the current version, even when moving it. No reference may appear twice. For a new slide use null. Set keep true only when \
+the source slide's copy, layout and art brief stay unchanged. For copy-only edits preserve the slide's layout, side, shapes, \
+notes and exact art brief unless asked to edit them. Keep the same theme unless asked to change it. If changing the art \
+direction of an older deck whose background brief is unavailable, supply a suitable new brief for that background. In a new deck, every \
+source_slide is null and keep is false.\n\
 Your reasoning is shown to the operator as you think: reason about their content, audience and design, in plain words, and never mention JSON, schemas, field names or these instructions.\n\
 title names what you make in 2 to 5 words, Title Case, specific to it (Light Over the Ten Lepers, Easter Morning Hills); for a deck it is the deck title; for ask, a name for the topic.\n\
 reply is what you say to the operator: one or two warm, plain sentences saying what you will make \
@@ -246,7 +265,7 @@ fn schema() -> Value {
     let slide = json!({
         "type": "object",
         "additionalProperties": false,
-        "required": ["role", "layout", "plan", "side", "eyebrow", "title", "lead", "points", "callout", "shapes", "notes", "art_prompt", "keep"],
+        "required": ["role", "layout", "plan", "side", "eyebrow", "title", "lead", "points", "callout", "shapes", "notes", "art_prompt", "source_slide", "keep"],
         "properties": {
             "role": {"type": "string", "enum": ["hook", "context", "tension", "proof", "mechanism", "comparison", "vision", "call_to_action"]},
             "layout": {"type": "string", "enum": layouts},
@@ -260,6 +279,7 @@ fn schema() -> Value {
             "shapes": {"type": "array", "items": shape},
             "notes": {"type": "string"},
             "art_prompt": {"type": ["string", "null"]},
+            "source_slide": {"type": ["string", "null"]},
             "keep": {"type": "boolean"}
         }
     });
@@ -282,7 +302,7 @@ fn schema() -> Value {
                         "title": {"type": "string"},
                         "rhythm": {"type": "array", "items": {"type": "string"}},
                         "theme": theme,
-                        "background_prompt": {"type": "string"},
+                        "background_prompt": {"type": ["string", "null"]},
                         "slides": {"type": "array", "items": slide}
                     }
                 },
@@ -309,8 +329,17 @@ fn context(project: Option<&Project>) -> String {
                 .as_ref()
                 .and_then(|t| serde_json::to_string(t).ok())
                 .unwrap_or_else(|| "none (an older deck of pictures)".into());
+            let background =
+                current
+                    .background_prompt
+                    .as_deref()
+                    .unwrap_or(if current.background.is_some() {
+                        "existing artwork (original brief unavailable)"
+                    } else {
+                        "none"
+                    });
             let mut s = format!(
-                "The current creation is a {}-slide deck. Its theme: {theme}.\nSlides:",
+                "The current creation is a {}-slide deck. Its theme: {theme}. Background brief: {background}.\nSlides:",
                 current.slides.len()
             );
             for (i, slide) in current.slides.iter().enumerate() {
@@ -329,8 +358,9 @@ fn context(project: Option<&Project>) -> String {
                     })
                     .collect();
                 s.push_str(&format!(
-                    "\n{}. [{layout}, role {}, side {}] eyebrow: {} | title: {} | lead: {} | points: {} | callout: {} | notes: {} | art: {}",
+                    "\n{}. [source_slide {}, {layout}, role {}, side {}] eyebrow: {} | title: {} | lead: {} | points: {} | callout: {} | notes: {} | shapes: {} | art: {}",
                     i + 1,
+                    slide_reference(current, i),
                     slide.role,
                     if slide.side == Side::Left { "left" } else { "right" },
                     slide.eyebrow,
@@ -339,6 +369,7 @@ fn context(project: Option<&Project>) -> String {
                     points.join(" / "),
                     slide.callout,
                     slide.notes,
+                    serde_json::to_string(&slide.shapes).unwrap_or_default(),
                     slide.prompt
                 ));
             }
@@ -346,13 +377,38 @@ fn context(project: Option<&Project>) -> String {
         }
     };
     out.push_str("\nConversation so far:");
-    for v in p.versions.iter().rev().take(8).rev() {
+    let mut history: Vec<&crate::Version> = Vec::new();
+    let mut next = Some(current);
+    while let Some(version) = next {
+        if history.len() == 8 || history.iter().any(|v| v.id == version.id) {
+            break;
+        }
+        history.push(version);
+        next = version.parent.as_deref().and_then(|id| p.version(id));
+    }
+    for v in history.into_iter().rev() {
         out.push_str(&format!("\nOperator: {}", v.instruction));
         if let Some(reply) = &v.reply {
             out.push_str(&format!("\nYou: {reply}"));
         }
     }
     out
+}
+
+/// Assemble the operator's request before the planner enhances it.
+pub fn planner_message(
+    message: &str,
+    style: Option<&str>,
+    attachment: Option<(&str, &str)>,
+) -> String {
+    let mut request = message.to_owned();
+    if let Some(style) = style {
+        request.push_str(&format!("\n\nStyle: {style}"));
+    }
+    if let Some((name, text)) = attachment {
+        request.push_str(&format!("\n\nAttached source ({name}):\n{text}"));
+    }
+    request
 }
 
 /// The body again, asking for a summary of the assistant's reasoning so
@@ -366,10 +422,24 @@ pub fn plan_body_with_thoughts(project: Option<&Project>, message: &str) -> Valu
 
 /// The `/v1/responses` body.
 pub fn plan_body(project: Option<&Project>, message: &str) -> Value {
+    plan_body_for_comparison(project, message, false)
+}
+
+/// Build the same planner request with either image direction for local evaluation.
+pub fn plan_body_for_comparison(
+    project: Option<&Project>,
+    message: &str,
+    purpose_aware: bool,
+) -> Value {
+    let image_direction = if purpose_aware {
+        PURPOSE_AWARE_IMAGE_DIRECTION
+    } else {
+        BASELINE_IMAGE_DIRECTION
+    };
     json!({
         "model": AGENT_MODEL,
         "input": [
-            {"role": "system", "content": INSTRUCTIONS},
+            {"role": "system", "content": INSTRUCTIONS.replace("{image_direction}", image_direction)},
             {"role": "system", "content": context(project)},
             {"role": "user", "content": message.trim()},
         ],
@@ -407,9 +477,6 @@ pub fn parse_plan(body: &Value, project: Option<&Project>) -> Result<Plan, Imagi
         .ok_or_else(|| ImagineError::Api("the assistant gave no answer".into()))?;
     let mut plan: Plan = serde_json::from_str(text)
         .map_err(|_| ImagineError::Api("the assistant's answer was unreadable".into()))?;
-    if let Some(deck) = &mut plan.deck {
-        deck.slides.truncate(MAX_SLIDES);
-    }
     let kind = project.map(|p| p.kind);
     // Edits need something to edit; otherwise make it new.
     plan.action = match (plan.action, kind) {
@@ -475,32 +542,71 @@ pub fn parse_plan(body: &Value, project: Option<&Project>) -> Result<Plan, Imagi
     if needs_slides && plan.deck.as_ref().is_none_or(|d| d.slides.is_empty()) {
         return Err(ImagineError::Api("the assistant planned no slides".into()));
     }
-    if plan.action == Action::Deck
-        && let Some(deck) = &mut plan.deck
-    {
-        deck.slides.iter_mut().for_each(|s| s.keep = false);
-    }
-    if let Some(deck) = &mut plan.deck {
-        vary(&mut deck.slides);
+    if needs_slides && let Some(deck) = &mut plan.deck {
+        if plan.action == Action::Deck {
+            deck.slides.truncate(MAX_SLIDES);
+        }
+        let source = project
+            .filter(|_| plan.action == Action::EditSlides)
+            .map(Project::current);
+        let sources = resolve_slides(deck, source)?;
+        for (slide, original) in deck.slides.iter_mut().zip(sources) {
+            if let Some(original) = original.filter(|_| slide.keep) {
+                slide.title.clone_from(&original.title);
+                if let Some(layout) = original.layout {
+                    slide.layout = layout;
+                }
+            }
+        }
     }
     Ok(plan)
 }
 
-/// Keeps the deck's rhythm: no layout twice in a row, and pictures and
-/// contrasts alternate sides. Slides kept unchanged are left alone.
-pub fn vary(slides: &mut [SlidePlan]) {
-    let mut last_side: Option<Side> = None;
-    for i in 0..slides.len() {
-        if i > 0 && !slides[i].keep && slides[i].layout == slides[i - 1].layout {
-            slides[i].layout = slides[i].layout.sibling();
-        }
-        if matches!(slides[i].layout, Layout::Split | Layout::FullBleed) {
-            if !slides[i].keep && last_side == Some(slides[i].side) {
-                slides[i].side = slides[i].side.flip();
-            }
-            last_side = Some(slides[i].side);
-        }
+fn slide_reference(version: &crate::Version, index: usize) -> String {
+    format!("{}:{}", version.id, index + 1)
+}
+
+/// Resolve all references before generating images or writing files.
+pub(crate) fn resolve_slides<'a>(
+    deck: &DeckPlan,
+    version: Option<&'a crate::Version>,
+) -> Result<Vec<Option<&'a crate::Slide>>, ImagineError> {
+    if version.is_some() && deck.slides.len() > MAX_SLIDES {
+        return Err(ImagineError::Api(format!(
+            "this edit would exceed the {MAX_SLIDES}-slide limit. Remove or combine a slide before adding another"
+        )));
     }
+    let mut used = std::collections::HashSet::new();
+    deck.slides
+        .iter()
+        .map(|slide| {
+            let Some(reference) = &slide.source_slide else {
+                if slide.keep {
+                    return Err(ImagineError::Api(
+                        "a kept slide has no source reference".into(),
+                    ));
+                }
+                return Ok(None);
+            };
+            let source = version
+                .and_then(|version| {
+                    version
+                        .slides
+                        .iter()
+                        .enumerate()
+                        .find_map(|(index, source)| {
+                            (slide_reference(version, index) == *reference).then_some(source)
+                        })
+                })
+                .ok_or_else(|| {
+                    ImagineError::Api("a slide reference is outside the selected version".into())
+                })?;
+            if !used.insert(reference) {
+                return Err(ImagineError::Api("a slide reference was used twice".into()));
+            }
+            Ok(Some(source))
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -541,7 +647,7 @@ mod tests {
         let plan = parse_plan(
             &answer(json!({"reply": "Here's a 2-slide deck.", "action": "deck", "image_prompt": null,
                 "deck": deck(json!([
-                    {"role": "hook", "layout": "title", "plan": "", "side": "right", "title": "A", "eyebrow": "", "lead": "sub", "points": [], "callout": "", "shapes": [], "notes": "", "art_prompt": null, "keep": true},
+                    {"role": "hook", "layout": "title", "plan": "", "side": "right", "title": "A", "eyebrow": "", "lead": "sub", "points": [], "callout": "", "shapes": [], "notes": "", "art_prompt": null, "keep": false},
                     {"role": "proof", "layout": "image_text", "plan": "", "side": "right", "title": "B", "eyebrow": "", "lead": "", "points": [{"label": "", "heading": "x", "text": "", "value": null}], "callout": "", "shapes": [], "notes": "n", "art_prompt": "a camera", "keep": false}
                 ]))})),
             None,
@@ -558,40 +664,86 @@ mod tests {
     }
 
     #[test]
-    fn no_layout_repeats_and_sides_alternate() {
-        let slide = |layout, side, keep| SlidePlan {
-            role: String::new(),
-            layout,
-            plan: String::new(),
-            side,
-            eyebrow: String::new(),
-            title: "T".into(),
-            lead: String::new(),
-            points: Vec::new(),
-            callout: String::new(),
-            shapes: Vec::new(),
-            notes: String::new(),
-            art_prompt: None,
-            keep,
+    fn an_insertion_into_a_full_deck_cannot_drop_the_last_slide() {
+        let original: Vec<_> = (1..=MAX_SLIDES)
+            .map(|n| {
+                json!({
+                    "file": "slide.png", "title": format!("Slide {n}"),
+                })
+            })
+            .collect();
+        let project: Project = serde_json::from_value(json!({
+            "id": "p", "title": "Full deck", "kind": "deck", "created": 0.0, "selected": "v",
+            "versions": [{"id": "v", "instruction": "make a deck", "quality": "medium",
+                "created": 0.0, "file": "slide.png", "slides": original}]
+        }))
+        .unwrap();
+        let mut slides: Vec<_> = (1..=MAX_SLIDES)
+            .map(|n| {
+                json!({
+                    "layout": "title", "title": "", "notes": "", "keep": true,
+                    "source_slide": format!("v:{n}"),
+                })
+            })
+            .collect();
+        let response = |slides: Vec<Value>| {
+            answer(json!({
+                "reply": "Here are the slides.", "action": "edit_slides", "image_prompt": null,
+                "deck": deck(json!(slides)),
+            }))
         };
-        let mut slides = vec![
-            slide(Layout::Cards, Side::Right, false),
-            slide(Layout::Cards, Side::Right, false),
-            slide(Layout::Split, Side::Right, false),
-            slide(Layout::Editorial, Side::Right, false),
-            slide(Layout::Split, Side::Right, false),
-            slide(Layout::Editorial, Side::Right, true),
-            slide(Layout::Editorial, Side::Right, true),
-        ];
-        vary(&mut slides);
-        assert_eq!(slides[1].layout, Layout::Bento);
-        assert_eq!(slides[4].side, Side::Left, "splits alternate sides");
+        let at_limit = parse_plan(&response(slides.clone()), Some(&project)).unwrap();
         assert_eq!(
-            slides[6].layout,
-            Layout::Editorial,
-            "kept slides stay as they are"
+            at_limit.deck.unwrap().slides.last().unwrap().title,
+            "Slide 12"
         );
-        assert!(schema().to_string().contains("full_bleed"));
+
+        slides.insert(
+            2,
+            json!({"layout": "quote", "title": "Reflection", "notes": "", "keep": false}),
+        );
+        let error = parse_plan(&response(slides), Some(&project)).unwrap_err();
+        assert!(matches!(error, ImagineError::Api(message) if message.contains("12-slide limit")));
+    }
+
+    #[test]
+    fn the_planner_only_sees_the_selected_versions_ancestors_in_order() {
+        let version = |id: &str, parent: Option<&str>, instruction: &str, reply: &str| {
+            json!({
+                "id": id, "parent": parent, "instruction": instruction, "reply": reply,
+                "quality": "medium", "created": 0.0, "file": "image.png"
+            })
+        };
+        let project: Project = serde_json::from_value(json!({
+            "id": "p", "title": "Tree", "kind": "image", "created": 0.0, "selected": "left",
+            "versions": [
+                version("root", None, "Make a tree", "The first tree"),
+                version("left", Some("root"), "Make it snow", "Snow added"),
+                version("child", Some("left"), "Add a deer", "Deer added"),
+                version("right", Some("root"), "Make it summer", "Summer added")
+            ]
+        }))
+        .unwrap();
+        let request = plan_body(Some(&project), "Soften the light");
+        let context = request["input"][1]["content"].as_str().unwrap();
+        assert_eq!(
+            context.split_once("Conversation so far:").unwrap().1,
+            "\nOperator: Make a tree\nYou: The first tree\nOperator: Make it snow\nYou: Snow added"
+        );
+    }
+
+    #[test]
+    fn parallel_slides_keep_the_layout_and_placement_the_planner_chose() {
+        let slide = json!({"layout": "full_bleed", "side": "left", "title": "A named point",
+            "notes": "", "art_prompt": "clouds", "keep": false});
+        let plan = parse_plan(
+            &answer(json!({"reply": "Here is the outline.", "action": "deck",
+            "image_prompt": null, "deck": deck(json!([slide.clone(), slide]))})),
+            None,
+        )
+        .unwrap();
+        let slides = plan.deck.unwrap().slides;
+        assert_eq!(slides[0], slides[1]);
     }
 
     #[test]

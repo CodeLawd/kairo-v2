@@ -10,6 +10,7 @@ pub mod motion;
 pub mod openai;
 pub mod pptx;
 pub mod preview;
+pub mod review;
 pub mod store;
 pub mod work;
 

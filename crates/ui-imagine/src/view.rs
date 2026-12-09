@@ -100,6 +100,7 @@ pub mod ids {
     pub const EMPTY: &str = "imagine-empty";
     /// The conversation view.
     pub const CHAT: &str = "imagine-chat";
+    pub const SLIDE_REVIEW: &str = "imagine-slide-review";
     pub const CANVAS: &str = "imagine-canvas";
     /// The edge between the conversation and the slides.
     pub const SPLIT: &str = "imagine-split";
@@ -2599,6 +2600,35 @@ impl ImaginePage {
                                     .gap_4()
                                     .child(stage)
                                     .when(several, |d| d.child(nav))
+                                    .children(
+                                        slide
+                                            .review
+                                            .as_ref()
+                                            .filter(|review| !review.issues().is_empty())
+                                            .map(|review| {
+                                                h_flex()
+                                                    .id(ids::SLIDE_REVIEW)
+                                                    .test_support()
+                                                    .items_start()
+                                                    .gap_2()
+                                                    .text_size(text::SM.size)
+                                                    .text_color(k.warning_text)
+                                                    .child(
+                                                        Icon::new(KairoIcon::AlertTriangle)
+                                                            .size_4(),
+                                                    )
+                                                    .child(
+                                                        div().flex_1().min_w_0().child(
+                                                            review
+                                                                .issues()
+                                                                .iter()
+                                                                .map(|issue| issue.label())
+                                                                .collect::<Vec<_>>()
+                                                                .join(" "),
+                                                        ),
+                                                    )
+                                            }),
+                                    )
                                     .children(notes),
                             ),
                     ),

@@ -44,6 +44,11 @@ pub struct Version {
     pub theme: Option<DeckTheme>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub background: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background_prompt: Option<String>,
+    /// The title used in this version's rendered footers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deck_title: Option<String>,
 }
 
 /// One slide of a deck version. Unchanged files are shared across versions.
@@ -86,6 +91,8 @@ pub struct Slide {
     /// The slide's own picture, for a text-and-picture slide.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub art: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review: Option<crate::review::Review>,
 }
 
 impl Slide {
@@ -155,6 +162,8 @@ pub struct NewVersion {
     pub slides: Vec<Slide>,
     pub theme: Option<DeckTheme>,
     pub background: Option<String>,
+    pub background_prompt: Option<String>,
+    pub deck_title: Option<String>,
 }
 
 impl NewVersion {
@@ -172,6 +181,8 @@ impl NewVersion {
             slides: self.slides,
             theme: self.theme,
             background: self.background,
+            background_prompt: self.background_prompt,
+            deck_title: self.deck_title,
         }
     }
 }
@@ -310,7 +321,12 @@ impl ImagineStore {
     }
 
     pub fn create(&self, kind: Kind, new: NewVersion) -> Result<Project, ImagineError> {
-        let title = title_of(&new.instruction);
+        let title = title_of(
+            new.deck_title
+                .as_deref()
+                .filter(|title| !title.is_empty())
+                .unwrap_or(&new.instruction),
+        );
         let version = new.into_version(None);
         let project = Project {
             id: uuid::Uuid::new_v4().to_string(),

@@ -37,7 +37,7 @@ fn main() {
         let stats = stats.clone();
         let relay = relay.clone();
         let mut last_chunk: Option<Instant> = None;
-        start_capture(&device, move |event| {
+        start_capture(&device, 0, move |event| {
             let mut s = stats.lock().unwrap();
             match event {
                 CaptureEvent::Pcm(pcm) => {

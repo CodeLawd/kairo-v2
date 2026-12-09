@@ -22,7 +22,9 @@ use kairo_core::engine::OutputEngine;
 use kairo_domain::brand::{NDI_SENDER_NAME, PRODUCT_NAME};
 use kairo_domain::displays::{Dimensions, DisplayBinding, frame_height_for, resolve_display};
 use kairo_domain::overlay::{DisplayInfo, OverlayOutput, OverlayOutputKind, TestPatternInput};
-use kairo_domain::overlay_outputs::{follows_program, is_rendered_kind, primary_ndi_output_id};
+use kairo_domain::overlay_outputs::{
+    follows_program, is_rendered_kind, output_destination_label, primary_ndi_output_id,
+};
 use kairo_domain::program::{
     OutputShowFilter, PresentationSettings, ProgramState, StageDisplayStatus, StageView,
     confidence_for, next_time_of_day, program_layers_for, screen_timer_style, transition_ms,
@@ -929,50 +931,62 @@ impl SurfaceManager {
         self.prompter_ready(target).then_some(target)
     }
 
-    fn is_teleprompter_stage(&self, id: &str) -> bool {
+    /// An enabled stage display, in any mode: each can take the prompter.
+    fn is_stage_display(&self, id: &str) -> bool {
         self.presentation_cache
             .as_ref()
             .is_some_and(|presentation| {
-                presentation.stage_displays.iter().any(|config| {
-                    config.id == id
-                        && config.enabled
-                        && config.mode == kairo_domain::program::StageDisplayMode::Teleprompter
-                })
+                presentation
+                    .stage_displays
+                    .iter()
+                    .any(|config| config.id == id && config.enabled)
             })
     }
 
-    fn is_screen(&self, id: &str) -> bool {
+    /// Whether the stage display shows the prompter rather than the
+    /// confidence monitor: always in Teleprompter mode, otherwise only
+    /// while the prompter is live on it.
+    fn stage_shows_prompter(&self, config: &kairo_domain::program::StageDisplayConfig) -> bool {
+        config.mode == kairo_domain::program::StageDisplayMode::Teleprompter
+            || (self.prompter_live && self.prompter_target.as_deref() == Some(config.id.as_str()))
+    }
+
+    /// An enabled audience output of any kind Kairo renders: a screen,
+    /// NDI feed, Syphon server or video card.
+    fn audience_output(&self, id: &str) -> Option<&OverlayOutput> {
         self.outputs
             .iter()
-            .any(|o| o.id == id && o.enabled && o.kind == OverlayOutputKind::Screen)
+            .find(|o| o.id == id && o.enabled && is_rendered_kind(o.kind))
     }
 
     fn prompter_ready(&self, id: &str) -> bool {
-        if self.is_teleprompter_stage(id) {
+        if self.is_stage_display(id) {
             self.stage_states.get(id).is_some_and(|state| state.ready)
         } else {
-            self.is_screen(id) && self.screen_states.get(id).is_some_and(|state| state.ready)
+            self.audience_output(id)
+                .is_some_and(|output| self.output_state(output).ready)
         }
     }
 
-    /// Where the prompter can go: every enabled audience screen and every
-    /// stage display in Teleprompter mode, as (id, name, ready, reason).
+    /// Where the prompter can go: every enabled audience output (screen,
+    /// NDI, Syphon or video card) and every enabled stage display, as (id,
+    /// name, ready, reason).
     pub fn prompter_targets(&self) -> Vec<PrompterTarget> {
         let mut targets: Vec<PrompterTarget> = self
             .outputs
             .iter()
-            .filter(|o| o.enabled && o.kind == OverlayOutputKind::Screen)
+            .filter(|o| o.enabled && is_rendered_kind(o.kind))
             .map(|o| {
-                let state = self.screen_states.get(&o.id);
+                let state = self.output_state(o);
                 PrompterTarget {
                     id: o.id.clone(),
-                    name: if o.name.is_empty() {
-                        "Screen".into()
-                    } else {
-                        o.name.clone()
+                    name: match (o.name.is_empty(), o.kind) {
+                        (false, _) => o.name.clone(),
+                        (true, OverlayOutputKind::Screen) => "Screen".into(),
+                        (true, kind) => output_destination_label(kind).into(),
                     },
-                    ready: state.is_some_and(|s| s.ready),
-                    reason: state.map(|s| s.reason.clone()).unwrap_or_default(),
+                    ready: state.ready,
+                    reason: state.reason,
                 }
             })
             .collect();
@@ -981,9 +995,7 @@ impl SurfaceManager {
                 presentation
                     .stage_displays
                     .iter()
-                    .filter(|c| {
-                        c.enabled && c.mode == kairo_domain::program::StageDisplayMode::Teleprompter
-                    })
+                    .filter(|c| c.enabled)
                     .map(|c| {
                         let state = self.stage_states.get(&c.id);
                         PrompterTarget {
@@ -1022,7 +1034,8 @@ impl SurfaceManager {
     }
 
     /// Take the prompter off its output; the output shows its own content
-    /// again (an audience screen) or goes black (a stage display).
+    /// again (an audience screen or a confidence monitor) or goes black (a
+    /// stage display in Teleprompter mode).
     pub fn prompter_take_off(&mut self) {
         self.prompter_live = false;
         self.stage_position = None;
@@ -1042,14 +1055,16 @@ impl SurfaceManager {
                 continue;
             };
             match role {
-                Role::Stage if self.is_teleprompter_stage(&id) => {
+                // Every stage, so a confidence monitor the prompter leaves
+                // gets its own view back; unchanged views are not resent.
+                Role::Stage => {
                     if let Some(presentation) = self.presentation_cache.clone()
                         && let Some(view) = self.stage_view(&presentation, &id)
                     {
                         self.send_stage(&id, view);
                     }
                 }
-                Role::Program(OverlayOutputKind::Screen) => {
+                Role::Program(_) => {
                     let wanted = view
                         .clone()
                         .filter(|_| live.as_deref() == Some(id.as_str()));
@@ -1062,7 +1077,6 @@ impl SurfaceManager {
                         });
                     }
                 }
-                _ => {}
             }
         }
     }
@@ -1102,7 +1116,7 @@ impl SurfaceManager {
 
     fn stage_view(&self, presentation: &PresentationSettings, id: &str) -> Option<Json> {
         let config = presentation.stage_displays.iter().find(|c| c.id == id)?;
-        if config.mode == kairo_domain::program::StageDisplayMode::Teleprompter {
+        if self.stage_shows_prompter(config) {
             let blank = TeleprompterView {
                 script_id: String::new(),
                 revision: 0,
@@ -1203,10 +1217,11 @@ impl SurfaceManager {
             .cloned()
             .collect();
         for id in stages {
-            if presentation.stage_displays.iter().any(|config| {
-                config.id == id
-                    && config.mode == kairo_domain::program::StageDisplayMode::Teleprompter
-            }) {
+            if presentation
+                .stage_displays
+                .iter()
+                .any(|config| config.id == id && self.stage_shows_prompter(config))
+            {
                 continue;
             }
             if let Some(view) = self.stage_view(presentation, &id) {

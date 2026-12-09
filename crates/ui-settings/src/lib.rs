@@ -12,7 +12,8 @@ pub mod window;
 
 pub use audio_rail::{AudioRail, OpenAudioSettings};
 pub use backend::{
-    BackendEvent, InputDevice, MeterEvent, MeterHandle, Reply, SettingsBackend, UpdateAction,
+    BackendEvent, CompanionClient, CompanionPairing, CompanionStatus, InputDevice, MeterEvent,
+    MeterHandle, Reply, SettingsBackend, UpdateAction,
 };
 pub use model::Section;
 pub use window::{FRAME, FRAME_MIN, SettingsEvent, SettingsWindow, ids};

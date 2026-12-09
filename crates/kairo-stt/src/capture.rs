@@ -157,9 +157,11 @@ impl Drop for CaptureHandle {
 /// Start capturing from `device_id` (`""` or `"default"` for the system
 /// default). Returns once the stream is playing; `sink` then receives every
 /// event on the capture thread. A saved device that is gone falls back to
-/// the default, as Electron does.
+/// the default, as Electron does. `channel` (from 1) listens to that one
+/// channel; 0, or one the device lacks, mixes every channel.
 pub fn start_capture(
     device_id: &str,
+    channel: u16,
     sink: impl FnMut(CaptureEvent) + Send + 'static,
 ) -> Result<CaptureHandle, CaptureError> {
     let stop = Arc::new(AtomicBool::new(false));
@@ -171,7 +173,7 @@ pub fn start_capture(
         let overruns = overruns.clone();
         std::thread::Builder::new()
             .name("kairo-audio-capture".into())
-            .spawn(move || run(&requested, sink, &stop, &overruns, ready_tx))
+            .spawn(move || run(&requested, channel, sink, &stop, &overruns, ready_tx))
             .map_err(|e| capture_error(AudioErrorCode::CaptureFailed, e.to_string()))?
     };
     match ready_rx.recv() {
@@ -215,6 +217,7 @@ fn find_device(host: &cpal::Host, device_id: &str) -> Option<cpal::Device> {
 /// `fallback`: a saved device that is gone opens the default input instead.
 fn open(
     device_id: &str,
+    channel: u16,
     fallback: bool,
     overruns: &Arc<AtomicU64>,
     sink: &mut dyn FnMut(CaptureEvent),
@@ -252,6 +255,7 @@ fn open(
     let config = device.default_input_config()?;
     let rate = config.sample_rate();
     let channels = usize::from(config.channels()).max(1);
+    let pick = picked_channel(channel, channels);
     // One second of headroom between the callback and the drain.
     let (producer, consumer) = rtrb::RingBuffer::new(rate as usize);
     let (error_tx, errors) = std::sync::mpsc::channel();
@@ -261,6 +265,7 @@ fn open(
             &device,
             stream_config,
             channels,
+            pick,
             producer,
             overruns,
             error_tx,
@@ -269,6 +274,7 @@ fn open(
             &device,
             stream_config,
             channels,
+            pick,
             producer,
             overruns,
             error_tx,
@@ -277,6 +283,7 @@ fn open(
             &device,
             stream_config,
             channels,
+            pick,
             producer,
             overruns,
             error_tx,
@@ -285,6 +292,7 @@ fn open(
             &device,
             stream_config,
             channels,
+            pick,
             producer,
             overruns,
             error_tx,
@@ -293,6 +301,7 @@ fn open(
             &device,
             stream_config,
             channels,
+            pick,
             producer,
             overruns,
             error_tx,
@@ -301,6 +310,7 @@ fn open(
             &device,
             stream_config,
             channels,
+            pick,
             producer,
             overruns,
             error_tx,
@@ -309,6 +319,7 @@ fn open(
             &device,
             stream_config,
             channels,
+            pick,
             producer,
             overruns,
             error_tx,
@@ -332,6 +343,7 @@ fn build<T>(
     device: &cpal::Device,
     config: cpal::StreamConfig,
     channels: usize,
+    pick: Option<usize>,
     mut producer: rtrb::Producer<f32>,
     overruns: &Arc<AtomicU64>,
     errors: std::sync::mpsc::Sender<cpal::ErrorKind>,
@@ -347,11 +359,11 @@ where
         // Realtime: no allocation, no locks, no logging.
         move |data: &[T], _: &cpal::InputCallbackInfo| {
             for frame in data.chunks_exact(channels) {
-                let mut sum = 0.0f32;
-                for &sample in frame {
-                    sum += f32::from_sample(sample);
-                }
-                if producer.push(sum * scale).is_err() {
+                let sample = match pick {
+                    Some(index) => f32::from_sample(frame[index]),
+                    None => frame.iter().map(|&s| f32::from_sample(s)).sum::<f32>() * scale,
+                };
+                if producer.push(sample).is_err() {
                     overruns.fetch_add(1, Ordering::Relaxed);
                 }
             }
@@ -364,14 +376,21 @@ where
     Ok(stream)
 }
 
+/// The 0-based index of `channel` (from 1), or `None` to mix them all.
+fn picked_channel(channel: u16, channels: usize) -> Option<usize> {
+    let index = usize::from(channel).checked_sub(1)?;
+    (index < channels).then_some(index)
+}
+
 fn run(
     requested: &str,
+    channel: u16,
     mut sink: impl FnMut(CaptureEvent),
     stop: &AtomicBool,
     overruns: &Arc<AtomicU64>,
     ready: std::sync::mpsc::SyncSender<Result<(), CaptureError>>,
 ) {
-    let opened = open(requested, true, overruns, &mut sink)
+    let opened = open(requested, channel, true, overruns, &mut sink)
         .and_then(|open| Pipeline::new(open.rate).map(|p| (open, p)));
     let (first, mut pipeline) = match opened {
         Ok(opened) => opened,
@@ -397,8 +416,14 @@ fn run(
             if !recovery.due(now) {
                 continue;
             }
-            match open(requested, recovery.fallback(now), overruns, &mut sink)
-                .and_then(|open| Pipeline::new(open.rate).map(|p| (open, p)))
+            match open(
+                requested,
+                channel,
+                recovery.fallback(now),
+                overruns,
+                &mut sink,
+            )
+            .and_then(|open| Pipeline::new(open.rate).map(|p| (open, p)))
             {
                 Ok((open, p)) => {
                     tracing::info!(rate = open.rate, device = ?open.device_id, "audio input reopened");
@@ -575,6 +600,15 @@ mod tests {
             .collect();
         let (first, last) = (crossings[1], crossings[crossings.len() - 2]);
         (crossings.len() - 3) as f64 * rate / (last - first) as f64
+    }
+
+    #[test]
+    fn a_channel_the_device_has_is_picked_and_any_other_mixes_all() {
+        assert_eq!(picked_channel(0, 64), None);
+        assert_eq!(picked_channel(1, 64), Some(0));
+        assert_eq!(picked_channel(64, 64), Some(63));
+        assert_eq!(picked_channel(65, 64), None);
+        assert_eq!(picked_channel(3, 2), None);
     }
 
     #[test]

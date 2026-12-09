@@ -188,7 +188,16 @@ impl Inner {
         let transport = OwnKeyTransport::new(key);
         let store = self.store()?;
         let current = match &project {
-            Some(id) => Some(lock(store).get(id).map_err(|e| e.to_string())?),
+            Some(id) => {
+                let mut project = lock(store).get(id).map_err(|e| e.to_string())?;
+                if let Some(source) = &from {
+                    project
+                        .version(source)
+                        .ok_or_else(|| ImagineError::Missing.to_string())?;
+                    project.selected.clone_from(source);
+                }
+                Some(project)
+            }
             None => None,
         };
         let from = from.or_else(|| current.as_ref().map(|p| p.selected.clone()));
@@ -197,13 +206,13 @@ impl Inner {
         let feed = lock(&self.feed).clone();
         let look = work::Look { model, quality };
         let work = async {
-            let mut asked = match &style {
-                Some(style) => format!("{message}\n\nStyle: {style}"),
-                None => message.clone(),
-            };
-            if let Some(a) = &attachment {
-                asked.push_str(&format!("\n\nAttached source ({}):\n{}", a.name, a.text));
-            }
+            let asked = kairo_imagine::agent::planner_message(
+                &message,
+                style.as_deref(),
+                attachment
+                    .as_ref()
+                    .map(|a| (a.name.as_str(), a.text.as_str())),
+            );
             let thought = |text: &str| {
                 if let Some(feed) = &feed {
                     feed(ImagineFeed::Thought {
@@ -238,7 +247,7 @@ impl Inner {
             // assistant's name now.
             if let Some(p) = current.as_ref().filter(|p| p.has_default_title())
                 && !name.is_empty()
-                && action != Action::Ask
+                && matches!(action, Action::Image | Action::EditImage | Action::Motion)
             {
                 lock(store).rename(&p.id, &name)?;
             }
@@ -259,7 +268,7 @@ impl Inner {
                 title: String::new(),
                 rhythm: Vec::new(),
                 theme: Default::default(),
-                background_prompt: String::new(),
+                background_prompt: None,
                 slides: Vec::new(),
             };
             let deck_plan = plan.deck.as_ref().unwrap_or(&empty);

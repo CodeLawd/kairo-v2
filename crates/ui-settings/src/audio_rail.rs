@@ -130,7 +130,7 @@ impl AudioRail {
         if self.preview.as_ref().is_some_and(|p| p.device == device) {
             return;
         }
-        let request = self.backend.start_meter(device.clone());
+        let request = self.backend.start_meter(device.clone(), self.channel());
         let task = cx.spawn(async move |this, cx| {
             let (handle, mut events) = match request.await {
                 Ok(started) => started,
@@ -192,6 +192,15 @@ impl AudioRail {
             .to_owned()
     }
 
+    /// The saved input channel, from 1; 0 mixes them all.
+    fn channel(&self) -> u16 {
+        self.section
+            .get("channel")
+            .and_then(Value::as_u64)
+            .and_then(|c| u16::try_from(c).ok())
+            .unwrap_or(0)
+    }
+
     /// Whether levels are arriving.
     pub fn listening(&self) -> bool {
         self.level
@@ -202,6 +211,10 @@ impl AudioRail {
     /// Picks an input; the capture follows the setting.
     pub fn pick(&mut self, id: String, cx: &mut Context<Self>) {
         if let Value::Object(map) = &mut self.section {
+            // Another device has other channels: listen to them all again.
+            if map.get("deviceId").and_then(Value::as_str) != Some(id.as_str()) {
+                map.remove("channel");
+            }
             map.insert("deviceId".into(), Value::String(id));
         }
         if self.preview.is_some() {

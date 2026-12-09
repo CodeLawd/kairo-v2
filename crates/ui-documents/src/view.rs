@@ -692,6 +692,13 @@ impl DocumentsPage {
         .detach();
     }
 
+    /// The live deck's page and page count, while one is live.
+    pub fn live_position(&self) -> Option<(usize, usize)> {
+        let (id, page) = self.live.as_ref()?;
+        let doc = self.documents.iter().find(|d| &d.id == id)?;
+        Some((*page, doc.pages.len()))
+    }
+
     /// A clicker's Page Up or Page Down from another screen while a deck is
     /// live: steps the live deck (selecting it if another one is open here).
     /// Returns whether a deck is live, so the key is the deck's even at its
