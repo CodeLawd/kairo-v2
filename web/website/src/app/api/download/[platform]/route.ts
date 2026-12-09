@@ -1,6 +1,7 @@
 import { after, NextRequest, NextResponse } from 'next/server'
 import { apiTarget } from '@/lib/api-target'
 import { changelog } from '@/lib/changelog'
+import { RELEASE_REPO, releasesPage } from '@/lib/releases'
 
 type ReleaseAsset = { name: string; browser_download_url: string }
 type GitHubRelease = { tag_name?: string; assets?: ReleaseAsset[] }
@@ -44,7 +45,7 @@ export async function GET(
         'User-Agent': 'Kairo-website',
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
       }
-      const response = await fetch('https://api.github.com/repos/CodeLawd/kairo-presenter/releases/latest', {
+      const response = await fetch(`https://api.github.com/repos/${RELEASE_REPO}/releases/latest`, {
         headers,
         next: { revalidate: 300 },
       })
@@ -69,7 +70,7 @@ export async function GET(
   if (release) {
     version = release.tag_name?.replace(/^v/, '') ?? ''
     const asset = release.assets?.find((item) => match(item.name))
-    if (asset && asset.browser_download_url.startsWith('https://github.com/CodeLawd/kairo-presenter/releases/download/')) {
+    if (asset && asset.browser_download_url.startsWith(`${releasesPage}/download/`)) {
       record(request, platform, version, true)
       return NextResponse.redirect(asset.browser_download_url)
     }
@@ -79,14 +80,14 @@ export async function GET(
   const fallbackVersion = changelog[0]?.version
   const getFilename = fallbackFilenames[platform]
   if (fallbackVersion && getFilename) {
-    const fallbackUrl = `https://github.com/CodeLawd/kairo-presenter/releases/download/v${fallbackVersion}/${getFilename(fallbackVersion)}`
+    const fallbackUrl = `${releasesPage}/download/v${fallbackVersion}/${getFilename(fallbackVersion)}`
     record(request, platform, fallbackVersion, true)
     return NextResponse.redirect(fallbackUrl)
   }
 
   // 4. Last resort: direct to GitHub releases page rather than a broken "missing installer" screen
   record(request, platform, version, false)
-  return NextResponse.redirect('https://github.com/CodeLawd/kairo-presenter/releases')
+  return NextResponse.redirect(releasesPage)
 }
 
 /**

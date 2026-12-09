@@ -1,0 +1,26 @@
+/** The repository that holds Kairo's releases. Installed apps never name it:
+ *  they read `/updates` here, which redirects to it, so releases can move
+ *  with one change to this line. */
+export const RELEASE_REPO = 'CodeLawd/kairo-presenter'
+
+const RELEASES = `https://github.com/${RELEASE_REPO}/releases`
+
+/** A bare release file name or tag, as the update feeds list them. */
+const bare = (s: string) => /^[A-Za-z0-9._-]+$/.test(s) && !s.includes('..')
+
+/** Where `/updates/<path>` goes, or null for anything that is not a feed,
+ *  an asset of the latest release, or an asset of a tagged release. */
+export function updatesTarget(path: string[]): string | null {
+  if (path.length === 3 && path[0] === 'latest' && path[1] === 'download' && bare(path[2])) {
+    return `${RELEASES}/latest/download/${path[2]}`
+  }
+  if (path.length === 3 && path[0] === 'download' && /^v[0-9A-Za-z.-]+$/.test(path[1]) && bare(path[1]) && bare(path[2])) {
+    return `${RELEASES}/download/${path[1]}/${path[2]}`
+  }
+  return null
+}
+
+/** The release list as Atom, for release notes. */
+export const releasesAtom = `${RELEASES}.atom`
+
+export const releasesPage = RELEASES
