@@ -161,12 +161,18 @@ async fn background_video_transport_and_ended() {
         "{at_end:?}"
     );
 
-    // The lobby's repeat of the same item: seek(0) and resume.
-    transport(VideoTransport::Seek(0.0));
-    transport(VideoTransport::Pause(false));
-    becomes(&engine, false, Duration::from_secs(2), "replaying").await;
-    // Paused mid-way is not ended; resuming carries on and ends.
+    // Paused part-way is not ended; resuming carries on and ends. Pause
+    // before rewinding: a slow runner can play the whole one-second clip
+    // between seeing it resume and the pause arriving.
     transport(VideoTransport::Pause(true));
+    transport(VideoTransport::Seek(0.0));
+    becomes(
+        &engine,
+        false,
+        Duration::from_secs(2),
+        "rewound while paused",
+    )
+    .await;
     tokio::time::sleep(Duration::from_millis(1500)).await;
     assert!(!ended(&engine).await, "paused part-way");
     let paused = time(&engine).await.unwrap();
