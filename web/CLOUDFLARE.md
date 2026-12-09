@@ -23,7 +23,7 @@ Connect the same repository twice under **Workers & Pages → Workers**, using t
 | Worker name | `kairo-presenter` | `kairo-api` |
 | Root directory | `web/website` | `web/server` |
 | Watch paths | `web/website/*`, `web/src/*` | `web/server/*`, `web/src/*` |
-| Build command | `bun run cf:build` | `bun run build` |
+| Build command | `bun run build` (OpenNext) | `bun run build` |
 | Deploy command | `bun run cf:deploy` | `bun run cf:deploy` |
 | Bun version | `1.4.2` | `1.4.2` |
 | Node version | `22` | `22` |
