@@ -4,7 +4,7 @@ The website runs on Cloudflare Workers with OpenNext; the NestJS API runs in a C
 
 ## Bun
 
-Use Bun **1.4.2** for installs and scripts in the repository root, `website/`, and `server/`. Each package has its own `bun.lock` and the same `packageManager` value. Node.js is still required for Next tooling, the Nest runtime and Electron tooling. Use `bun run test` to run the existing Node test suite; `bun test` invokes a different runner.
+Use Bun **1.4.2** for installs and scripts in `web/website/` and `web/server/` (repository CodeLawd/kairo-v2). Each package has its own `bun.lock` and the same `packageManager` value. Node.js is still required for Next tooling, the Nest runtime and Electron tooling. Use `bun run test` to run the existing Node test suite; `bun test` invokes a different runner.
 
 ```sh
 bun install --frozen-lockfile
@@ -21,7 +21,8 @@ Connect the same repository twice under **Workers & Pages → Workers**, using t
 | Setting | Website | API |
 | --- | --- | --- |
 | Worker name | `kairo-presenter` | `kairo-api` |
-| Root directory | `website` | `server` |
+| Root directory | `web/website` | `web/server` |
+| Watch paths | `web/website/*`, `web/src/*` | `web/server/*`, `web/src/*` |
 | Build command | `bun run cf:build` | `bun run build` |
 | Deploy command | `bun run cf:deploy` | `bun run cf:deploy` |
 | Bun version | `1.4.2` | `1.4.2` |
@@ -29,7 +30,7 @@ Connect the same repository twice under **Workers & Pages → Workers**, using t
 
 Set build variables `BUN_VERSION=1.4.2` and `NODE_VERSION=22`. Automatic installs should detect `bun.lock`. If using a custom install command, use `bun install --frozen-lockfile`. Do not set `.next` as a static output directory: OpenNext emits `.open-next/worker.js` and `.open-next/assets`, already referenced by `website/wrangler.jsonc`.
 
-Workers Builds can build the API Dockerfile remotely. Its build context is the repository root because shared contracts live in `src/lib/cloud`. Local API deployment additionally requires Docker running.
+Workers Builds can build the API Dockerfile remotely. Its build context is `web/` because shared contracts live in `web/src/lib/cloud`. Local API deployment additionally requires Docker running.
 
 ## API secrets and runtime variables
 

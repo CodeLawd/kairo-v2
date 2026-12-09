@@ -1,7 +1,7 @@
 // ─── Cloud API contracts ──────────────────────────────────────────────────────
 // TYPES ONLY. No runtime code, no imports of anything that has runtime code.
 //
-// This file is compiled by BOTH the Electron app and the NestJS server (which
+// This file is compiled by BOTH the website and the NestJS server (which
 // maps it as `@contracts/*`). The moment it contains a value — a zod schema, a
 // constant, an enum — the two builds must share a real package, and the simple
 // folder arrangement stops working. Keep it declarations only.
