@@ -3,15 +3,13 @@
 #
 #   packaging/windows/fetch-inputs.sh <work-dir>
 #
-# - bible.db, icon.png and icon.ico from CodeLawd/kairo-presenter at
-#   KAIRO_PRESENTER_COMMIT (../common.sh). Never committed here.
+# - bible.db, icon.png and icon.ico from resources/ in this repository.
 # - PDFium (pdfium.dll) from bblanchon/pdfium-binaries.
 # - The NDI runtime and its licence from @grandi/win32-x64 on npm.
 # The WebView2 bootstrapper is fetched by package.ps1, which checks its
 # Authenticode signature on Windows.
 #
 # Local overrides (no download; checksums still apply):
-#   KAIRO_PRESENTER_DIR  an Electron checkout to read the pinned commit from
 #   KAIRO_PDFIUM_TGZ     a pdfium-win-x64.tgz already on disk
 #   KAIRO_GRANDI_TGZ     a win32-x64-<version>.tgz already on disk
 set -euo pipefail
@@ -24,11 +22,10 @@ mkdir -p "$work/inputs/resources"
 work="$(cd "$work" && pwd)"
 inputs="$work/inputs"
 
-# 1. Electron resources at the pinned commit.
-presenter_resource resources/bible.db "$inputs/resources/bible.db" "$BIBLE_DB_SHA256"
-presenter_resource resources/icon.png "$inputs/resources/icon.png" "$ICON_PNG_SHA256"
-presenter_resource build/icon.ico "$inputs/resources/icon.ico" "$ICON_ICO_SHA256"
-note "resources from ${KAIRO_PRESENTER_REPO}@${KAIRO_PRESENTER_COMMIT:0:10}"
+# 1. Bundled resources from resources/ (bundled_resource, ../common.sh).
+bundled_resource bible.db "$inputs/resources/bible.db" "$BIBLE_DB_SHA256"
+bundled_resource icon.png "$inputs/resources/icon.png" "$ICON_PNG_SHA256"
+bundled_resource icon.ico "$inputs/resources/icon.ico" "$ICON_ICO_SHA256"
 
 # 2. PDFium.
 pdfium_tgz="$inputs/pdfium-win-x64.tgz"

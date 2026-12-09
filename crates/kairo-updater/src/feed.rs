@@ -6,7 +6,11 @@ use std::fmt;
 
 /// The release repository the release workflow publishes to. Installed apps
 /// never read it directly: they read [`UPDATES_URL`], which redirects there.
-pub const RELEASE_REPO: &str = "CodeLawd/kairo-presenter";
+pub const RELEASE_REPO: &str = "CodeLawd/kairo-v2";
+
+/// Where releases up to 2.2.1 live. Installs before 2.2.1 read its
+/// `releases/latest` directly, so 2.2.1 stays Latest there for good.
+pub const LEGACY_RELEASE_REPO: &str = "CodeLawd/kairo-presenter";
 
 /// Where installed apps look for updates: the website redirects each path to
 /// the same path under `https://github.com/<RELEASE_REPO>/releases`

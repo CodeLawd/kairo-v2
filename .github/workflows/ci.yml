@@ -58,14 +58,6 @@ jobs:
         with:
           ref: ${{ inputs.ref || github.ref }}
 
-      - name: Checkout deployed Electron reference
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: CodeLawd/kairo-presenter
-          ref: af978c5159f4d433dc93b2de7a8f92f92765b74e
-          path: .bridge-electron
-          persist-credentials: false
-
       - name: Node
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
@@ -75,11 +67,11 @@ jobs:
         # No Electron binary, app install scripts, or changes to the shipping repo.
         run: |
           npm install --prefix .bridge-runtime --ignore-scripts --no-audit --no-fund --no-package-lock electron-updater@6.8.9
-          ln -s "$GITHUB_WORKSPACE/.bridge-runtime/node_modules" .bridge-electron/node_modules
+          ln -s "$GITHUB_WORKSPACE/.bridge-runtime/node_modules" packaging/bridge/electron/node_modules
 
       - name: Check bridge contracts and negative cases
         env:
-          BRIDGE_ELECTRON: .bridge-electron
+          BRIDGE_ELECTRON: packaging/bridge/electron
         run: node --test packaging/bridge/check-electron-bridge.test.mjs
 
   workspace:

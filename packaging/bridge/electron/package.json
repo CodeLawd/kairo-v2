@@ -1,0 +1,8 @@
+{
+  "//": "What the bridge check reads from the deployed Electron app (CodeLawd/kairo-presenter af978c5): the GitHub publish entry its electron-updater reads. mac-self-update.ts is copied verbatim from the same commit.",
+  "name": "kairo-presenter",
+  "private": true,
+  "build": {
+    "publish": [{ "provider": "github", "owner": "CodeLawd", "repo": "kairo-presenter", "releaseType": "release" }]
+  }
+}

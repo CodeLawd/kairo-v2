@@ -24,3 +24,4 @@ web/**/node_modules/
 web/**/.next/
 web/**/.open-next/
 web/**/dist/
+packaging/bridge/electron/node_modules

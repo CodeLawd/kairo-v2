@@ -1,6 +1,8 @@
 /** The repository that holds Kairo's releases. Installed apps never name it:
  *  they read `/updates` here, which redirects to it, so releases can move
- *  with one change to this line. */
+ *  with one change to this line. Releases up to 2.2.1 are here; later ones
+ *  are published to CodeLawd/kairo-v2. Switch to it once its first release is
+ *  published, never before: /updates/latest must always find a release. */
 export const RELEASE_REPO = 'CodeLawd/kairo-presenter'
 
 const RELEASES = `https://github.com/${RELEASE_REPO}/releases`

@@ -33,8 +33,12 @@ pub const NATIVE_MAJOR: u64 = 2;
 /// with `os.release()`, the Darwin version: Darwin 22 is macOS 13.
 pub const MAC_MINIMUM_SYSTEM_VERSION: &str = "22.0.0";
 
-/// The release repository the website, the admin console and both updaters read.
+/// The release repository the website, the admin console and the updater read.
 pub const RELEASE_REPO: &str = kairo_updater::feed::RELEASE_REPO;
+
+/// Where releases up to 2.2.1 live; the version floor until [`RELEASE_REPO`]
+/// has a published release.
+pub const LEGACY_RELEASE_REPO: &str = kairo_updater::feed::LEGACY_RELEASE_REPO;
 
 /// The What's New data, generated from the website changelog.
 pub const CHANGELOG_JSON: &str = "crates/ui-shell/data/changelog.json";

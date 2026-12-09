@@ -63,17 +63,14 @@ release's secret names (`kairo-presenter/docs/signing-setup.md`).
 
 ## Local inputs
 
-`fetch-inputs.sh` downloads by default. To use local copies (checksums still apply):
+`bible.db` and the icons come from `resources/` in this repository. PDFium and NDI
+are downloaded by default. To use local copies (checksums still apply):
 
 ```sh
-KAIRO_PRESENTER_DIR=../kairo-presenter \
 KAIRO_PDFIUM_TGZ=.cache/pdfium/pdfium.tgz \
 KAIRO_NDI_DIR=../kairo-presenter/node_modules/@grandi/darwin-arm64 \
 packaging/macos/fetch-inputs.sh arm64 target/package-macos
 ```
-
-With `KAIRO_PRESENTER_DIR`, the files come from the pinned commit through `git show`,
-not from the working copy.
 
 An Intel package needs `nasm` to build FFmpeg (`brew install nasm`). It is a build tool
 and is not bundled. Never point the build at a Homebrew FFmpeg: Homebrew's is GPL.

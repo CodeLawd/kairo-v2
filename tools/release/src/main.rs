@@ -315,14 +315,28 @@ fn prepare(opts: &Opts) -> Result<(), String> {
     if !git(&["tag", "--list", &tag])?.is_empty() {
         return Err(format!("Tag {tag} already exists."));
     }
-    let electron = capture("gh", &["api", &format!("repos/{RELEASE_REPO}/releases/latest"), "--jq", ".tag_name"])
-        .map_err(|e| format!("cannot read the latest {RELEASE_REPO} release, so the version order cannot be checked: {e}"))?;
+    // The newest published release: this repository's, or the legacy one's
+    // until the first release here is published.
+    let latest = |repo: &str| {
+        capture(
+            "gh",
+            &[
+                "api",
+                &format!("repos/{repo}/releases/latest"),
+                "--jq",
+                ".tag_name",
+            ],
+        )
+    };
+    let electron = latest(RELEASE_REPO)
+        .or_else(|_| latest(LEGACY_RELEASE_REPO))
+        .map_err(|e| format!("cannot read the latest {RELEASE_REPO} or {LEGACY_RELEASE_REPO} release, so the version order cannot be checked: {e}"))?;
     check_native_sequence(&next, &electron)?;
     changelog(&root, &next.to_string(), skip_changelog)?;
     decklink(&root)?;
 
     // 3. Confirm.
-    println!("\n  Native release Kairo v{current} → v{next} (latest Electron: {electron})");
+    println!("\n  Native release Kairo v{current} → v{next} (latest published: {electron})");
     println!(
         "  from branch {branch}{}",
         if branch == "main" { "" } else { "  (not main)" }

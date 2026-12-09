@@ -7,10 +7,8 @@ KAIRO_PRODUCT_NAME="Kairo"
 KAIRO_APP_ID="com.kairo.app"
 KAIRO_COPYRIGHT="Copyright © 2026 Kairo"
 
-# Bundled data and icons come from a pinned commit of the Electron repository.
-# They are fetched at package time and never committed here (bible.db is 43 MB).
-KAIRO_PRESENTER_REPO="CodeLawd/kairo-presenter"
-KAIRO_PRESENTER_COMMIT="af978c5159f4d433dc93b2de7a8f92f92765b74e"
+# Bundled data and icons live in resources/ at the repository root. The
+# checksums catch an accidental edit.
 BIBLE_DB_SHA256="aabe5bd76f6e73c953366a7547fa4eeec0b3ba40cc6401b2d0971ae03ccbc6cd"
 ICON_PNG_SHA256="7c1e22a35c89414699868a797d86ddf59b2fa456b308244eb53818ebc3a6ee23"
 ICON_ICNS_SHA256="d7e289121d0f68a3bfda6ad6b27e376eb40a77dff2886df45dc825cd69d2912e"
@@ -107,19 +105,12 @@ download() {
   check_sha256 "$2" "$3"
 }
 
-# presenter_resource REPO_PATH DEST SHA256: a file from the Electron repository
-# at the pinned commit; from KAIRO_PRESENTER_DIR's git history when set (never
-# its working copy, which the owner may be editing), else from GitHub.
-presenter_resource() {
-  if [[ -f "$2" ]] && [[ "$(sha256_of "$2")" == "$3" ]]; then return; fi
-  if [[ -n "${KAIRO_PRESENTER_DIR:-}" ]]; then
-    git -C "$KAIRO_PRESENTER_DIR" show "${KAIRO_PRESENTER_COMMIT}:$1" >"$2.part" \
-      || die "$KAIRO_PRESENTER_DIR has no $1 at $KAIRO_PRESENTER_COMMIT"
-    mv "$2.part" "$2"
-  else
-    curl -fL --retry 3 -o "$2.part" \
-      "https://raw.githubusercontent.com/${KAIRO_PRESENTER_REPO}/${KAIRO_PRESENTER_COMMIT}/$1"
-    mv "$2.part" "$2"
-  fi
+# bundled_resource NAME DEST SHA256: a file from resources/ at the repository
+# root, checked against its pinned hash.
+bundled_resource() {
+  local src
+  src="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/resources/$1"
+  [[ -f "$src" ]] || die "missing $src"
+  cp "$src" "$2"
   check_sha256 "$2" "$3"
 }

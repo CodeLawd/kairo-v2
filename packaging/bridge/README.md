@@ -7,14 +7,22 @@ Nothing in these tools publishes a release.
 
 ## Validate downloaded draft assets
 
-Use Node 24 and a read-only `kairo-presenter` checkout with its deployed
-`electron-updater` 6.8.9 dependencies installed. On a Mac with the signed
-Electron app installed:
+Use Node 24. `packaging/bridge/electron/` holds what the check reads from the
+deployed Electron app (its publish entry and `mac-self-update.ts`, from
+kairo-presenter `af978c5`). Install the deployed `electron-updater` 6.8.9
+beside it first:
+
+```bash
+npm install --prefix /tmp/bridge-runtime --ignore-scripts --no-package-lock electron-updater@6.8.9
+ln -s /tmp/bridge-runtime/node_modules packaging/bridge/electron/node_modules
+```
+
+On a Mac with the signed Electron app installed:
 
 ```bash
 node packaging/bridge/check-electron-bridge.mjs \
   --dir /path/to/downloaded-draft-assets \
-  --electron ../kairo-presenter --from 1.0.33 \
+  --electron packaging/bridge/electron --from 1.0.33 \
   --installed /Applications/Kairo.app
 ```
 
@@ -38,10 +46,10 @@ or Linux packages, certify notarization, or prove profile migration.
 node --test packaging/bridge/check-electron-bridge.test.mjs
 ```
 
-Set `BRIDGE_ELECTRON` when the reference checkout is elsewhere. Tests use
+Set `BRIDGE_ELECTRON` to use another Electron checkout. Tests use
 temporary fixtures, never execute their fake installer bytes, and on macOS
 ad-hoc sign a temporary bundle without a Developer ID or keychain access.
-CI runs them on Ubuntu and macOS against pinned Electron source and updater
+CI runs them on Ubuntu and macOS against `packaging/bridge/electron/` and updater
 6.8.9. That job also gates the reusable CI workflow used by native releases.
 It does not replace live upgrade qualification.
 

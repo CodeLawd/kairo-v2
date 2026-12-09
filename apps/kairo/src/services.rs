@@ -475,10 +475,7 @@ fn bundled_bible(paths: &AppPaths) -> Result<PathBuf, String> {
         ]);
     }
     if !paths.packaged {
-        candidates.push(
-            Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../../kairo-presenter/resources/bible.db"),
-        );
+        candidates.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../resources/bible.db"));
     }
     candidates
         .into_iter()

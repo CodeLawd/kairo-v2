@@ -3,14 +3,12 @@
 #
 #   packaging/linux/fetch-inputs.sh <work-dir>
 #
-# - bible.db, icon.png and the Linux icon set (build/icons) from
-#   CodeLawd/kairo-presenter at KAIRO_PRESENTER_COMMIT (../common.sh).
-#   Never committed here.
+# - bible.db, icon.png and the Linux icon set from resources/ in this
+#   repository.
 # - PDFium (libpdfium.so) from bblanchon/pdfium-binaries.
 # - The NDI runtime (libndi.so.6) and its licence from @grandi/linux-x64.
 #
 # Local overrides (no download; checksums still apply):
-#   KAIRO_PRESENTER_DIR  an Electron checkout to read the pinned commit from
 #   KAIRO_PDFIUM_TGZ     a pdfium-linux-x64.tgz already on disk
 #   KAIRO_GRANDI_TGZ     a linux-x64-<version>.tgz already on disk
 set -euo pipefail
@@ -23,14 +21,13 @@ mkdir -p "$work/inputs/resources/icons"
 work="$(cd "$work" && pwd)"
 inputs="$work/inputs"
 
-# 1. Electron resources at the pinned commit.
-presenter_resource resources/bible.db "$inputs/resources/bible.db" "$BIBLE_DB_SHA256"
-presenter_resource resources/icon.png "$inputs/resources/icon.png" "$ICON_PNG_SHA256"
+# 1. Bundled resources from resources/ (bundled_resource, ../common.sh).
+bundled_resource bible.db "$inputs/resources/bible.db" "$BIBLE_DB_SHA256"
+bundled_resource icon.png "$inputs/resources/icon.png" "$ICON_PNG_SHA256"
 for size in "${LINUX_ICON_SIZES[@]}"; do
-  presenter_resource "build/icons/${size}x${size}.png" "$inputs/resources/icons/${size}x${size}.png" \
+  bundled_resource "icons/${size}x${size}.png" "$inputs/resources/icons/${size}x${size}.png" \
     "$(icon_sha256_for "$size")"
 done
-note "resources from ${KAIRO_PRESENTER_REPO}@${KAIRO_PRESENTER_COMMIT:0:10}"
 
 # 2. PDFium.
 pdfium_tgz="$inputs/pdfium-linux-x64.tgz"

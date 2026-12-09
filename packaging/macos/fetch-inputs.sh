@@ -3,13 +3,11 @@
 #
 #   packaging/macos/fetch-inputs.sh <arm64|x86_64> <work-dir>
 #
-# - bible.db, icon.png, icon.icns from CodeLawd/kairo-presenter at
-#   KAIRO_PRESENTER_COMMIT. Never committed to this repository.
+# - bible.db, icon.png, icon.icns from resources/ in this repository.
 # - PDFium from bblanchon/pdfium-binaries.
 # - The NDI runtime and its licence from the @grandi npm package.
 #
 # Local overrides (no download; checksums still apply):
-#   KAIRO_PRESENTER_DIR  an Electron checkout to copy resources from
 #   KAIRO_PDFIUM_TGZ     a pdfium-mac-<arch>.tgz already on disk
 #   KAIRO_NDI_DIR        a folder holding libndi.dylib and libndi_licenses.txt
 set -euo pipefail
@@ -29,11 +27,10 @@ fetch() { # fetch URL DEST
   mv "$2.part" "$2"
 }
 
-# 1. Electron resources at the pinned commit (presenter_resource, ../common.sh).
-presenter_resource resources/bible.db "$inputs/resources/bible.db" "$BIBLE_DB_SHA256"
-presenter_resource resources/icon.png "$inputs/resources/icon.png" "$ICON_PNG_SHA256"
-presenter_resource build/icon.icns "$inputs/resources/icon.icns" "$ICON_ICNS_SHA256"
-note "resources from ${KAIRO_PRESENTER_REPO}@${KAIRO_PRESENTER_COMMIT:0:10}"
+# 1. Bundled resources from resources/ (bundled_resource, ../common.sh).
+bundled_resource bible.db "$inputs/resources/bible.db" "$BIBLE_DB_SHA256"
+bundled_resource icon.png "$inputs/resources/icon.png" "$ICON_PNG_SHA256"
+bundled_resource icon.icns "$inputs/resources/icon.icns" "$ICON_ICNS_SHA256"
 
 # 2. PDFium.
 pdfium_sha_var="PDFIUM_SHA256_$arch"

@@ -6,7 +6,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSy
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
-const electron = path.resolve(process.env.BRIDGE_ELECTRON ?? '../kairo-presenter')
+const electron = path.resolve(process.env.BRIDGE_ELECTRON ?? 'packaging/bridge/electron')
 function fixture(t) {
   const dir = mkdtempSync(path.join(tmpdir(), 'bridge-test-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))

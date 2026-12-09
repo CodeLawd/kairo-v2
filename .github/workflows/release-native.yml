@@ -10,9 +10,9 @@ name: Release (native)
 # on purpose, to prove that.
 #
 # Manual trigger only, until prompt 112 approves general release. Until then
-# every release is a DRAFT pre-release, never `latest`: the website's download
-# links and both updaters read `releases/latest` of CodeLawd/kairo-presenter,
-# which skips drafts and pre-releases, so Electron keeps publishing normally.
+# every release is a DRAFT pre-release, never `latest`: the owner publishes it.
+# Installed apps (2.2.1 and later) and the website read `releases/latest`
+# through kairopresenter.com/updates (web/website/src/lib/releases.ts).
 # Prompt 112 changes `draft`/`prerelease`/`latest` below and nothing else.
 #
 # Start it with `cargo run -p kairo-release -- prepare <bump>`, which checks,
@@ -20,12 +20,12 @@ name: Release (native)
 #   gh workflow run release-native.yml --ref v2.0.0 -f release_tag=v2.0.0
 #
 # Where it publishes:
-#   CodeLawd/kairo-presenter (default) — where deployed apps and the website
-#     read releases. Needs KAIRO_PRESENTER_RELEASE_TOKEN in the `release`
+#   this repository (default) — releases from 2.2.2 on, and dry runs with a
+#     test tag (v2.0.0-test.1). The workflow's own token.
+#   CodeLawd/kairo-presenter — releases up to 2.2.1, kept for installs older
+#     than 2.2.1. Needs KAIRO_PRESENTER_RELEASE_TOKEN in the `release`
 #     environment: a fine-grained token for that repository only, with
 #     Contents: read and write and nothing else.
-#   this repository — dry runs only, with a test tag (v2.0.0-test.1) and the
-#     workflow's own token.
 #
 # Secrets and variables are the platform workflows' (signing certificates,
 # notarization, PROD_API_URL, PROD_WEB_URL, …), inherited unchanged.
@@ -44,10 +44,10 @@ on:
         description: Where the draft release goes
         required: true
         type: choice
-        default: CodeLawd/kairo-presenter
+        default: CodeLawd/kairo-v2
         options:
-          - CodeLawd/kairo-presenter
           - CodeLawd/kairo-v2
+          - CodeLawd/kairo-presenter
       skip_changelog:
         description: Internal-only release with no What's New entry
         required: false
@@ -99,13 +99,7 @@ jobs:
           FAIL_JOB: ${{ inputs.fail_job || 'none' }}
           OWN_REPO: ${{ github.repository }}
         run: |
-          if [ -z "$TARGET_REPO" ]; then
-            if [[ "$RELEASE_TAG" == *-test.* ]]; then
-              TARGET_REPO="$OWN_REPO"
-            else
-              TARGET_REPO="CodeLawd/kairo-presenter"
-            fi
-          fi
+          [ -n "$TARGET_REPO" ] || TARGET_REPO="$OWN_REPO"
           [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-test\.[0-9]+)?$ ]] ||
             { echo "::error::release_tag must look like v2.0.0 (or v2.0.0-test.1 for a dry run)"; exit 1; }
           if [[ "$RELEASE_TAG" == *-test.* && "$TARGET_REPO" != "$OWN_REPO" ]]; then
@@ -152,10 +146,12 @@ jobs:
               grep -qF '[skip changelog]' && SKIP_CHANGELOG=true
           fi
           echo "skip_changelog=$SKIP_CHANGELOG" >> "$GITHUB_OUTPUT"
-          # The release repository is public; the latest release is Electron's
-          # until cutover. Native versions must sort above it (DECISIONS 104).
-          electron="$(gh api repos/CodeLawd/kairo-presenter/releases/latest --jq .tag_name)"
-          [ -n "$electron" ] || { echo "::error::cannot read the latest CodeLawd/kairo-presenter release"; exit 1; }
+          # Both release repositories are public. New versions must sort above
+          # the newest published release: this repository's, or the legacy
+          # one's until the first release here is published (DECISIONS 104).
+          electron="$(gh api "repos/${{ github.repository }}/releases/latest" --jq .tag_name 2>/dev/null ||
+            gh api repos/CodeLawd/kairo-presenter/releases/latest --jq .tag_name)"
+          [ -n "$electron" ] || { echo "::error::cannot read the latest published release"; exit 1; }
           args=(check-tag --tag "$RELEASE_TAG" --electron-latest "$electron")
           [[ "$RELEASE_TAG" == *-test.* ]] && args+=(--allow-test)
           [ "$SKIP_CHANGELOG" = true ] && args+=(--skip-changelog)
@@ -235,7 +231,7 @@ jobs:
     runs-on: ubuntu-24.04
     environment: release
     permissions:
-      contents: write # only for a dry run into this repository
+      contents: write # publishes releases into this repository
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
       RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
