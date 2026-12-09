@@ -21,7 +21,7 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(12);
 /// GET can be slower than search.
 const FETCH_TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_RESULTS: usize = 8;
-pub const USER_AGENT: &str = "Kairo (https://github.com/CodeLawd/kairo-presenter)";
+pub const USER_AGENT: &str = "Kairo (https://kairopresenter.com)";
 const SEARCH_CACHE_TTL: Duration = Duration::from_secs(5 * 60);
 const LYRICS_CACHE_TTL: Duration = Duration::from_secs(30 * 60);
 
