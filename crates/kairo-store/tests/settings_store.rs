@@ -490,7 +490,6 @@ fn kill_writer_child() {
     };
     let dir = Path::new(&dir);
     let mut store = JsonStore::open(dir, "kairo-settings", serde_json::Map::new());
-    println!("\n@@WRITING");
     let big: Vec<Value> = (0..2_000)
         .map(|i| json!({ "id": i, "text": "x".repeat(64) }))
         .collect();
@@ -500,6 +499,11 @@ fn kill_writer_child() {
         store.set("counter", json!(i));
         store.set("payload", Value::Array(big.clone()));
         let _ = store.flush();
+        // Announced after the first complete write, so every kill lands
+        // among later writes however slow the disk (Windows runners).
+        if i == 1 {
+            println!("\n@@WRITING");
+        }
     }
 }
 
@@ -544,9 +548,10 @@ fn killing_the_process_mid_write_never_leaves_a_broken_file() {
     println!(
         "500 kills; the file parsed every time; {parsed_after_writes} rounds had a completed write"
     );
-    assert!(
-        parsed_after_writes > 400,
-        "kills mostly landed after a write: {parsed_after_writes}"
+    // Every kill came after a complete write, so the file always holds one.
+    assert_eq!(
+        parsed_after_writes, 500,
+        "a kill lost the last complete write"
     );
     // Opening again clears temporary files the killed writes left.
     drop(JsonStore::open(

@@ -135,7 +135,11 @@ fn a_seek_lands_where_it_was_asked() {
     wait("ready", 5, || clip.status().ready);
     clip.control(ClipControl::Seek(2.0));
     let sought = std::time::Instant::now();
-    std::thread::sleep(Duration::from_millis(100));
+    // A loaded runner can take longer than any fixed pause to apply the
+    // seek: drop what plays until the new position is heard.
+    wait("the seek is heard", 5, || {
+        sink.take().iter().any(|v| *v >= 0.199)
+    });
     sink.take();
     std::thread::sleep(Duration::from_millis(200));
     let heard = sink.take();
