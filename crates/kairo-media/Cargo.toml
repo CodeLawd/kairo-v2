@@ -7,7 +7,7 @@ publish = false
 [dependencies]
 async-channel = "2"
 feruca = "0.13"
-ffmpeg-next = { version = "=9.0.0", default-features = false, features = ["codec", "format", "software-scaling"] }
+ffmpeg-next = { version = "=9.1.0", default-features = false, features = ["codec", "format", "software-scaling"] }
 kairo-domain = { path = "../kairo-domain" }
 kairo-store = { path = "../kairo-store" }
 png = "0.18"

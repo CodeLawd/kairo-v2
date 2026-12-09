@@ -9,7 +9,7 @@ publish = false
 # file players behind tracks and the program fallback.
 [dependencies]
 cpal = "0.18"
-ffmpeg-next = { version = "=9.0.0", default-features = false, features = ["codec", "format"] }
+ffmpeg-next = { version = "=9.1.0", default-features = false, features = ["codec", "format"] }
 kairo-domain = { path = "../kairo-domain" }
 libc = "0.2"
 rtrb = "0.4"

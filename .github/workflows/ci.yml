@@ -128,9 +128,13 @@ jobs:
 
       - name: Install FFmpeg 9 (Linux)
         if: runner.os == 'Linux'
+        # The newest 9.x build: BtbN's `latest` keeps only the current minor,
+        # and FFmpeg keeps its library ABI within a major version.
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          curl -fsSL -o "$RUNNER_TEMP/ffmpeg.tar.xz" \
-            https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n9.0-latest-linux64-lgpl-shared-9.0.tar.xz
+          gh release download latest -R BtbN/FFmpeg-Builds \
+            -p 'ffmpeg-n9.*-latest-linux64-lgpl-shared-9.*.tar.xz' -O "$RUNNER_TEMP/ffmpeg.tar.xz"
           mkdir -p "$RUNNER_TEMP/ffmpeg"
           tar -xJf "$RUNNER_TEMP/ffmpeg.tar.xz" -C "$RUNNER_TEMP/ffmpeg" --strip-components=1
           echo "FFMPEG_DIR=$RUNNER_TEMP/ffmpeg" >> "$GITHUB_ENV"
@@ -148,11 +152,16 @@ jobs:
       - name: Install FFmpeg 9 (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
+        # The newest 9.x build, as on Linux.
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           $zip = Join-Path $env:RUNNER_TEMP 'ffmpeg.zip'
-          Invoke-WebRequest -Uri 'https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n9.0-latest-win64-lgpl-shared-9.0.zip' -OutFile $zip
-          Expand-Archive -Path $zip -DestinationPath $env:RUNNER_TEMP
-          $dir = Join-Path $env:RUNNER_TEMP 'ffmpeg-n9.0-latest-win64-lgpl-shared-9.0'
+          gh release download latest -R BtbN/FFmpeg-Builds -p 'ffmpeg-n9.*-latest-win64-lgpl-shared-9.*.zip' -O $zip
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $out = Join-Path $env:RUNNER_TEMP 'ffmpeg'
+          Expand-Archive -Path $zip -DestinationPath $out
+          $dir = (Get-ChildItem -Directory $out | Select-Object -First 1).FullName
           "FFMPEG_DIR=$dir" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           Join-Path $dir 'bin' | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
 
