@@ -175,6 +175,33 @@ fn builds_release_urls_and_refuses_anything_else() {
 }
 
 #[test]
+fn installed_apps_update_from_the_website_address() {
+    // The website maps each of these to the same path under the release
+    // repository (web/website/src/lib/releases.ts).
+    let source = ReleaseSource::updates();
+    assert_eq!(
+        source.feed_url("latest-mac.yml"),
+        "https://kairopresenter.com/updates/latest/download/latest-mac.yml"
+    );
+    assert_eq!(
+        source
+            .asset_url("2.3.0", "Kairo-2.3.0-arm64-mac.zip")
+            .unwrap(),
+        "https://kairopresenter.com/updates/download/v2.3.0/Kairo-2.3.0-arm64-mac.zip"
+    );
+    assert_eq!(source.atom_url(), "https://kairopresenter.com/updates.atom");
+    // A feed may still name a GitHub URL outright; only the update address is trusted.
+    assert!(
+        source
+            .asset_url(
+                "2.3.0",
+                "https://github.com/CodeLawd/kairo-presenter/releases/download/v2.3.0/Kairo.zip"
+            )
+            .is_err()
+    );
+}
+
+#[test]
 fn reads_an_adhoc_signature_and_a_designated_requirement() {
     assert!(is_adhoc_signature(
         "Executable=/Applications/Kairo.app\nSignature=adhoc\nTeamIdentifier=not set"

@@ -52,7 +52,7 @@ pub struct UpdaterConfig {
 const SIM_STEP: Duration = Duration::from_millis(150);
 
 impl UpdaterConfig {
-    /// This process, publishing to [`crate::feed::RELEASE_REPO`].
+    /// This process, updating from [`crate::feed::UPDATES_URL`].
     pub fn for_this_process(
         current_version: impl Into<String>,
         packaged: bool,
@@ -71,7 +71,7 @@ impl UpdaterConfig {
                 .map(PathBuf::from)
                 .filter(|p| !p.as_os_str().is_empty()),
             web_url: web_url.filter(|u| !u.is_empty()),
-            source: ReleaseSource::github(crate::feed::RELEASE_REPO),
+            source: ReleaseSource::updates(),
         }
     }
 }

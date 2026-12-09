@@ -7,7 +7,14 @@ on:
     # trigger a duplicate CI run.
     branches:
       - "**"
+    # The API and website have their own workflow (web.yml).
+    paths-ignore:
+      - "web/**"
+      - ".github/workflows/web.yml"
   pull_request:
+    paths-ignore:
+      - "web/**"
+      - ".github/workflows/web.yml"
   workflow_dispatch:
   # The release workflow runs these checks on the tag it releases (prompt 104).
   workflow_call:

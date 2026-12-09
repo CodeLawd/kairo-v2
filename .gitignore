@@ -18,3 +18,9 @@ packaging/linux/node_modules/
 .env
 kairo-video/node_modules/
 kairo-video/out/
+
+# The API and website (plans/007)
+web/**/node_modules/
+web/**/.next/
+web/**/.open-next/
+web/**/dist/

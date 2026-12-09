@@ -1,0 +1,62 @@
+name: Web
+
+# The API (web/server) and the website (web/website), moved in from
+# kairo-presenter (plans/007). Cloudflare Workers Builds deploys them from
+# main; this checks them on every push and pull request that touches web/.
+
+on:
+  push:
+    branches:
+      - "**"
+    paths:
+      - "web/**"
+      - ".github/workflows/web.yml"
+  pull_request:
+    paths:
+      - "web/**"
+      - ".github/workflows/web.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: web-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  server:
+    name: API
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web/server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Setup Bun
+        run: npm install --global bun@1.4.2
+      - run: bun install --frozen-lockfile
+      - run: npx tsc --noEmit -p tsconfig.json
+      - run: bun run test
+      - run: bun run build
+
+  website:
+    name: Website
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web/website
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Setup Bun
+        run: npm install --global bun@1.4.2
+      - run: bun install --frozen-lockfile
+      - run: npx tsc --noEmit -p tsconfig.json
+      - name: Unit tests
+        run: node --test --experimental-strip-types src/lib/releases.test.ts

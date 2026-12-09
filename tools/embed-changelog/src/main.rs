@@ -1,11 +1,9 @@
-//! Regenerates `crates/ui-shell/data/changelog.json` from the Electron
-//! website's `website/src/lib/changelog.ts`, for the What's New sheet.
+//! Regenerates `crates/ui-shell/data/changelog.json` from the website's
+//! `web/website/src/lib/changelog.ts`, for the What's New sheet.
 //!
-//! `cargo run -p embed-changelog -- --regenerate` (run by
-//! `electron-sync --apply-generated`). The Electron checkout is
-//! `$KAIRO_ELECTRON_DIR`, else `../kairo-presenter`. Node 22.6 or later
+//! `cargo run -p embed-changelog -- --regenerate`. Node 22.6 or later
 //! imports the TypeScript file directly, stripping its types. The output is
-//! committed; builds never read the sibling repository.
+//! committed, so builds never need Node.
 
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -13,7 +11,7 @@ use std::process::{Command, ExitCode};
 
 const USAGE: &str = "usage: embed-changelog --regenerate [--root DIR]";
 const OUTPUT: &str = "crates/ui-shell/data/changelog.json";
-const SOURCE: &str = "website/src/lib/changelog.ts";
+const SOURCE: &str = "web/website/src/lib/changelog.ts";
 
 fn main() -> ExitCode {
     let mut args = std::env::args().skip(1);
@@ -32,10 +30,7 @@ fn main() -> ExitCode {
     if !regenerate {
         return fail(USAGE);
     }
-    let electron = std::env::var_os("KAIRO_ELECTRON_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("../kairo-presenter"));
-    match run(&root, &electron) {
+    match run(&root) {
         Ok(count) => {
             println!("embed-changelog: wrote {count} entries to {OUTPUT}");
             ExitCode::SUCCESS
@@ -49,8 +44,8 @@ fn fail(message: &str) -> ExitCode {
     ExitCode::FAILURE
 }
 
-fn run(root: &Path, electron: &Path) -> Result<usize, String> {
-    let source = electron.join(SOURCE);
+fn run(root: &Path) -> Result<usize, String> {
+    let source = root.join(SOURCE);
     let source = source
         .canonicalize()
         .map_err(|e| format!("cannot find {}: {e}", source.display()))?;

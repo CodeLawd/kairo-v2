@@ -4,8 +4,15 @@
 
 use std::fmt;
 
-/// The release repository electron-builder publishes to (`build.publish`).
+/// The release repository the release workflow publishes to. Installed apps
+/// never read it directly: they read [`UPDATES_URL`], which redirects there.
 pub const RELEASE_REPO: &str = "CodeLawd/kairo-presenter";
+
+/// Where installed apps look for updates: the website redirects each path to
+/// the same path under `https://github.com/<RELEASE_REPO>/releases`
+/// (`web/website/src/lib/releases.ts`), so releases can move without a new
+/// build. Builds before 2.2.1 read GitHub directly.
+pub const UPDATES_URL: &str = "https://kairopresenter.com/updates";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Platform {
@@ -302,6 +309,13 @@ pub struct ReleaseSource {
 }
 
 impl ReleaseSource {
+    /// The update address installed apps read ([`UPDATES_URL`]).
+    pub fn updates() -> Self {
+        Self {
+            releases: UPDATES_URL.to_owned(),
+        }
+    }
+
     pub fn github(repo: &str) -> Self {
         Self {
             releases: format!("https://github.com/{repo}/releases"),

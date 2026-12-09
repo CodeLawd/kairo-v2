@@ -132,8 +132,8 @@ fn changelog(root: &Path, version: &str, skip: bool) -> Result<(), String> {
     match changelog_entry_date(&json, version)? {
         None => Err(format!(
             "{CHANGELOG_JSON} has no entry for v{version}.\n\
-             Add one to website/src/lib/changelog.ts in kairo-presenter (bun run changelog:draft {version} drafts it),\n\
-             then run `cargo run -p electron-sync -- --apply-generated` (or `cargo run -p embed-changelog -- --regenerate`) and commit the JSON.\n\
+             Add one to web/website/src/lib/changelog.ts,\n\
+             then run `cargo run -p embed-changelog -- --regenerate` and commit both.\n\
              For a release with nothing a church would notice, use --skip-changelog."
         )),
         Some(date) => {
