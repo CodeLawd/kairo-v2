@@ -2,6 +2,8 @@
 
 Control Kairo from your Stream Deck. Buttons light up with what's live in Kairo, including changes made at the Kairo computer, and grey out when Kairo is offline.
 
+Needs Kairo 2.2 or later and Companion 4.3 or later.
+
 ### Set up
 
 1. In Kairo, open **Settings › Remote Control** and turn on **Allow remote control**.
