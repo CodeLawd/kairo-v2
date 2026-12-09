@@ -51,6 +51,9 @@ async fn ask(engine: &EngineHandle, query: impl Fn() -> Query) -> Option<Reply> 
     None
 }
 
+/// The step the test is in, for a query that never gets an answer.
+static STEP: std::sync::Mutex<&str> = std::sync::Mutex::new("start");
+
 async fn ended(engine: &EngineHandle) -> bool {
     match ask(engine, || Query::VideoEnded {
         output: "main".into(),
@@ -58,7 +61,7 @@ async fn ended(engine: &EngineHandle) -> bool {
     .await
     {
         Some(Reply::VideoEnded(e)) => e,
-        other => panic!("{other:?}"),
+        other => panic!("{}: {other:?}", STEP.lock().unwrap()),
     }
 }
 
@@ -69,11 +72,12 @@ async fn time(engine: &EngineHandle) -> Option<VideoTime> {
     .await
     {
         Some(Reply::VideoTime(t)) => t,
-        other => panic!("{other:?}"),
+        other => panic!("{}: {other:?}", STEP.lock().unwrap()),
     }
 }
 
-async fn becomes(engine: &EngineHandle, want: bool, within: Duration, what: &str) {
+async fn becomes(engine: &EngineHandle, want: bool, within: Duration, what: &'static str) {
+    *STEP.lock().unwrap() = what;
     let deadline = Instant::now() + within;
     while ended(engine).await != want {
         assert!(
@@ -130,6 +134,7 @@ async fn background_video_transport_and_ended() {
         }),
     }));
     // Nothing shown: no video counts as ended, and there is no clock.
+    *STEP.lock().unwrap() = "the surface opens";
     assert!(ended(&engine).await);
     assert_eq!(time(&engine).await, None);
 
