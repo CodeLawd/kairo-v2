@@ -489,6 +489,8 @@ pub struct OutputShowFilter {
     pub scripture: bool,
     pub lyrics: bool,
     pub documents: bool,
+    #[serde(default = "media_enabled_by_default")]
+    pub media: bool,
     pub backgrounds: bool,
     pub poll: bool,
     pub question: bool,
@@ -501,6 +503,10 @@ pub struct OutputShowFilter {
     pub extra: Extra,
 }
 
+fn media_enabled_by_default() -> bool {
+    true
+}
+
 /// `DEFAULT_SHOW_FILTER`.
 impl Default for OutputShowFilter {
     fn default() -> Self {
@@ -508,6 +514,7 @@ impl Default for OutputShowFilter {
             scripture: true,
             lyrics: true,
             documents: true,
+            media: media_enabled_by_default(),
             backgrounds: true,
             poll: true,
             question: true,
@@ -686,6 +693,7 @@ pub fn normalize_show_filter(raw: Option<&serde_json::Value>) -> OutputShowFilte
         scripture: safe_bool(r.get("scripture"), d.scripture),
         lyrics: safe_bool(r.get("lyrics"), d.lyrics),
         documents: safe_bool(r.get("documents"), d.documents),
+        media: safe_bool(r.get("media"), d.media),
         backgrounds: safe_bool(r.get("backgrounds"), d.backgrounds),
         poll: safe_bool(r.get("poll"), d.poll),
         question: safe_bool(r.get("question"), d.question),
@@ -1009,6 +1017,7 @@ string_enum!(
         Scripture = "scripture",
         Lyrics = "lyrics",
         Documents = "documents",
+        Media = "media",
         Backgrounds = "backgrounds",
         Poll = "poll",
         Question = "question",
@@ -1035,6 +1044,7 @@ pub fn output_show_label(key: OutputShowKey) -> &'static str {
         OutputShowKey::Scripture => "Scripture",
         OutputShowKey::Lyrics => "Lyrics",
         OutputShowKey::Documents => "Slides",
+        OutputShowKey::Media => "Media",
         OutputShowKey::Backgrounds => "Backgrounds",
         OutputShowKey::Poll => "Poll results",
         OutputShowKey::Question => "Audience questions",

@@ -25,6 +25,7 @@ pub struct ColoredLine {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ShowKind {
     Documents,
+    Media,
     Backgrounds,
 }
 

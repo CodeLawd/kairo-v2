@@ -190,6 +190,7 @@ impl<E: OutputEngine> EngineClient for EngineSurfaces<E> {
             .filter(|output| follows_program(output.kind, output.source))
             .filter(|output| match show {
                 Some(ShowKind::Documents) => output.show.documents,
+                Some(ShowKind::Media) => output.show.media,
                 Some(ShowKind::Backgrounds) => output.show.backgrounds,
                 None => true,
             })

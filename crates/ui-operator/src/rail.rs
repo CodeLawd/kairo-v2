@@ -230,10 +230,10 @@ impl LiveRail {
         cx.notify();
     }
 
-    /// The live video, when the monitor's output shows backgrounds.
+    /// The live video, when the monitor's output shows media.
     fn transport_media(&self) -> Option<LiveMedia> {
         let view = self.selected_output()?;
-        if !is_rendered_kind(view.kind) || !view.show.backgrounds || self.live.document_live {
+        if !is_rendered_kind(view.kind) || !view.show.media || self.live.document_live {
             return None;
         }
         self.live

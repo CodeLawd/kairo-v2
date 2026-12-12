@@ -75,8 +75,9 @@ impl EngineClient for Engine {
             .push(tokio::time::Instant::now());
         Box::pin(async { true })
     }
-    fn set_background(&self, id: String, _b: OverlayBackground) -> BoxFuture<'_, bool> {
-        self.log.push(format!("SetBackground {id}"));
+    fn set_background(&self, id: String, background: OverlayBackground) -> BoxFuture<'_, bool> {
+        let path = background.media_path.unwrap_or_default();
+        self.log.push(format!("SetBackground {id} {path}"));
         Box::pin(async { true })
     }
     fn swap_document_page(
@@ -108,8 +109,17 @@ impl EngineClient for Engine {
         self.log.push(format!("Clear {id}"));
         Box::pin(async {})
     }
-    fn live_targets(&self, _s: Option<ShowKind>) -> Vec<OverlayOutput> {
-        self.outputs.clone()
+    fn live_targets(&self, show: Option<ShowKind>) -> Vec<OverlayOutput> {
+        self.outputs
+            .iter()
+            .filter(|o| match show {
+                Some(ShowKind::Media) => o.show.media,
+                Some(ShowKind::Backgrounds) => o.show.backgrounds,
+                Some(ShowKind::Documents) => o.show.documents,
+                None => true,
+            })
+            .cloned()
+            .collect()
     }
     fn all_surfaces(&self) -> Vec<String> {
         self.outputs.iter().map(|o| o.id.clone()).collect()
@@ -392,6 +402,7 @@ impl PlanSource for NoPlans {
 }
 
 struct Harness {
+    media: Arc<Media>,
     calls: Calls,
     orchestrator: Orchestrator,
     engine_log: Arc<Log>,
@@ -479,12 +490,17 @@ fn harness(service: bool) -> Harness {
 
 /// `quotes`: detections arrive as AI quote matches, behind the safety delay.
 fn harness_with(service: bool, quotes: bool) -> Harness {
+    harness_with_backgrounds(service, quotes, true)
+}
+
+fn harness_with_backgrounds(service: bool, quotes: bool, backgrounds: bool) -> Harness {
     let calls: Calls = Arc::default();
     let engine_log = Arc::new(Log::default());
     let program_log = Arc::new(Log::default());
     let stt_log = Arc::new(Log::default());
     let mut screen = make_overlay_output("screen", OverlayOutputKind::Screen);
     screen.enabled = true;
+    screen.show.backgrounds = backgrounds;
     let mut overlay = normalize_overlay_settings(None);
     overlay.outputs = vec![screen.clone()];
     overlay.show_translation = true;
@@ -501,6 +517,7 @@ fn harness_with(service: bool, quotes: bool) -> Harness {
     let live_plan = LivePlanService::new(Box::new(NoPlans));
     let plan_for_detector = live_plan.clone();
     let traces = Arc::new(kairo_core::scripture_traces::ScriptureTraces::default());
+    let media = Arc::new(Media::default());
     let services = Services {
         engine: Arc::new(Engine {
             calls: calls.clone(),
@@ -513,7 +530,7 @@ fn harness_with(service: bool, quotes: bool) -> Harness {
             log: program_log.clone(),
             ..Program::default()
         }),
-        media: Arc::new(Media::default()),
+        media: media.clone(),
         scripture: scripture.clone(),
         stt: stt.clone(),
         transcripts: Arc::new(move || tx.subscribe()),
@@ -535,6 +552,7 @@ fn harness_with(service: bool, quotes: bool) -> Harness {
         traces: traces.clone(),
     };
     Harness {
+        media,
         calls,
         traces,
         orchestrator: Orchestrator::new(services),
@@ -1334,4 +1352,27 @@ async fn verses_announced_after_the_passage_wait_their_turn() {
         ["ShowSlide screen Luke 1:9 (KJV) | Luke 1:9 text"],
         "after verse 6 comes the announced verse 9"
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn live_files_reach_a_screen_with_theme_backgrounds_off() {
+    use kairo_domain::media::MediaKind;
+    let h = harness_with_backgrounds(true, false, false);
+    for (ext, kind) in [("png", MediaKind::Image), ("mp4", MediaKind::Video)] {
+        let path = format!("/media/slide.{ext}");
+        *h.media.live.lock().unwrap() = Some(MediaItem {
+            id: "slide".into(),
+            name: "slide".into(),
+            path: path.clone(),
+            kind,
+            ext: ext.into(),
+            folder: String::new(),
+            size_bytes: 100.,
+        });
+        assert!(h.orchestrator.present_live_background().await);
+        assert_eq!(
+            h.engine_log.take(),
+            [format!("SetBackground screen {path}")]
+        );
+    }
 }

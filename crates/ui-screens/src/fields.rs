@@ -1400,7 +1400,7 @@ const LOOK_GROUPS: &[(&str, &[OutputShowKey])] = &[
             OutputShowKey::Documents,
         ],
     ),
-    ("Media", &[OutputShowKey::Backgrounds]),
+    ("Media", &[OutputShowKey::Media, OutputShowKey::Backgrounds]),
     (
         "Layers",
         &[

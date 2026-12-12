@@ -2047,14 +2047,15 @@ impl Orchestrator {
         &self,
         theme: OverlayTheme,
         force: bool,
-        shows_backgrounds: bool,
+        show: &kairo_domain::program::OutputShowFilter,
     ) -> OverlayTheme {
         let media = &self.inner.services.media;
-        let live = media.live_item();
+        let live = show.media.then(|| media.live_item()).flatten();
+        let force = force || !show.backgrounds;
         let playback = media.live_playback().unwrap_or_default();
         theme_for_push(
             theme,
-            shows_backgrounds,
+            show.backgrounds || live.is_some(),
             live.as_ref().map(|i| (i.path.as_str(), i.kind)),
             &playback,
             Some(media.live_cue()),
@@ -2078,7 +2079,7 @@ impl Orchestrator {
         let theme = self.with_live_background(
             output_theme_for(output, kind),
             kind == OverlayContentKind::Lyrics,
-            output.show.backgrounds,
+            &output.show,
         );
         let started = std::time::Instant::now();
         let shown = engine
@@ -2178,7 +2179,7 @@ impl Orchestrator {
             .inner
             .services
             .engine
-            .live_targets(Some(ShowKind::Backgrounds));
+            .live_targets(Some(ShowKind::Media));
         if targets.is_empty() {
             return false;
         }
@@ -2194,7 +2195,7 @@ impl Orchestrator {
         let theme = self.with_live_background(
             output_theme_for(output, OverlayContentKind::Scripture),
             true,
-            true,
+            &output.show,
         );
         let swapped = swap
             && engine
@@ -2248,7 +2249,7 @@ impl Orchestrator {
         if surfaces.is_empty() {
             return true;
         }
-        let targets = engine.live_targets(Some(ShowKind::Backgrounds));
+        let targets = engine.live_targets(Some(ShowKind::Media));
         let live = self.inner.services.media.live_item().is_some();
         for surface in surfaces {
             let target = targets.iter().find(|t| t.id == surface);
@@ -2256,7 +2257,7 @@ impl Orchestrator {
                 self.with_live_background(
                     output_theme_for(t, OverlayContentKind::Scripture),
                     true,
-                    true,
+                    &t.show,
                 )
                 .background
             });
