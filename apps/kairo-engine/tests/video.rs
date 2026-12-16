@@ -61,7 +61,11 @@ async fn ended(engine: &EngineHandle) -> bool {
     .await
     {
         Some(Reply::VideoEnded(e)) => e,
-        other => panic!("{}: {other:?}", STEP.lock().unwrap()),
+        other => panic!(
+            "{}: {other:?}; engine {:?}",
+            STEP.lock().unwrap(),
+            *engine.watch_status().borrow()
+        ),
     }
 }
 
@@ -72,7 +76,11 @@ async fn time(engine: &EngineHandle) -> Option<VideoTime> {
     .await
     {
         Some(Reply::VideoTime(t)) => t,
-        other => panic!("{}: {other:?}", STEP.lock().unwrap()),
+        other => panic!(
+            "{}: {other:?}; engine {:?}",
+            STEP.lock().unwrap(),
+            *engine.watch_status().borrow()
+        ),
     }
 }
 
@@ -90,6 +98,8 @@ async fn becomes(engine: &EngineHandle, want: bool, within: Duration, what: &'st
 
 #[tokio::test(flavor = "multi_thread")]
 async fn background_video_transport_and_ended() {
+    // The engine's forwarded log, shown when the test fails.
+    let _ = tracing_subscriber::fmt().with_test_writer().try_init();
     let dir = tempfile::tempdir().unwrap();
     let short = clip(dir.path(), 1.0);
     let mut options = EngineOptions::new(ENGINE);
