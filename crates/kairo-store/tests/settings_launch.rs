@@ -6,7 +6,7 @@
 //!
 //! Runs from `tests/oracle-cache` unless `KAIRO_ORACLE_MODE` says otherwise.
 
-use kairo_oracle::oracle_value;
+use kairo_oracle::{electron_shape, oracle_value};
 use kairo_store::json_store::OpenState;
 use kairo_store::settings::{LaunchContext, SettingsStore};
 use serde_json::{Map, Value, json};
@@ -134,7 +134,7 @@ fn assert_same(label: &str, input: BTreeMap<String, String>, read_only: &[&str])
                 }
             }
         }
-        let differences = kairo_oracle::compare(&a, &b);
+        let differences = kairo_oracle::compare(&a, &electron_shape(b.clone()));
         assert!(
             differences.is_empty(),
             "{label}: {name} differs:\n  {}",
@@ -182,9 +182,11 @@ fn number_texts(text: &str) -> Vec<String> {
             current.push(c);
             continue;
         }
-        if !current.is_empty() {
+        // The "e" of `true` and `false` also lands here.
+        if current.contains(|c: char| c.is_ascii_digit()) {
             out.push(std::mem::take(&mut current));
         }
+        current.clear();
     }
     out.sort();
     out

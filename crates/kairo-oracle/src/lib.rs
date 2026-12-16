@@ -85,6 +85,28 @@ pub fn strip_undefined(value: Value) -> Value {
     }
 }
 
+/// `value` as the Electron app would hold it: without the screens' `show.media`,
+/// which only this app has. Data from Electron never sets it, so it must be on.
+pub fn electron_shape(mut value: Value) -> Value {
+    fn strip(value: &mut Value) {
+        match value {
+            Value::Object(map) => {
+                if map.contains_key("documents")
+                    && map.contains_key("stageMessage")
+                    && let Some(media) = map.remove("media")
+                {
+                    assert_eq!(media, Value::Bool(true), "show.media is on by default");
+                }
+                map.values_mut().for_each(strip);
+            }
+            Value::Array(items) => items.iter_mut().for_each(strip),
+            _ => {}
+        }
+    }
+    strip(&mut value);
+    value
+}
+
 /// Differences between the oracle's value and the Rust value, as readable paths.
 pub fn compare(expected: &Value, actual: &Value) -> Vec<String> {
     compare_with_tolerance(expected, actual, 0.0)
@@ -576,6 +598,14 @@ mod tests {
         assert_eq!(compare(&json!({"a": null}), &json!({})).len(), 1);
         assert_eq!(compare(&undefined(), &Value::Null).len(), 1);
         assert_eq!(compare(&json!([undefined()]), &json!([])).len(), 1);
+    }
+
+    #[test]
+    fn electron_shape_drops_only_the_show_filters_media() {
+        let value = json!([{"media": "kept", "show": {"documents": true, "stageMessage": false, "media": true}}]);
+        let expected =
+            json!([{"media": "kept", "show": {"documents": true, "stageMessage": false}}]);
+        assert_eq!(electron_shape(value), expected);
     }
 
     #[test]
