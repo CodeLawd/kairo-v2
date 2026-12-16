@@ -60,7 +60,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { Pager } from "@/components/admin/list-controls";
+import { AdminPageHeader, Pager } from "@/components/admin/list-controls";
 import { formatDate } from "@/lib/admin";
 import { FEATURES, PROVIDERS, integer, failureMessage } from "@/lib/licensing";
 
@@ -867,16 +867,11 @@ export default function AdminLicensingPage(): React.ReactElement {
       </p>
     );
   return (
-    <div className="mx-auto flex w-full max-w-5xl flex-col gap-6">
-      <div>
-        <h2 className="font-display text-4xl font-medium tracking-tight">
-          Licensing
-        </h2>
-        <p className="mt-2 text-sm text-muted-foreground">
-          Manage free church licences and centrally provided services. Licence
-          issuance is independent of subscriptions.
-        </p>
-      </div>
+    <div className="mx-auto flex w-full max-w-6xl flex-col gap-6">
+      <AdminPageHeader
+        title="Licensing"
+        description="Manage free church licences and centrally provided services. Licence issuance is independent of subscriptions."
+      />
       {error && (
         <p role="alert" className="text-sm text-destructive">
           {error}
