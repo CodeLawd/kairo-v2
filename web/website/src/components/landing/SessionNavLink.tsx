@@ -22,9 +22,15 @@ export function useSignedIn(): boolean | null {
         await getSession(await mintAccessToken())
         if (!cancelled) setSignedIn(true)
       } catch (error) {
-        // A temporary network failure must not erase a known session.
-        if (!cancelled && error instanceof ApiError && error.status === 401) {
-          setSignedIn(false)
+        // A temporary network failure must not erase a known session,
+        // but an initial failed check should fall back to "Sign in" rather than
+        // leaving an eternal skeleton pill in the header.
+        if (!cancelled) {
+          if (error instanceof ApiError && error.status === 401) {
+            setSignedIn(false)
+          } else {
+            setSignedIn((prev) => (prev === null ? false : prev))
+          }
         }
       } finally {
         checking = false

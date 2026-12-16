@@ -1,6 +1,6 @@
 import type { Metadata } from 'next'
 import { siteUrl, siteName, siteTitle, siteDescription, socialImage } from '@/lib/seo'
-import { Barlow, Inter, JetBrains_Mono, Manrope, Geist } from 'next/font/google'
+import { Barlow, Inter, JetBrains_Mono, Manrope, Mona_Sans, Geist } from 'next/font/google'
 import './globals.css'
 import { cn } from "@/lib/utils";
 import { DASHBOARD_THEME_BOOT_SCRIPT } from '@/lib/dashboard-theme-script'
@@ -11,6 +11,14 @@ const barlow = Barlow({
   subsets: ['latin'],
   weight: ['300', '400', '500', '600'],
   variable: '--font-barlow',
+  display: 'swap',
+})
+
+// The marketing site's one family: sturdy like the Kairo wordmark.
+const monaSans = Mona_Sans({
+  subsets: ['latin'],
+  axes: ['wdth'],
+  variable: '--font-mona',
   display: 'swap',
 })
 
@@ -69,10 +77,10 @@ export default function RootLayout({
       lang="en"
       data-type="software"
       data-scroll-behavior="smooth"
-      className={cn(barlow.variable, manrope.variable, jetbrainsMono.variable, inter.variable, "font-sans", geist.variable)}
+      className={cn(barlow.variable, manrope.variable, monaSans.variable, jetbrainsMono.variable, inter.variable, "font-sans", geist.variable)}
     >
       <head>
-        <meta name="theme-color" content="#0A0B10" />
+        <meta name="theme-color" content="#05070D" />
         <meta name="page-type" content="software" />
         <meta name="site-kind" content="software" />
         {/* Dashboard light mode, set before first paint (no dark flash). */}

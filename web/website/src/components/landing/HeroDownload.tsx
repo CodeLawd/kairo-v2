@@ -14,7 +14,7 @@ export type HeroBuild = {
 type Props = {
   builds: HeroBuild[];
   id?: string;
-  /** `hero`: solid white button over blue atmospheric gradient. `full`: solid white button + translucent secondary buttons inside electric blue CTA card. */
+  /** `hero`: one white button for the visitor’s own system. `full`: primary white CTA + bordered links inside solid cobalt closing band. */
   variant?: "hero" | "full";
 };
 
@@ -66,7 +66,11 @@ function SystemIcon({ system }: { system: string }): React.ReactElement {
 const href = (platform: string): string =>
   `/download/thanks?platform=${platform}&source=hero`;
 
-export function HeroDownload({ builds, id, variant = "full" }: Props): React.ReactElement {
+export function HeroDownload({
+  builds,
+  id,
+  variant = "full",
+}: Props): React.ReactElement {
   const [primaryPlatform, setPrimaryPlatform] = useState(builds[0].platform);
 
   useEffect(() => {
@@ -86,30 +90,14 @@ export function HeroDownload({ builds, id, variant = "full" }: Props): React.Rea
 
   if (variant === "hero") {
     return (
-      <div className="flex flex-col items-center" id={id}>
+      <div className="flex flex-col items-start" id={id}>
         <a
-          className="landing-press inline-flex h-12 items-center gap-2.5 rounded-[10px] bg-white px-6 text-[15px] font-medium tracking-[-.01em] text-[#111318] shadow-[0_14px_34px_-10px_rgba(4,12,42,0.45)] hover:bg-[#F4F7FF] [&_svg]:size-4"
+          className="landing-press inline-flex min-h-12 items-center gap-2.5 rounded-[var(--radius-control)] bg-white px-7 t-body font-semibold tracking-[-0.01em] text-[var(--text)] hover:bg-[#DCE6FF] [&_svg]:size-4"
           href={href(primary.platform)}
         >
           <SystemIcon system={primary.system} />
           {label}
         </a>
-
-        <div className="mt-4 flex flex-col items-center gap-x-3 gap-y-1 text-[13.5px] text-white/80 sm:flex-row">
-          <span>{primary.detail}</span>
-          <span aria-hidden="true" className="hidden text-white/40 sm:inline">·</span>
-          <span className="inline-flex flex-wrap items-center justify-center gap-x-3 gap-y-1">
-            {others.map((build) => (
-              <a
-                key={build.platform}
-                href={href(build.platform)}
-                className="text-white underline-offset-4 transition-opacity duration-150 hover:opacity-80 hover:underline"
-              >
-                {build.name}
-              </a>
-            ))}
-          </span>
-        </div>
       </div>
     );
   }
@@ -118,7 +106,7 @@ export function HeroDownload({ builds, id, variant = "full" }: Props): React.Rea
     <div className="flex w-full flex-col items-start" id={id}>
       <div className="flex flex-wrap items-center gap-3">
         <a
-          className="landing-press inline-flex h-12 items-center gap-2.5 rounded-[10px] bg-white px-6 text-[15px] font-medium tracking-[-.01em] text-[#111318] shadow-[0_12px_28px_-10px_rgba(4,12,42,0.35)] hover:bg-[#F4F7FF] [&_svg]:size-4"
+          className="landing-press t-body inline-flex min-h-12 items-center gap-2.5 rounded-[var(--radius-control)] bg-white px-7 font-medium tracking-[-0.01em] text-[color:var(--dark-bg)] hover:bg-[var(--surface)] [&_svg]:size-4"
           href={href(primary.platform)}
         >
           <SystemIcon system={primary.system} />
@@ -127,7 +115,7 @@ export function HeroDownload({ builds, id, variant = "full" }: Props): React.Rea
         {others.map((build) => (
           <a
             key={build.platform}
-            className="landing-press inline-flex h-12 items-center gap-2 rounded-[10px] border border-white/25 bg-white/10 px-4 text-[14px] font-medium text-white backdrop-blur-xs hover:bg-white/18 [&_svg]:size-4"
+            className="landing-press inline-flex min-h-12 items-center gap-2 rounded-[var(--radius-control)] border border-white/40 bg-transparent px-4 t-sm font-medium text-white hover:border-white hover:bg-white/10 [&_svg]:size-4"
             href={href(build.platform)}
             aria-label={`Download for ${build.name}`}
           >
@@ -136,7 +124,9 @@ export function HeroDownload({ builds, id, variant = "full" }: Props): React.Rea
           </a>
         ))}
       </div>
-      <p className="mt-4 text-[14px] text-white/75">{primary.detail} · Free native desktop builds</p>
+      <p className="mt-4 t-sm text-[#DCE6FF]">
+        {primary.detail}. Native desktop builds for macOS, Windows, and Linux.
+      </p>
     </div>
   );
 }

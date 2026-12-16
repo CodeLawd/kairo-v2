@@ -22,7 +22,7 @@ export function SubpageShell({ children }: { children: React.ReactNode }): React
       </a>
       <SiteNav />
       <div
-        className="landing relative z-10 flex min-h-screen flex-col bg-white font-[var(--font-manrope)] text-[#141518]"
+        className="landing relative z-10 flex min-h-screen flex-col bg-[var(--bg)] text-[var(--text)]"
         id="top"
       >
         <main id="main" className="flex-1">
