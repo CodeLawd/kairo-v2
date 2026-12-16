@@ -60,6 +60,12 @@ pub enum Action {
     /// Pauses (`Some(true)`), resumes (`Some(false)`) or toggles (`None`)
     /// the live video.
     MediaPause(Option<bool>),
+    /// Gives a screen (every screen when `None`) the saved theme `look`, as
+    /// the Looks popover does. Ids come from the state's `looks`.
+    SetLook {
+        look: String,
+        screen: Option<String>,
+    },
 }
 
 /// How an action ended.

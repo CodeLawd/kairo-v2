@@ -21,6 +21,7 @@ import {
 	type Info,
 	type Target,
 } from './client.js'
+import { ALL_SCREENS, lookActive, lookLabel, type Looks } from './looks.js'
 
 /** The API this module speaks; `/v1/info` must report at least this. */
 const API_VERSION = 1
@@ -58,6 +59,7 @@ interface State {
 	document?: { page: number; count: number } | null
 	media?: { live?: boolean; paused?: boolean }
 	layers?: Record<string, boolean>
+	looks?: Looks
 }
 
 const SOURCES = [
@@ -85,6 +87,8 @@ export default class KairoInstance extends InstanceBase<Manifest> {
 	private secrets: Secrets = {}
 	private state: State = {}
 	private connected = false
+	/** Kept while offline, so the look choices and presets stay. */
+	private looks: Looks = { items: [], screens: [] }
 	private ws: WebSocket | null = null
 	private timer: NodeJS.Timeout | null = null
 	private silence: NodeJS.Timeout | null = null
@@ -93,10 +97,9 @@ export default class KairoInstance extends InstanceBase<Manifest> {
 	private generation = 0
 
 	async init(config: Config, _isFirstInit: boolean, secrets: Secrets): Promise<void> {
-		this.setActionDefinitions(this.actions())
-		this.setFeedbackDefinitions(this.feedbacks())
+		this.define()
 		this.setVariableDefinitions({
-			connection: { name: 'Connection: ok, connecting, offline or pairing' },
+			connection: { name: 'Connection: ok, offline or pairing' },
 			text_on_air: { name: 'Slide text is on air (true or false)' },
 			slide_reference: { name: 'What the slide text shows, such as John 3:16' },
 			navigation_source: { name: 'What Next and Previous step: scripture, lyrics, document or none' },
@@ -104,8 +107,40 @@ export default class KairoInstance extends InstanceBase<Manifest> {
 			document_count: { name: 'The live slide deck’s page count' },
 			media_paused: { name: 'Live video is paused (true or false)' },
 		})
-		this.setPresetDefinitions(...this.presets())
 		await this.configUpdated(config, secrets)
+	}
+
+	/** Again whenever Kairo's looks or screens change: they are the choices. */
+	private define(): void {
+		this.setActionDefinitions(this.actions())
+		this.setFeedbackDefinitions(this.feedbacks())
+		this.setPresetDefinitions(...this.presets())
+	}
+
+	private updateLooks(looks: Looks | undefined): void {
+		if (!looks) return
+		const names = (l: Looks) =>
+			JSON.stringify([l.items.map((i) => [i.id, i.name, i.kind]), l.screens.map((s) => [s.id, s.name])])
+		const changed = names(looks) !== names(this.looks)
+		this.looks = looks
+		if (changed) this.define()
+	}
+
+	private lookOptions() {
+		const items = this.looks.items.map((l) => ({ id: l.id, label: lookLabel(l) }))
+		return [
+			{ type: 'dropdown', id: 'look', label: 'Look', default: items[0]?.id ?? '', choices: items },
+			{
+				type: 'dropdown',
+				id: 'screen',
+				label: 'Screen',
+				default: ALL_SCREENS,
+				choices: [
+					{ id: ALL_SCREENS, label: 'All screens' },
+					...this.looks.screens.map((s) => ({ id: s.id, label: s.name })),
+				],
+			},
+		]
 	}
 
 	async configUpdated(config: Config, secrets: Secrets): Promise<void> {
@@ -268,6 +303,8 @@ export default class KairoInstance extends InstanceBase<Manifest> {
 	private stream(generation: number, to: Target, agent: PinnedAgent, token: string): void {
 		const ws = openStream(to, agent, token)
 		this.ws = ws
+		// Kairo accepted the token on this connection.
+		let accepted = false
 		const alive = () => {
 			if (this.silence) clearTimeout(this.silence)
 			this.silence = setTimeout(() => ws.terminate(), SILENCE_MS)
@@ -283,7 +320,9 @@ export default class KairoInstance extends InstanceBase<Manifest> {
 				return
 			}
 			if (message?.type !== 'state') return
+			accepted = true
 			this.state = message.state ?? {}
+			this.updateLooks(this.state.looks)
 			this.attempt = 0
 			this.updateStatus(InstanceStatus.Ok)
 			this.setConnected(true)
@@ -294,7 +333,9 @@ export default class KairoInstance extends InstanceBase<Manifest> {
 			this.ws = null
 			if (this.silence) clearTimeout(this.silence)
 			this.setConnected(false)
-			if (code === 4401) {
+			// Kairo also closes with 4401 when it quits or remote control is turned
+			// off, so only a token refused on connecting counts as revoked.
+			if (code === 4401 && !accepted) {
 				// Revoked in Kairo: forget the token, keep the pin, pair again
 				// as soon as the operator opens pairing.
 				this.secrets = { fingerprint: this.secrets.fingerprint }
@@ -377,6 +418,14 @@ export default class KairoInstance extends InstanceBase<Manifest> {
 				options: [],
 				callback: async () => this.act('previous', {}),
 			},
+			set_look: {
+				name: 'Switch look',
+				options: this.lookOptions(),
+				callback: async (event: any) => {
+					const { look, screen } = event.options
+					await this.act('set_look', screen === ALL_SCREENS ? { look } : { look, screen })
+				},
+			},
 			media: {
 				name: 'Play or pause live video',
 				options: [
@@ -438,6 +487,13 @@ export default class KairoInstance extends InstanceBase<Manifest> {
 					},
 				],
 				callback: (feedback: any) => this.state.navigation?.source === feedback.options.source,
+			},
+			look_active: {
+				type: 'boolean',
+				name: 'A look is in use',
+				defaultStyle: { bgcolor: combineRgb(0, 120, 60), color: combineRgb(255, 255, 255) },
+				options: this.lookOptions(),
+				callback: (feedback: any) => lookActive(this.state.looks, feedback.options.look, feedback.options.screen),
 			},
 			media_paused: {
 				type: 'boolean',
@@ -501,10 +557,26 @@ export default class KairoInstance extends InstanceBase<Manifest> {
 				style: { bgcolor: combineRgb(200, 140, 0), color: combineRgb(0, 0, 0) },
 			},
 		])
+		for (const look of this.looks.items) {
+			const options = { look: look.id, screen: ALL_SCREENS }
+			presets[`look_${look.id}`] = {
+				...button(look.name, 'set_look', options, [
+					{
+						feedbackId: 'look_active',
+						options,
+						style: { bgcolor: combineRgb(0, 120, 60), color: combineRgb(255, 255, 255) },
+					},
+				]),
+				name: lookLabel(look),
+			}
+		}
 		const sections: CompanionPresetSection<Manifest>[] = [
 			{ id: 'control', name: 'Control', definitions: ['previous', 'next', 'clear_all', 'media_toggle'] },
 			{ id: 'clear', name: 'Clear', definitions: LAYERS.map((l) => `clear_${l.id}`) },
 		]
+		if (this.looks.items.length) {
+			sections.push({ id: 'looks', name: 'Looks', definitions: this.looks.items.map((l) => `look_${l.id}`) })
+		}
 		return [sections, presets]
 	}
 }

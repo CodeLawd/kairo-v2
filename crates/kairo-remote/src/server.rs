@@ -503,6 +503,18 @@ fn parse_action(name: &str, body: &Value) -> Result<Action, &'static str> {
         "media_pause" => Ok(Action::MediaPause(Some(true))),
         "media_resume" => Ok(Action::MediaPause(Some(false))),
         "media_toggle" => Ok(Action::MediaPause(None)),
+        "set_look" => {
+            let text = |key| {
+                body.get(key)
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+            };
+            let look = text("look").ok_or("Choose a look")?;
+            Ok(Action::SetLook {
+                look: look.to_owned(),
+                screen: text("screen").map(str::to_owned),
+            })
+        }
         _ => Err("Unknown action"),
     }
 }

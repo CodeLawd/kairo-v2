@@ -6,13 +6,18 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
+use kairo_domain::overlay_outputs::is_rendered_kind;
+use kairo_domain::settings::AppSettings;
 use kairo_remote::{Action, BoxFuture, Config, Identity, Outcome, Prefs, RemoteBackend, Server};
 use kairo_store::secrets::SecureStore;
 use serde_json::{Value, json};
 use ui_operator::layers::Layer;
 use ui_settings::{CompanionClient, CompanionPairing, CompanionStatus};
+use ui_theme::backend::{Listening, ThemeBackend, ThemeFeed};
+use ui_theme::ops::Op;
 
 use crate::services::ApplicationServices;
+use crate::theme::ServicesTheme;
 
 /// The secure-store slot for the certificate and its key.
 const IDENTITY_SLOT: &str = "remote-identity";
@@ -24,11 +29,100 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// What is live, read from the services: cheap enough to poll.
-struct LiveBackend(Arc<ApplicationServices>);
+struct LiveBackend {
+    services: Arc<ApplicationServices>,
+    theme: Arc<ServicesTheme>,
+    /// [`looks`] of the latest settings: parsing them on every poll is too slow.
+    looks: Arc<Mutex<Value>>,
+    _listening: Mutex<Listening>,
+}
+
+/// The saved themes, the screens, and which theme each screen uses.
+fn looks(settings: &AppSettings) -> Value {
+    let screens: Vec<Value> = settings
+        .overlay
+        .outputs
+        .iter()
+        .filter(|o| is_rendered_kind(o.kind))
+        .map(|o| {
+            json!({
+                "id": o.id,
+                "name": o.name,
+                "scripture": o.theme_id,
+                "lyrics": o.lyrics.as_ref().and_then(|l| l.theme_id.as_ref()),
+            })
+        })
+        .collect();
+    let items: Vec<Value> = settings
+        .theme_library
+        .iter()
+        .map(|t| json!({ "id": t.id, "name": t.name, "kind": t.kind }))
+        .collect();
+    json!({ "items": items, "screens": screens })
+}
+
+/// Gives `screen`, or every screen, the theme `look`.
+async fn set_look(theme: &ServicesTheme, look: String, screen: Option<String>) -> Outcome {
+    let screens = match screen {
+        Some(id) => vec![id],
+        None => theme
+            .snapshot()
+            .overlay
+            .outputs
+            .into_iter()
+            .filter(|o| is_rendered_kind(o.kind))
+            .map(|o| o.id)
+            .collect(),
+    };
+    if screens.is_empty() {
+        return Outcome::failed("Kairo has no screens");
+    }
+    for output_id in screens {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        theme.edit(
+            Op::Assign {
+                theme_id: look.clone(),
+                output_id,
+            },
+            Box::new(move |result| {
+                let _ = tx.send(result);
+            }),
+        );
+        match rx.await {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => return Outcome::failed(error),
+            Err(_) => return Outcome::failed("The write was dropped"),
+        }
+    }
+    Outcome::applied()
+}
 
 impl LiveBackend {
-    fn layers(&self) -> Vec<(Layer, bool)> {
-        let services = &self.0;
+    fn new(services: Arc<ApplicationServices>) -> Self {
+        let theme = Arc::new(ServicesTheme::new(services.clone()));
+        let cached = Arc::new(Mutex::new(Value::Null));
+        let sink = cached.clone();
+        // Listen before reading, so no change falls between the two.
+        let listening = theme.listen(Arc::new(move |feed| {
+            let ThemeFeed::Settings(settings) = feed;
+            *lock(&sink) = looks(&settings);
+        }));
+        let now = looks(&theme.snapshot());
+        {
+            let mut cached = lock(&cached);
+            if cached.is_null() {
+                *cached = now;
+            }
+        }
+        Self {
+            services,
+            theme,
+            looks: cached,
+            _listening: Mutex::new(listening),
+        }
+    }
+
+    fn layers(services: &ApplicationServices) -> Vec<(Layer, bool)> {
         let program = services.program.state();
         let track_live = lock(&services.tracks).live_id().is_some();
         let media_live = lock(&services.media).live_item().is_some();
@@ -57,8 +151,8 @@ impl LiveBackend {
 
 impl RemoteBackend for LiveBackend {
     fn state(&self) -> Value {
-        let services = &self.0;
-        let layers = self.layers();
+        let services = &self.services;
+        let layers = Self::layers(services);
         let text_on_air = layers.iter().any(|(l, on)| *l == Layer::Slide && *on);
         let program = services.program.state();
         let page = crate::navigation::live_page();
@@ -80,11 +174,13 @@ impl RemoteBackend for LiveBackend {
             "document": page.map(|(page, count)| json!({ "page": page + 1, "count": count })),
             "media": { "live": media_live, "paused": media_live && media_paused },
             "layers": layers,
+            "looks": lock(&self.looks).clone(),
         })
     }
 
     fn act(&self, action: Action) -> BoxFuture<Outcome> {
-        let services = self.0.clone();
+        let services = self.services.clone();
+        let theme = self.theme.clone();
         Box::pin(async move {
             match action {
                 Action::ClearLayer(id) => {
@@ -99,8 +195,7 @@ impl RemoteBackend for LiveBackend {
                 Action::ClearAll => {
                     // As the operator's Clear All: text and background
                     // together, then every other lit layer.
-                    let others: Vec<Layer> = LiveBackend(services.clone())
-                        .layers()
+                    let others: Vec<Layer> = LiveBackend::layers(&services)
                         .into_iter()
                         .filter(|(l, on)| *on && !matches!(l, Layer::Slide | Layer::Background))
                         .map(|(l, _)| l)
@@ -115,6 +210,7 @@ impl RemoteBackend for LiveBackend {
                     outcome
                 }
                 Action::Step(delta) => crate::navigation::request(delta).await,
+                Action::SetLook { look, screen } => set_look(&theme, look, screen).await,
                 Action::MediaPause(paused) => {
                     let (live, now) = {
                         let media = lock(&services.media);
@@ -210,7 +306,7 @@ impl RemoteControl {
                     advertise: true,
                     action_timeout: ACTION_TIMEOUT,
                 };
-                let backend = Arc::new(LiveBackend(self.services.clone()));
+                let backend = Arc::new(LiveBackend::new(self.services.clone()));
                 Server::start(config, &identity, backend).await
             }
             Err(error) => Err(error),
@@ -316,5 +412,46 @@ impl RemoteControl {
         if let Some(server) = lock(&self.server).as_ref() {
             server.revoke(id);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kairo_domain::overlay::{OverlayContentKind, OverlayOutputKind};
+    use kairo_domain::overlay_defaults::{
+        DEFAULT_OVERLAY_SETTINGS, DEFAULT_OVERLAY_THEME, make_overlay_output,
+    };
+    use kairo_domain::theme_library::create_custom_theme;
+
+    #[test]
+    fn looks_follow_a_screens_theme_for_each_kind() {
+        let mut settings = AppSettings::defaults(DEFAULT_OVERLAY_SETTINGS.clone());
+        settings.overlay.outputs = vec![make_overlay_output("main", OverlayOutputKind::Screen)];
+        let theme =
+            |name, kind, id| create_custom_theme(name, &DEFAULT_OVERLAY_THEME, kind, 1.0, id);
+        settings.theme_library = vec![
+            theme("Full", OverlayContentKind::Scripture, "s1"),
+            theme("Lower third", OverlayContentKind::Lyrics, "l1"),
+        ];
+        let screen = settings.overlay.outputs[0].id.clone();
+        for theme_id in ["s1", "l1"] {
+            let op = Op::Assign {
+                theme_id: theme_id.into(),
+                output_id: screen.clone(),
+            };
+            ui_theme::ops::apply(&mut settings, &op).unwrap();
+        }
+        let value = looks(&settings);
+        assert_eq!(
+            value["items"],
+            json!([
+                { "id": "s1", "name": "Full", "kind": "scripture" },
+                { "id": "l1", "name": "Lower third", "kind": "lyrics" },
+            ])
+        );
+        assert_eq!(value["screens"][0]["id"], json!(screen));
+        assert_eq!(value["screens"][0]["scripture"], "s1");
+        assert_eq!(value["screens"][0]["lyrics"], "l1");
     }
 }
