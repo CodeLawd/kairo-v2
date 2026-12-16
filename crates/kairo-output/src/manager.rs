@@ -719,7 +719,12 @@ impl SurfaceManager {
     /// The surface that plays video sound: the first live screen, else the
     /// primary NDI surface. Exactly one, so two windows never echo each other.
     fn audio_surface(&self) -> Option<String> {
-        let targets = self.live_targets(Some(ShowKey::Backgrounds));
+        let key = if self.program.camera.is_some() {
+            ShowKey::Backgrounds
+        } else {
+            ShowKey::Media
+        };
+        let targets = self.live_targets(Some(key));
         targets
             .iter()
             .find(|o| o.kind == OverlayOutputKind::Screen)
@@ -734,7 +739,7 @@ impl SurfaceManager {
                     .find(|o| {
                         o.kind == OverlayOutputKind::Device
                             && follows_program(o.kind, o.source)
-                            && o.show.backgrounds
+                            && key.allows(&o.show)
                     })
                     .map(|o| o.id.clone())
             })
@@ -1580,6 +1585,7 @@ pub enum ShowKey {
     Scripture,
     Lyrics,
     Documents,
+    Media,
     Backgrounds,
 }
 
@@ -1589,6 +1595,7 @@ impl ShowKey {
             Self::Scripture => show.scripture,
             Self::Lyrics => show.lyrics,
             Self::Documents => show.documents,
+            Self::Media => show.media,
             Self::Backgrounds => show.backgrounds,
         }
     }

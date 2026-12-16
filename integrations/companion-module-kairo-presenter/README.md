@@ -7,9 +7,10 @@ See [companion/HELP.md](companion/HELP.md) for setup. The module speaks Kairo's 
 ## Development
 
 ```sh
-npm install
-npm test          # type-check and unit tests
-npm run package   # builds kairo-presenter-1.0.0.tgz for Companion's module import
+corepack enable
+yarn install
+yarn test         # type-check and unit tests
+yarn package      # builds kairo-presenter-1.0.0.tgz for Companion's module import
 ```
 
 Needs Node 22 and Companion 4.3 or later.

@@ -21,10 +21,20 @@ pub struct ColoredLine {
     pub color: Option<String>,
 }
 
+/// The text a surface is showing, as it was last pushed.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ShownText {
+    pub reference: String,
+    pub text: String,
+    pub colored: Option<Vec<ColoredLine>>,
+    pub theme: OverlayTheme,
+}
+
 /// Content filter keys `liveTargets(show)` accepts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ShowKind {
     Documents,
+    Media,
     Backgrounds,
 }
 
@@ -46,6 +56,9 @@ pub trait EngineClient: Send + Sync {
         theme: OverlayTheme,
         colored: Option<Vec<ColoredLine>>,
     ) -> BoxFuture<'_, bool>;
+    /// The text on that surface, `None` when it is blank, shows a document or
+    /// shows only a background.
+    fn shown_text(&self, output_id: &str) -> Option<ShownText>;
     fn set_background(
         &self,
         output_id: String,

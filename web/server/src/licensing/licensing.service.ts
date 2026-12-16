@@ -207,7 +207,19 @@ export class LicensingService {
     const result = await this.licenses.findOneAndUpdate({ orgId: user.orgId, ...active(), 'key.hash': hashed, $expr: { $or: [{ $in: [{ $literal: user.deviceId }, '$devices.deviceId'] }, { $lt: [{ $size: '$devices' }, '$maxDevices'] }] } }, [{ $set: {
       devices: { $concatArrays: [{ $filter: { input: '$devices', as: 'd', cond: { $ne: ['$$d.deviceId', { $literal: user.deviceId }] } } }, { $literal: [{ deviceId: user.deviceId, name: name.trim(), activatedAt: now, lastSeenAt: now }] }] },
     } }], { returnDocument: 'after' })
-    if (!result) throw new ForbiddenException('Activation key invalid or device limit reached')
+    if (!result) {
+      const row = await this.row(user.orgId)
+      if (row && (row.status !== 'active' || (row.expiresAt && Date.parse(row.expiresAt) <= Date.now()))) {
+        throw new ForbiddenException('This church’s licence is inactive or expired.')
+      }
+      if (row?.key?.hash !== hashed) {
+        throw new ForbiddenException('Check the signed-in church and copy its current key from Licence & Devices.')
+      }
+      if (row.devices.length >= row.maxDevices && !row.devices.some(d => d.deviceId === user.deviceId)) {
+        throw new ForbiddenException('All computer slots are taken. Deactivate an unused computer in Licence & Devices.')
+      }
+      throw new ForbiddenException('The licence changed during activation. Try again.')
+    }
     await this.audit(user.sub, 'device.activated', user.orgId); return this.snapshot(user)
   }
   async deactivate(user: RequestUser, deviceId: string) {

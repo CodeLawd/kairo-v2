@@ -4,9 +4,13 @@ import { useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
 import { Bar, BarChart, Cell, XAxis } from 'recharts'
 import {
+  BuildingIcon,
   CheckCheckIcon,
   CheckIcon,
-  EllipsisIcon,
+  ChevronDownIcon,
+  ChevronRightIcon,
+  ChevronUpIcon,
+  CopyIcon,
   EyeIcon,
   HeartIcon,
   InboxIcon,
@@ -20,28 +24,33 @@ import {
   TriangleAlertIcon,
   type LucideIcon,
 } from 'lucide-react'
+import { toast } from 'sonner'
 import { useDashboard } from '@/components/dashboard/dashboard-provider'
-import { Pager } from '@/components/admin/list-controls'
+import { AdminPageHeader, Pager, initialsOf, useDebounced } from '@/components/admin/list-controls'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
-import { Button, buttonVariants } from '@/components/ui/button'
-import { Card, CardAction, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card'
+import { Button } from '@/components/ui/button'
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from '@/components/ui/chart'
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group'
 import { Progress } from '@/components/ui/progress'
+import { Separator } from '@/components/ui/separator'
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetFooter,
+  SheetHeader,
+  SheetTitle,
+} from '@/components/ui/sheet'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
+import { cn } from '@/lib/utils'
 import {
   FEEDBACK_KIND_LABEL,
+  FEEDBACK_STATUS_LABEL,
   OS_NAMES,
   formatDateTime,
   type AdminFeedback,
@@ -52,7 +61,6 @@ import {
 
 type Tab = FeedbackStatus | 'all'
 
-/** Each tab is a stage of a note's life: in the inbox, looked at, dealt with. */
 const TABS: { id: Tab; label: string; icon: LucideIcon }[] = [
   { id: 'new', label: 'Inbox', icon: InboxIcon },
   { id: 'read', label: 'Read', icon: EyeIcon },
@@ -68,10 +76,10 @@ const KINDS: { id: FeedbackKind; icon: LucideIcon; tone: string; bar: string }[]
 ]
 const KIND = Object.fromEntries(KINDS.map((k) => [k.id, k])) as Record<FeedbackKind, (typeof KINDS)[number]>
 
-const MOVES: Record<FeedbackStatus, { to: FeedbackStatus; label: string; icon: LucideIcon }[]> = {
-  new: [{ to: 'read', label: 'Mark read', icon: EyeIcon }, { to: 'done', label: 'Mark done', icon: CheckIcon }],
-  read: [{ to: 'done', label: 'Mark done', icon: CheckIcon }, { to: 'new', label: 'Back to inbox', icon: InboxIcon }],
-  done: [{ to: 'new', label: 'Reopen', icon: RotateCcwIcon }],
+const PRIMARY_MOVE: Record<FeedbackStatus, { to: FeedbackStatus; label: string; icon: LucideIcon }> = {
+  new: { to: 'read', label: 'Mark read', icon: EyeIcon },
+  read: { to: 'done', label: 'Mark done', icon: CheckIcon },
+  done: { to: 'new', label: 'Reopen', icon: RotateCcwIcon },
 }
 
 function ago(iso: string): string {
@@ -85,17 +93,18 @@ function ago(iso: string): string {
 }
 
 /**
- * Notes people sent from the app's Feedback button — ideas, problems, praise —
- * as an inbox: triage from Inbox to Read to Done, filter by kind, reply by email.
+ * Feedback inbox with a right-side review drawer for rapid triage.
  */
 export default function AdminFeedbackPage(): React.ReactElement {
   const { request } = useDashboard()
   const [tab, setTab] = useState<Tab>('new')
   const [kinds, setKinds] = useState<FeedbackKind[]>([])
-  const [q, setQ] = useState('')
+  const [query, setQuery] = useState('')
   const [page, setPage] = useState(1)
   const [data, setData] = useState<AdminFeedbackList | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const q = useDebounced(query)
 
   const kind = kinds[0]
   const load = useCallback(() => {
@@ -113,13 +122,37 @@ export default function AdminFeedbackPage(): React.ReactElement {
 
   useEffect(load, [load])
 
+  const items = data?.items ?? []
+  const selectedIndex = selectedId ? items.findIndex((item) => item.id === selectedId) : -1
+  const selected = selectedIndex >= 0 ? items[selectedIndex] : null
+
   async function move(item: AdminFeedback, to: FeedbackStatus): Promise<void> {
-    // Leaves the current tab at once; the reload brings the counts along.
-    setData((d) => d && { ...d, items: tab === 'all' ? d.items.map((i) => (i.id === item.id ? { ...i, status: to } : i)) : d.items.filter((i) => i.id !== item.id) })
+    if (item.status === to) return
+
+    // If reviewing inside the drawer and the item leaves the current tab, advance to the next item.
+    if (selectedId === item.id && tab !== 'all') {
+      const nextItem = items[selectedIndex + 1] ?? items[selectedIndex - 1] ?? null
+      setSelectedId(nextItem?.id ?? null)
+    }
+
+    setData((d) =>
+      d
+        ? {
+            ...d,
+            items:
+              tab === 'all'
+                ? d.items.map((i) => (i.id === item.id ? { ...i, status: to } : i))
+                : d.items.filter((i) => i.id !== item.id),
+          }
+        : d,
+    )
     try {
       await request(`/v1/admin/feedback/${item.id}`, { method: 'PATCH', body: { status: to } })
+      toast.success(`Moved to ${FEEDBACK_STATUS_LABEL[to].toLowerCase()}.`)
     } catch (failure) {
-      setError((failure as Error).message)
+      const msg = (failure as Error).message
+      setError(msg)
+      toast.error(msg)
     }
     load()
   }
@@ -130,31 +163,37 @@ export default function AdminFeedbackPage(): React.ReactElement {
 
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-6">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h2 className="text-xl font-semibold tracking-tight">Feedback</h2>
-          <p className="mt-1 text-sm text-muted-foreground">What churches are asking for, straight from the app.</p>
-        </div>
+      <AdminPageHeader
+        title="Feedback"
+        description="Review ideas, bug reports, and praise sent straight from the desktop app."
+      >
         <InputGroup className="w-full sm:w-72">
           <InputGroupAddon>
             <SearchIcon />
           </InputGroupAddon>
-          <InputGroupInput placeholder="Search messages" value={q} onChange={(e) => { setQ(e.target.value); setPage(1) }} />
+          <InputGroupInput
+            placeholder="Search messages..."
+            value={query}
+            onChange={(e) => {
+              setQuery(e.target.value)
+              setPage(1)
+            }}
+          />
         </InputGroup>
-      </div>
+      </AdminPageHeader>
 
       {error && <p className="text-sm text-destructive">{error}</p>}
 
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_300px]">
         <div className="flex min-w-0 flex-col gap-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <Tabs value={tab} onValueChange={(value) => { setTab(value as Tab); setPage(1) }}>
-              <TabsList className="h-10 p-1">
+            <Tabs value={tab} onValueChange={(value) => { setTab(value as Tab); setPage(1); setSelectedId(null) }}>
+              <TabsList className="h-9 p-1">
                 {TABS.map((t) => {
                   const Icon = t.icon
                   const n = count(t.id)
                   return (
-                    <TabsTrigger key={t.id} value={t.id} className="gap-2 px-3">
+                    <TabsTrigger key={t.id} value={t.id} className="gap-1.5 px-3">
                       <Icon />
                       {t.label}
                       {data && n > 0 && (
@@ -174,7 +213,7 @@ export default function AdminFeedbackPage(): React.ReactElement {
               spacing={1}
               value={kinds}
               onValueChange={(value) => { setKinds((value as FeedbackKind[]).slice(-1)); setPage(1) }}
-              aria-label="Kind"
+              aria-label="Filter by kind"
             >
               {KINDS.filter((k) => k.id !== 'other' || data?.kinds.other).map((k) => {
                 const Icon = k.icon
@@ -189,21 +228,100 @@ export default function AdminFeedbackPage(): React.ReactElement {
           </div>
 
           {!data ? (
-            [0, 1, 2].map((i) => <Skeleton key={i} className="h-36 w-full rounded-xl" />)
-          ) : data.items.length === 0 ? (
-            <Empty className="border border-dashed py-16">
+            <Card className="border border-border/80 p-0">
+              <div className="flex flex-col divide-y divide-border/70">
+                {[0, 1, 2, 3, 4].map((i) => (
+                  <div key={i} className="flex items-center gap-3 p-4">
+                    <Skeleton className="size-9 rounded-full" />
+                    <div className="flex flex-1 flex-col gap-2">
+                      <Skeleton className="h-4 w-48" />
+                      <Skeleton className="h-4 w-full" />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </Card>
+          ) : items.length === 0 ? (
+            <Empty className="rounded-2xl border border-dashed py-16">
               <EmptyHeader>
                 <EmptyMedia variant="icon">
                   <MessageSquareDashedIcon />
                 </EmptyMedia>
                 <EmptyTitle>{tab === 'new' ? 'Inbox zero' : 'Nothing here'}</EmptyTitle>
                 <EmptyDescription>
-                  {tab === 'new' ? 'Every note has been read. New feedback from the app lands here.' : 'No feedback matches this view.'}
+                  {tab === 'new'
+                    ? 'Every note has been reviewed. New feedback from the app lands here.'
+                    : 'No feedback matches this view.'}
                 </EmptyDescription>
               </EmptyHeader>
             </Empty>
           ) : (
-            data.items.map((item) => <FeedbackCard key={item.id} item={item} onMove={move} />)
+            <Card className="overflow-hidden border border-border/80 p-0">
+              <ul className="divide-y divide-border/70">
+                {items.map((item) => {
+                  const who = item.user.name || item.user.email || 'Unknown user'
+                  const k = KIND[item.kind]
+                  const KindIcon = k.icon
+                  const primary = PRIMARY_MOVE[item.status]
+                  const PrimaryIcon = primary.icon
+                  const active = selectedId === item.id
+
+                  return (
+                    <li
+                      key={item.id}
+                      onClick={() => setSelectedId(item.id)}
+                      className={cn(
+                        'group flex cursor-pointer items-start gap-3.5 px-5 py-4 transition-colors hover:bg-muted/40',
+                        active && 'bg-muted/60',
+                        item.status === 'done' && 'opacity-75',
+                      )}
+                    >
+                      <Avatar size="sm" className="mt-0.5 shrink-0">
+                        <AvatarFallback>{initialsOf(who)}</AvatarFallback>
+                      </Avatar>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="truncate text-sm font-medium">{who}</span>
+                          {item.status === 'new' && (
+                            <span className="size-2 shrink-0 rounded-full bg-primary" aria-label="Unread" />
+                          )}
+                          {item.church && (
+                            <span className="truncate text-xs text-muted-foreground">· {item.church.name}</span>
+                          )}
+                          <span className="ml-auto shrink-0 text-xs text-muted-foreground" title={formatDateTime(item.createdAt)}>
+                            {ago(item.createdAt)}
+                          </span>
+                        </div>
+                        <p className="mt-1 line-clamp-2 text-sm leading-relaxed text-muted-foreground group-hover:text-foreground/90">
+                          {item.message}
+                        </p>
+                        <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                          <Badge variant="outline" className="gap-1">
+                            <KindIcon className={k.tone} />
+                            {FEEDBACK_KIND_LABEL[item.kind]}
+                          </Badge>
+                          <span className="text-xs text-muted-foreground">
+                            v{item.appVersion || '?'} · {OS_NAMES[item.os] ?? item.os}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1 self-center" onClick={(e) => e.stopPropagation()}>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="hidden sm:inline-flex"
+                          onClick={() => void move(item, primary.to)}
+                        >
+                          <PrimaryIcon data-icon="inline-start" />
+                          {primary.label}
+                        </Button>
+                        <ChevronRightIcon className="size-4 text-muted-foreground" />
+                      </div>
+                    </li>
+                  )
+                })}
+              </ul>
+            </Card>
           )}
 
           {data && data.total > data.pageSize && (
@@ -214,9 +332,9 @@ export default function AdminFeedbackPage(): React.ReactElement {
         <aside className="flex flex-col gap-6">
           <WeekCard data={data} />
 
-          <Card>
+          <Card className="border border-border/80">
             <CardHeader>
-              <CardTitle>By kind</CardTitle>
+              <CardTitle className="text-base">By kind</CardTitle>
               <CardDescription>All feedback so far</CardDescription>
             </CardHeader>
             <CardContent className="flex flex-col gap-4">
@@ -226,11 +344,11 @@ export default function AdminFeedbackPage(): React.ReactElement {
                 return (
                   <div key={k.id} className="flex flex-col gap-1.5">
                     <div className="flex items-center gap-2 text-sm">
-                      <Icon className={`size-4 ${k.tone}`} />
+                      <Icon className={cn('size-4', k.tone)} />
                       <span>{FEEDBACK_KIND_LABEL[k.id]}</span>
                       <span className="ml-auto tabular-nums text-muted-foreground">{n}</span>
                     </div>
-                    <Progress value={kindsTotal ? (n / kindsTotal) * 100 : 0} className={k.bar} />
+                    <Progress value={kindsTotal ? (n / kindsTotal) * 100 : 0} className={cn('h-1.5', k.bar)} />
                   </div>
                 )
               })}
@@ -238,115 +356,202 @@ export default function AdminFeedbackPage(): React.ReactElement {
           </Card>
         </aside>
       </div>
+
+      <Sheet open={selected !== null} onOpenChange={(open) => !open && setSelectedId(null)}>
+        <SheetContent side="right" className="w-full gap-0 p-0 sm:max-w-lg">
+          {selected && (() => {
+            const who = selected.user.name || selected.user.email || 'Unknown user'
+            const k = KIND[selected.kind]
+            const KindIcon = k.icon
+            const hasPrev = selectedIndex > 0
+            const hasNext = selectedIndex < items.length - 1
+
+            return (
+              <>
+                <SheetHeader className="border-b border-border px-6 py-4">
+                  <div className="flex items-center justify-between gap-2 pr-8">
+                    <div className="flex items-center gap-1.5">
+                      <Button
+                        size="icon-sm"
+                        variant="outline"
+                        disabled={!hasPrev}
+                        aria-label="Previous note"
+                        onClick={() => hasPrev && setSelectedId(items[selectedIndex - 1].id)}
+                      >
+                        <ChevronUpIcon />
+                      </Button>
+                      <Button
+                        size="icon-sm"
+                        variant="outline"
+                        disabled={!hasNext}
+                        aria-label="Next note"
+                        onClick={() => hasNext && setSelectedId(items[selectedIndex + 1].id)}
+                      >
+                        <ChevronDownIcon />
+                      </Button>
+                      <span className="ml-1 text-xs tabular-nums text-muted-foreground">
+                        {selectedIndex + 1} of {items.length}
+                      </span>
+                    </div>
+                    <Badge variant="outline" className="gap-1">
+                      <KindIcon className={k.tone} />
+                      {FEEDBACK_KIND_LABEL[selected.kind]}
+                    </Badge>
+                  </div>
+                  <div className="mt-3 flex items-center gap-3">
+                    <Avatar>
+                      <AvatarFallback>{initialsOf(who)}</AvatarFallback>
+                    </Avatar>
+                    <div className="min-w-0 flex-1">
+                      <SheetTitle className="truncate text-base">{who}</SheetTitle>
+                      <SheetDescription className="truncate">
+                        {selected.user.email || 'No email'} · {formatDateTime(selected.createdAt)}
+                      </SheetDescription>
+                    </div>
+                  </div>
+                </SheetHeader>
+
+                <div className="flex flex-1 flex-col gap-6 overflow-y-auto px-6 py-5">
+                  <div className="rounded-xl border border-border/80 bg-muted/20 p-5">
+                    <p className="whitespace-pre-wrap text-[15px] leading-relaxed text-foreground">
+                      {selected.message}
+                    </p>
+                  </div>
+
+                  <section className="flex flex-col gap-2.5">
+                    <h3 className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
+                      Review status
+                    </h3>
+                    <ToggleGroup
+                      variant="outline"
+                      value={[selected.status]}
+                      onValueChange={(next) => {
+                        const target = next[next.length - 1] as FeedbackStatus | undefined
+                        if (target) void move(selected, target)
+                      }}
+                      className="w-full"
+                    >
+                      <ToggleGroupItem value="new" className="flex-1 gap-1.5">
+                        <InboxIcon />
+                        Inbox
+                      </ToggleGroupItem>
+                      <ToggleGroupItem value="read" className="flex-1 gap-1.5">
+                        <EyeIcon />
+                        Read
+                      </ToggleGroupItem>
+                      <ToggleGroupItem value="done" className="flex-1 gap-1.5">
+                        <CheckCheckIcon />
+                        Done
+                      </ToggleGroupItem>
+                    </ToggleGroup>
+                  </section>
+
+                  <Separator />
+
+                  <section className="flex flex-col gap-3">
+                    <h3 className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
+                      Context & environment
+                    </h3>
+                    <dl className="grid grid-cols-2 gap-3 rounded-xl border border-border/80 bg-muted/15 p-4 text-sm">
+                      <div>
+                        <dt className="text-xs text-muted-foreground">Church</dt>
+                        <dd className="mt-0.5 truncate font-medium">
+                          {selected.church ? (
+                            <Link
+                              href={`/admin/churches/${selected.church.id}`}
+                              className="inline-flex items-center gap-1 hover:underline"
+                            >
+                              <BuildingIcon className="size-3.5 text-muted-foreground" />
+                              {selected.church.name}
+                            </Link>
+                          ) : (
+                            'None'
+                          )}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-xs text-muted-foreground">App version</dt>
+                        <dd className="mt-0.5 font-mono text-xs font-medium">
+                          Kairo {selected.appVersion || '—'}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-xs text-muted-foreground">Operating system</dt>
+                        <dd className="mt-0.5 font-medium">
+                          {OS_NAMES[selected.os] ?? selected.os} {selected.osVersion}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-xs text-muted-foreground">Submitted from</dt>
+                        <dd className="mt-0.5 truncate font-medium">{selected.context || 'Desktop app'}</dd>
+                      </div>
+                    </dl>
+                  </section>
+                </div>
+
+                <SheetFooter className="flex-row items-center justify-between gap-2 border-t border-border px-6 py-4">
+                  <div className="flex items-center gap-2">
+                    {selected.user.email && (
+                      <>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() =>
+                            void navigator.clipboard
+                              ?.writeText(selected.user.email)
+                              .then(() => toast.success('Email copied'))
+                          }
+                        >
+                          <CopyIcon data-icon="inline-start" />
+                          Copy email
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="default"
+                          render={
+                            <a
+                              href={`mailto:${selected.user.email}?subject=${encodeURIComponent('Your Kairo feedback')}`}
+                            />
+                          }
+                        >
+                          <MailIcon data-icon="inline-start" />
+                          Reply
+                        </Button>
+                      </>
+                    )}
+                  </div>
+                  {selected.status !== 'done' && (
+                    <Button size="sm" variant="secondary" onClick={() => void move(selected, 'done')}>
+                      <CheckIcon data-icon="inline-start" />
+                      Mark done
+                    </Button>
+                  )}
+                </SheetFooter>
+              </>
+            )
+          })()}
+        </SheetContent>
+      </Sheet>
     </div>
   )
 }
 
-function FeedbackCard({ item, onMove }: { item: AdminFeedback; onMove: (item: AdminFeedback, to: FeedbackStatus) => void }): React.ReactElement {
-  const who = item.user.name || item.user.email || 'Unknown user'
-  const kind = KIND[item.kind]
-  const KindIcon = kind.icon
-  const [primary, ...rest] = MOVES[item.status]
-  const PrimaryIcon = primary.icon
-  const initials = who.split(/\s+/).map((part) => part[0]).join('').slice(0, 2).toUpperCase()
+const WEEK_CONFIG = { count: { label: 'Notes', color: 'var(--chart-1)' } } satisfies ChartConfig
 
-  return (
-    <Card className={item.status === 'done' ? 'opacity-70' : undefined}>
-      <CardHeader>
-        <div className="flex min-w-0 items-center gap-3">
-          <Avatar>
-            <AvatarFallback>{initials}</AvatarFallback>
-          </Avatar>
-          <div className="min-w-0">
-            <CardTitle className="flex items-center gap-2 text-sm">
-              <span className="truncate">{who}</span>
-              {item.status === 'new' && <span className="size-2 shrink-0 rounded-full bg-primary" aria-label="Unread" />}
-            </CardTitle>
-            <CardDescription className="truncate">
-              {item.church ? (
-                <Link href={`/admin/churches/${item.church.id}`} className="hover:text-foreground">{item.church.name}</Link>
-              ) : 'No church'}
-              <span title={formatDateTime(item.createdAt)}> · {ago(item.createdAt)}</span>
-            </CardDescription>
-          </div>
-        </div>
-        <CardAction>
-          <Badge variant="outline" className="gap-1">
-            <KindIcon className={kind.tone} />
-            {FEEDBACK_KIND_LABEL[item.kind]}
-          </Badge>
-        </CardAction>
-      </CardHeader>
-
-      <CardContent>
-        <p className="whitespace-pre-wrap text-[15px] leading-relaxed">{item.message}</p>
-      </CardContent>
-
-      <CardFooter className="flex flex-wrap items-center gap-2">
-        <span className="mr-auto text-xs text-muted-foreground">
-          Kairo {item.appVersion || '?'} · {OS_NAMES[item.os] ?? item.os} {item.osVersion}
-          {item.context ? ` · from ${item.context}` : ''}
-        </span>
-        {item.user.email && (
-          <a
-            href={`mailto:${item.user.email}?subject=${encodeURIComponent('Your Kairo feedback')}`}
-            className={buttonVariants({ variant: 'ghost', size: 'sm' })}
-            title={item.user.email}
-          >
-            <MailIcon />
-            Reply
-          </a>
-        )}
-        <Button variant="secondary" size="sm" onClick={() => onMove(item, primary.to)}>
-          <PrimaryIcon />
-          {primary.label}
-        </Button>
-        {rest.length > 0 && (
-          <DropdownMenu>
-            <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label="More actions" />}>
-              <EllipsisIcon />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              {rest.map((m) => {
-                const Icon = m.icon
-                return (
-                  <DropdownMenuItem key={m.to} onClick={() => onMove(item, m.to)}>
-                    <Icon />
-                    {m.label}
-                  </DropdownMenuItem>
-                )
-              })}
-              {item.user.email && (
-                <>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem onClick={() => void navigator.clipboard?.writeText(item.user.email)}>
-                    <MailIcon />
-                    Copy email
-                  </DropdownMenuItem>
-                </>
-              )}
-            </DropdownMenuContent>
-          </DropdownMenu>
-        )}
-      </CardFooter>
-    </Card>
-  )
-}
-
-const WEEK_CONFIG = { count: { label: 'Notes', color: 'var(--primary)' } } satisfies ChartConfig
-
-/** Notes per day for the last 7 days; today in full colour, the rest muted. */
 function WeekCard({ data }: { data: AdminFeedbackList | null }): React.ReactElement {
   const rows = (data?.byDay ?? []).map((d) => ({
     ...d,
     label: new Date(`${d.date}T12:00:00Z`).toLocaleDateString(undefined, { weekday: 'short' }),
   }))
   const total = rows.reduce((sum, d) => sum + d.count, 0)
+
   return (
-    <Card>
+    <Card className="border border-border/80">
       <CardHeader>
-        <CardTitle>This week</CardTitle>
-        <CardDescription>{data ? `${total} ${total === 1 ? 'note' : 'notes'} in the last 7 days` : 'Loading…'}</CardDescription>
+        <CardTitle className="text-base">This week</CardTitle>
+        <CardDescription>
+          {data ? `${total} ${total === 1 ? 'note' : 'notes'} in the last 7 days` : 'Loading…'}
+        </CardDescription>
       </CardHeader>
       <CardContent>
         {!data ? (
@@ -358,7 +563,7 @@ function WeekCard({ data }: { data: AdminFeedbackList | null }): React.ReactElem
               <ChartTooltip cursor={false} content={<ChartTooltipContent hideLabel />} />
               <Bar dataKey="count" radius={6} minPointSize={4}>
                 {rows.map((row, i) => (
-                  <Cell key={row.date} fill="var(--color-count)" fillOpacity={i === rows.length - 1 ? 1 : 0.25} />
+                  <Cell key={row.date} fill="var(--color-count)" fillOpacity={i === rows.length - 1 ? 1 : 0.28} />
                 ))}
               </Bar>
             </BarChart>

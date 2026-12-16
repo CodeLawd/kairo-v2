@@ -5,7 +5,7 @@
 
 mod common;
 
-use common::round_trip;
+use common::{electron_shape, round_trip};
 use kairo_domain::audience::{AudienceQuestionState, AudienceRoomSettings};
 use kairo_domain::brand;
 use kairo_domain::capture::{CaptureFrameRate, CaptureSettings, CaptureStatus};
@@ -39,7 +39,7 @@ fn ts(name: &str) -> Value {
 }
 
 fn js<T: Serialize>(value: &T) -> Value {
-    to_js_value(value).unwrap()
+    electron_shape(to_js_value(value).unwrap())
 }
 
 #[test]

@@ -276,6 +276,32 @@ async fn pairing_needs_the_window_and_allow_then_the_token_acts_until_revoked() 
         assert_eq!(h.fake.actions.lock().unwrap().last(), Some(&action));
     }
 
+    for (body, screen) in [
+        (json!({ "look": "t1" }), None),
+        (
+            json!({ "look": "t1", "screen": "main" }),
+            Some("main".to_owned()),
+        ),
+    ] {
+        let path = "/v1/actions/set_look";
+        let (status, _) = request(&h, "POST", path, Some(&token), body).await;
+        assert_eq!(status, 200);
+        let look = "t1".to_owned();
+        assert_eq!(
+            h.fake.actions.lock().unwrap().last(),
+            Some(&Action::SetLook { look, screen })
+        );
+    }
+    let (status, _) = request(
+        &h,
+        "POST",
+        "/v1/actions/set_look",
+        Some(&token),
+        json!({ "screen": "main" }),
+    )
+    .await;
+    assert_eq!(status, 422);
+
     // A slow action fails rather than outliving Companion's limit.
     *h.fake.hang.lock().unwrap() = true;
     let (status, body) = request(

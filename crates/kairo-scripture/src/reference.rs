@@ -15,10 +15,20 @@ static CHAPTER_ONLY: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(&format!(r"^({ANY}+?){SPACE}+([0-9]+)$")).unwrap());
 static VERSES: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(&format!(
-        r"^({ANY}+?){SPACE}+([0-9]+):([0-9]+)(?:{SPACE}*[-–—]{SPACE}*([0-9]+))?$"
+        r"^({ANY}+?){SPACE}+([0-9]+):([0-9]+(?:{SPACE}*[-–—]{SPACE}*[0-9]+)?(?:{SPACE}*,{SPACE}*[0-9]+(?:{SPACE}*[-–—]{SPACE}*[0-9]+)?)*)$"
     ))
     .unwrap()
 });
+static VERSE_RANGE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(&format!(r"^([0-9]+)(?:{SPACE}*[-–—]{SPACE}*([0-9]+))?$")).unwrap()
+});
+
+/// One verse or inclusive verse range within a chapter.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct VerseRange {
+    pub start: f64,
+    pub end: Option<f64>,
+}
 
 /// A parsed reference. Numbers are JavaScript numbers: `parseInt` of any
 /// length of digits, so a huge chapter simply finds nothing.
@@ -28,8 +38,27 @@ pub struct ParsedScriptureReference {
     pub chapter: f64,
     pub verse_start: Option<f64>,
     pub verse_end: Option<f64>,
+    /// Additional verse ranges after the first, for comma-separated references
+    /// like "Deuteronomy 28:8, 12" or "John 1:2, 6–9, 12".
+    pub extra_verses: Vec<VerseRange>,
     /// True for chapter-only queries ("Psalms 23"): load the whole chapter.
     pub is_chapter: bool,
+}
+
+impl ParsedScriptureReference {
+    /// All requested verse ranges in order (empty for chapter-only references).
+    pub fn verse_ranges(&self) -> Vec<VerseRange> {
+        let Some(start) = self.verse_start else {
+            return Vec::new();
+        };
+        let mut ranges = Vec::with_capacity(1 + self.extra_verses.len());
+        ranges.push(VerseRange {
+            start,
+            end: self.verse_end,
+        });
+        ranges.extend_from_slice(&self.extra_verses);
+        ranges
+    }
 }
 
 /// `parseScriptureReference`. Chapter-only queries count only when the book
@@ -48,6 +77,7 @@ pub fn parse_scripture_reference(input: &str) -> Option<ParsedScriptureReference
                 chapter,
                 verse_start: None,
                 verse_end: None,
+                extra_verses: Vec::new(),
                 is_chapter: true,
             });
         }
@@ -59,12 +89,21 @@ pub fn parse_scripture_reference(input: &str) -> Option<ParsedScriptureReference
 
 fn verse_reference(text: &str) -> Option<ParsedScriptureReference> {
     let caps = VERSES.captures(text)?;
-    let number = |i: usize| caps.get(i).map(|m| parse_int(m.as_str(), Some(10.0)));
+    let chapter = parse_int(&caps[2], Some(10.0));
+    let mut ranges = Vec::new();
+    for segment in caps[3].split(',') {
+        let seg = VERSE_RANGE.captures(trim(segment))?;
+        let start = parse_int(&seg[1], Some(10.0));
+        let end = seg.get(2).map(|m| parse_int(m.as_str(), Some(10.0)));
+        ranges.push(VerseRange { start, end });
+    }
+    let first = ranges.first().copied()?;
     Some(ParsedScriptureReference {
         book: trim(&caps[1]).to_owned(),
-        chapter: number(2)?,
-        verse_start: number(3),
-        verse_end: number(4),
+        chapter,
+        verse_start: Some(first.start),
+        verse_end: first.end,
+        extra_verses: ranges[1..].to_vec(),
         is_chapter: false,
     })
 }
@@ -110,6 +149,7 @@ mod tests {
             chapter,
             verse_start: Some(start),
             verse_end: end,
+            extra_verses: Vec::new(),
             is_chapter: false,
         }
     }
@@ -156,8 +196,50 @@ mod tests {
                 chapter: 1.0,
                 verse_start: None,
                 verse_end: None,
+                extra_verses: Vec::new(),
                 is_chapter: true,
             })
+        );
+    }
+
+    #[test]
+    fn parses_comma_separated_verses_and_ranges() {
+        let parsed = parse_scripture_reference("Deuteronomy 28:8, 12").unwrap();
+        assert_eq!(parsed.book, "Deuteronomy");
+        assert_eq!(parsed.chapter, 28.0);
+        assert_eq!(
+            parsed.verse_ranges(),
+            vec![
+                VerseRange {
+                    start: 8.0,
+                    end: None
+                },
+                VerseRange {
+                    start: 12.0,
+                    end: None
+                },
+            ]
+        );
+
+        let mixed = parse_scripture_reference("john 1:2, 6-9, 12").unwrap();
+        assert_eq!(mixed.book, "John");
+        assert_eq!(mixed.chapter, 1.0);
+        assert_eq!(
+            mixed.verse_ranges(),
+            vec![
+                VerseRange {
+                    start: 2.0,
+                    end: None
+                },
+                VerseRange {
+                    start: 6.0,
+                    end: Some(9.0)
+                },
+                VerseRange {
+                    start: 12.0,
+                    end: None
+                },
+            ]
         );
     }
 

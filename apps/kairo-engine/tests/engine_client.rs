@@ -114,10 +114,21 @@ async fn engine_client_follows_program_surface_rules() {
         .map(|o| o.id)
         .collect();
     assert_eq!(live, ["screen"]);
+    let mut media_only = screen.clone();
+    media_only.show.backgrounds = false;
+    surfaces.set_outputs(vec![media_only, ndi.clone(), gone.clone()]);
+    assert_eq!(surfaces.live_targets(Some(ShowKind::Media)).len(), 1);
+    assert!(
+        surfaces
+            .live_targets(Some(ShowKind::Backgrounds))
+            .is_empty()
+    );
     let mut no_docs = screen.clone();
     no_docs.show.documents = false;
+    no_docs.show.media = false;
     surfaces.set_outputs(vec![no_docs, ndi.clone(), gone.clone()]);
     assert!(surfaces.live_targets(Some(ShowKind::Documents)).is_empty());
+    assert!(surfaces.live_targets(Some(ShowKind::Media)).is_empty());
     assert_eq!(surfaces.live_targets(Some(ShowKind::Backgrounds)).len(), 1);
     assert_eq!(surfaces.all_surfaces(), ["screen", "gone", "ndi"]);
 
@@ -139,6 +150,7 @@ async fn engine_client_follows_program_surface_rules() {
             .await,
         "nothing painted yet"
     );
+    assert_eq!(surfaces.shown_text("screen"), None);
     assert!(
         surfaces
             .show_slide(
@@ -155,6 +167,13 @@ async fn engine_client_follows_program_surface_rules() {
             .set_background("screen".into(), theme.background.clone())
             .await
     );
+
+    let shown = surfaces.shown_text("screen").unwrap();
+    assert_eq!(
+        (shown.reference.as_str(), shown.text.as_str()),
+        ("John 3:16", "For God")
+    );
+    assert_eq!(shown.theme, theme, "the theme survives the trip");
 
     let page = |n: f64| DocumentSlide {
         id: "deck".into(),
@@ -178,6 +197,7 @@ async fn engine_client_follows_program_surface_rules() {
     assert!(started.elapsed() < Duration::from_secs(1));
     let state = engine.surface_state("screen").unwrap();
     assert!(state.document_mode);
+    assert_eq!(surfaces.shown_text("screen"), None, "a document is up");
     let shown: serde_json::Value = state.last_render.unwrap().theme.value().unwrap();
     assert_eq!(
         shown["background"]["blurPx"], 0.0,

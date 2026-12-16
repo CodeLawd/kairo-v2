@@ -11,6 +11,7 @@
 
 use kairo_domain::json::to_js_value;
 use kairo_oracle::compare;
+pub use kairo_oracle::electron_shape;
 use serde::{Serialize, de::DeserializeOwned};
 use std::path::{Path, PathBuf};
 
@@ -38,7 +39,8 @@ pub fn read(path: &Path) -> Value {
         .unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
 
-/// Parses `json` as `T` and checks it writes back unchanged. Returns the value.
+/// Parses Electron's `json` as `T` and checks it writes back unchanged, apart
+/// from [`electron_shape`]. Returns the value.
 pub fn round_trip<T: Serialize + DeserializeOwned>(label: &str, json: &Value) -> T {
     let parsed: T = serde_json::from_value(json.clone()).unwrap_or_else(|e| {
         panic!(
@@ -46,7 +48,7 @@ pub fn round_trip<T: Serialize + DeserializeOwned>(label: &str, json: &Value) ->
             std::any::type_name::<T>()
         )
     });
-    let written = to_js_value(&parsed).unwrap();
+    let written = electron_shape(to_js_value(&parsed).unwrap());
     if &written != json {
         let differences = compare(json, &written);
         panic!(

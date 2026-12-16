@@ -232,3 +232,26 @@ fn binding_rejects_an_occupied_monitor_and_keeps_disconnected_bindings() {
     assert!(kairo_domain::displays::resolve_display(&b, &[], &[]).is_none());
     assert_eq!(b.display_id, Some(7.));
 }
+
+#[test]
+fn media_toggle_only_changes_the_selected_screen() {
+    let mut s = AppSettings::defaults(kairo_domain::overlay_defaults::normalize_overlay_settings(
+        None,
+    ));
+    s.overlay.outputs = vec![
+        make_overlay_output("a", OverlayOutputKind::Screen),
+        make_overlay_output("b", OverlayOutputKind::Screen),
+    ];
+    assert!(look_applies(&s.overlay.outputs[0], "media"));
+    apply(
+        &mut s,
+        &Edit::Output {
+            id: "a".into(),
+            patch: json!({"show": {"media": false}}),
+        },
+    )
+    .unwrap();
+    assert!(!s.overlay.outputs[0].show.media);
+    assert!(s.overlay.outputs[0].show.backgrounds);
+    assert!(s.overlay.outputs[1].show.media);
+}

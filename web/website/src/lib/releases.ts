@@ -22,6 +22,18 @@ export function updatesTarget(path: string[]): string | null {
   return null
 }
 
+/** Whether a release file can be downloaded: GitHub answers a HEAD for a
+ *  published asset with a redirect to its storage, and a draft's or a
+ *  missing one with 404. Unknown (a network failure) counts as missing. */
+export async function assetExists(url: string, fetcher: typeof fetch = fetch): Promise<boolean> {
+  try {
+    const response = await fetcher(url, { method: 'HEAD', redirect: 'manual', signal: AbortSignal.timeout(3_000) })
+    return response.status === 302 || response.status === 200
+  } catch {
+    return false
+  }
+}
+
 /** The release list as Atom, for release notes. */
 export const releasesAtom = `${RELEASES}.atom`
 

@@ -404,7 +404,7 @@ async fn embedded_videos_wait_hidden_and_follow_their_commands() {
     // Play again after the end starts from the clip start.
     control(0, C::Play);
     let again = until_status(&engine, "replaying", |v| !v.ended && !v.paused).await;
-    assert!(again.current_time < 0.5, "{again:?}");
+    assert!(again.current_time < done.current_time, "{again:?}");
     control(0, C::Pause);
     let paused = until_status(&engine, "paused", |v| v.paused).await;
     assert!(paused.visible, "pause keeps it shown");

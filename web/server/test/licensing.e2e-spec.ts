@@ -90,7 +90,8 @@ describe('Managed licensing (e2e)', () => {
   it('allows free key issuance without billing and rejects keys belonging to another church', async () => {
     const activationKey = await key()
     const wrong = await call().post('/v1/licensing/activate').set(auth(other.accessToken)).send({ key: activationKey, name: 'Wrong church' })
-    expect(wrong.status).toBeGreaterThanOrEqual(400)
+    expect(wrong.status).toBe(403)
+    expect(wrong.body.message).toContain('signed-in church')
     const response = await call().post('/v1/licensing/activate').set(auth(owner.accessToken)).send({ key: activationKey, name: 'Booth' }).expect(201)
     const snapshot = response.body as LicenseSnapshot
     expect(snapshot.activated).toBe(true)
@@ -143,6 +144,8 @@ describe('Managed licensing (e2e)', () => {
     const snapshot = await call().get('/v1/licensing').set(auth(owner.accessToken)).expect(200)
     expect(snapshot.body.license.devices).toHaveLength(2)
     const loser = winner === 0 ? 1 : 0
+    expect(results[loser].body.message).toContain('All computer slots are taken')
+    await call().post('/v1/licensing/activate').set(auth(tokens[winner])).send({ key: keys[winner], name: 'Same Mac' }).expect(201)
     await call().delete(`/v1/licensing/devices/licence-device-${winner === 0 ? 'a' : 'b'}`).set(auth(owner.accessToken)).expect(200)
     const stale = await call().post('/v1/licensing/refresh').set(auth(tokens[winner])).expect(201)
     expect(stale.body.activated).toBe(false)

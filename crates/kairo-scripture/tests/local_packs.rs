@@ -674,3 +674,40 @@ fn ampc_numbering_is_rejected_for_other_translations() {
     let pack = write_pack(&dir.path().join("moved.db"), "AMPC", "Fixture", &moved);
     assert!(block_on(service.install_local_bible_pack(&pack, None)).is_err());
 }
+
+#[test]
+fn search_resolves_comma_separated_verses_and_mixed_ranges() {
+    let dir = tmp();
+    let db = open_dest_with_kjv(dir.path());
+    let service = service_with_db(db);
+    let pack = write_pack(
+        &dir.path().join("nkjv-pack.db"),
+        "NKJV",
+        "Fixture",
+        &fixture_verses(),
+    );
+    block_on(service.install_local_bible_pack(&pack, None)).unwrap();
+
+    let deut = block_on(service.search("Deuteronomy 28:8, 12", Some("NKJV"))).unwrap();
+    assert_eq!(deut.len(), 1);
+    assert_eq!(deut[0].reference, "Deuteronomy 28:8, 12");
+    assert_eq!(
+        deut[0].verses.iter().map(|v| v.verse).collect::<Vec<_>>(),
+        [8.0, 12.0]
+    );
+
+    let john = block_on(service.search("john 1:2, 6-9, 12", Some("NKJV"))).unwrap();
+    assert_eq!(john.len(), 1);
+    assert_eq!(john[0].reference, "John 1:2, 6–9, 12");
+    assert_eq!(
+        john[0].verses.iter().map(|v| v.verse).collect::<Vec<_>>(),
+        [2.0, 6.0, 7.0, 8.0, 9.0, 12.0]
+    );
+
+    // Overlapping segments are deduplicated while keeping order.
+    let dedup = block_on(service.search("jn 1:2, 2-4, 3", Some("NKJV"))).unwrap();
+    assert_eq!(
+        dedup[0].verses.iter().map(|v| v.verse).collect::<Vec<_>>(),
+        [2.0, 3.0, 4.0]
+    );
+}

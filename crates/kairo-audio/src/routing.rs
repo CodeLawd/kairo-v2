@@ -5,8 +5,8 @@ use kairo_domain::overlay::{OutputSource, OverlayOutput, OverlayOutputKind};
 use kairo_domain::overlay_outputs::{follows_program, is_rendered_kind, primary_ndi_output_id};
 use kairo_domain::program::ProgramAudioSettings;
 
-/// `liveTargets('backgrounds')` filtered as `audioSurface` reads it: an
-/// output Kairo renders, enabled, showing backgrounds, following the
+/// `liveTargets('media')` filtered as `audioSurface` reads it: an
+/// output Kairo renders, enabled, showing media, following the
 /// service (never a lobby), with a surface that can take a push
 /// (`has_surface`: a ready screen window, an NDI or Syphon sender, a ready
 /// video card).
@@ -17,7 +17,7 @@ fn live_targets<'a>(
     outputs.iter().filter(move |o| {
         is_rendered_kind(o.kind)
             && o.enabled
-            && o.show.backgrounds
+            && o.show.media
             && follows_program(o.kind, o.source)
             && has_surface(o)
     })
@@ -78,7 +78,7 @@ pub fn surface_audio(
 
 /// `ProgramAudioFallback`: the operator window plays the live background
 /// video's sound when sound is on and no screen or NDI output that follows
-/// the service and shows backgrounds is ready to play it. Video cards and
+/// the service and shows media is ready to play it. Video cards and
 /// Syphon do not count, so a rig of only those hears the fallback.
 pub fn fallback_active(
     outputs: &[OverlayOutput],
@@ -87,7 +87,7 @@ pub fn fallback_active(
     live_is_video: bool,
 ) -> bool {
     let surface_live = outputs.iter().any(|o| {
-        if !o.enabled || !o.show.backgrounds {
+        if !o.enabled || !o.show.media {
             return false;
         }
         if o.kind == OverlayOutputKind::Screen && o.source == OutputSource::Playlist {
@@ -109,7 +109,7 @@ mod tests {
     fn output(id: &str, kind: OverlayOutputKind) -> OverlayOutput {
         let mut o = make_overlay_output(id, kind);
         o.enabled = true;
-        o.show.backgrounds = true;
+        o.show.media = true;
         o
     }
 
@@ -129,9 +129,9 @@ mod tests {
         );
         // Only the primary NDI output: a second sender never makes sound.
         assert_eq!(audio_surface(&all, |o| o.id == "ndi2"), None);
-        // A screen that hides backgrounds, or is off, does not count.
+        // A screen that hides media, or is off, does not count.
         let mut hidden = a.clone();
-        hidden.show.backgrounds = false;
+        hidden.show.media = false;
         let mut off = b.clone();
         off.enabled = false;
         assert_eq!(

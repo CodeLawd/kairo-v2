@@ -177,12 +177,13 @@ impl Actions {
             let settings = self.settings.lock().unwrap_or_else(|e| e.into_inner());
             normalize_overlay_settings(settings.data().get("overlay"))
         };
-        let outputs: Vec<_> = surface_outputs(&overlay.outputs)
-            .into_iter()
-            .filter(|o| o.show.backgrounds)
-            .collect();
+        let mut outputs = surface_outputs(&overlay.outputs);
         if outputs.is_empty() {
             return "No screen is on".into();
+        }
+        outputs.retain(|o| o.show.media);
+        if outputs.is_empty() {
+            return "Turn on Media in Looks for an active screen.".into();
         }
         if let Some(screen) = outputs.iter().find(|o| is_local_kind(o.kind)) {
             let state = self

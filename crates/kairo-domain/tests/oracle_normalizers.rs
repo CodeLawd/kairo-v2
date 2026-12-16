@@ -191,7 +191,10 @@ fn normalize_overlay_outputs_matches_and_is_idempotent() {
                 assert_idempotent_from_second_pass("normalizeOverlayOutputs", raw, &out, |v| {
                     normalize_overlay_outputs(Some(v), &fields)
                 });
-                (json!([arg(raw), legacy_json(&fields)]), js(&out))
+                (
+                    json!([arg(raw), legacy_json(&fields)]),
+                    electron_shape(js(&out)),
+                )
             })
             .collect();
         assert_all_match("overlay-defaults.normalizeOverlayOutputs", &cases);
@@ -208,7 +211,7 @@ fn normalize_overlay_settings_matches_and_is_idempotent() {
                 assert_idempotent_from_second_pass("normalizeOverlaySettings", raw, &out, |v| {
                     normalize_overlay_settings(Some(v))
                 });
-                (json!([arg(raw)]), js(&out))
+                (json!([arg(raw)]), electron_shape(js(&out)))
             })
             .collect();
         assert_all_match("overlay-defaults.normalizeOverlaySettings", &cases);
@@ -264,7 +267,7 @@ fn normalize_show_filter_and_confidence_layout_match() {
             assert_idempotent("normalizeShowFilter", show, &out, |v| {
                 normalize_show_filter(Some(v))
             });
-            show_cases.push((json!([arg(show)]), js(&out)));
+            show_cases.push((json!([arg(show)]), electron_shape(js(&out))));
             let out = normalize_confidence_layout(other.as_ref());
             assert_idempotent("normalizeConfidenceLayout", other, &out, |v| {
                 normalize_confidence_layout(Some(v))

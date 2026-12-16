@@ -31,7 +31,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 fn js<T: Serialize>(value: &T) -> Value {
-    to_js_value(value).unwrap()
+    electron_shape(to_js_value(value).unwrap())
 }
 
 fn opt<T: Serialize>(value: Option<T>) -> Value {

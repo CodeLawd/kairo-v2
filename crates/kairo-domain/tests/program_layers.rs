@@ -161,3 +161,24 @@ fn the_logo_shows_only_while_on_and_round_trips_as_json() {
     let back: ProgramLayer = serde_json::from_str(&text).unwrap();
     assert_eq!(back, logo);
 }
+
+#[test]
+fn media_is_independent_of_backgrounds_and_defaults_on_for_saved_screens() {
+    let mut saved = serde_json::to_value(OutputShowFilter::default()).unwrap();
+    saved.as_object_mut().unwrap().remove("media");
+    saved["backgrounds"] = json!(false);
+    assert!(
+        serde_json::from_value::<OutputShowFilter>(saved.clone())
+            .unwrap()
+            .media
+    );
+    let media_only = show(saved);
+    assert!(media_only.media && !media_only.backgrounds);
+
+    let backgrounds_only = show(json!({"media": false, "backgrounds": true}));
+    assert!(!backgrounds_only.media && backgrounds_only.backgrounds);
+    assert_eq!(
+        show(serde_json::to_value(&backgrounds_only).unwrap()),
+        backgrounds_only
+    );
+}
