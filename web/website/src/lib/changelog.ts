@@ -30,6 +30,22 @@ export type ChangelogEntry = {
 
 export const changelog: ChangelogEntry[] = [
   {
+    version: '2.2.2',
+    date: '2026-12-16',
+    title: 'Switch screen looks from Companion',
+    notes: [
+      'Switch audience screen looks from Bitfocus Companion. Text already on air redraws with the new look, and Kairo remembers paired Companion devices after you quit.',
+      'Look up a list of verses and ranges in one scripture search, such as Romans 8:1, 5–8, 12.',
+      'Turn Media on or off for each screen without changing its background.',
+      'If licence activation fails, Kairo tells you why.',
+    ],
+    highlights: [
+      { icon: 'theme', title: 'Switch looks live', body: 'Change an audience screen’s look from Companion and update the text already on air.' },
+      { icon: 'scripture', title: 'Search for verse lists', body: 'Enter several verses or ranges from the same chapter in one search.' },
+      { icon: 'screens', title: 'Media per screen', body: 'Choose which screens show live media independently of their backgrounds.' },
+    ],
+  },
+  {
     version: '2.2.0',
     date: '2026-12-09',
     title: 'Remote control from Bitfocus Companion',
