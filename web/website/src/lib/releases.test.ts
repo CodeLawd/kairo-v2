@@ -7,6 +7,7 @@ const base = `https://github.com/${RELEASE_REPO}/releases`
 test('feeds and assets map to the same path on the release repository', () => {
   assert.equal(updatesTarget(['latest', 'download', 'latest-mac.yml']), `${base}/latest/download/latest-mac.yml`)
   assert.equal(updatesTarget(['download', 'v2.3.0', 'Kairo-2.3.0-arm64-mac.zip']), `${base}/download/v2.3.0/Kairo-2.3.0-arm64-mac.zip`)
+  assert.equal(updatesTarget(['download', 'v2.2.1', 'Kairo-2.2.1-arm64-mac.zip']), 'https://github.com/CodeLawd/kairo-presenter/releases/download/v2.2.1/Kairo-2.2.1-arm64-mac.zip')
 })
 
 test('anything else is not redirected', () => {
