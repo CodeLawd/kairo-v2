@@ -150,6 +150,7 @@ async fn engine_client_follows_program_surface_rules() {
             .await,
         "nothing painted yet"
     );
+    assert_eq!(surfaces.shown_text("screen"), None);
     assert!(
         surfaces
             .show_slide(
@@ -166,6 +167,13 @@ async fn engine_client_follows_program_surface_rules() {
             .set_background("screen".into(), theme.background.clone())
             .await
     );
+
+    let shown = surfaces.shown_text("screen").unwrap();
+    assert_eq!(
+        (shown.reference.as_str(), shown.text.as_str()),
+        ("John 3:16", "For God")
+    );
+    assert_eq!(shown.theme, theme, "the theme survives the trip");
 
     let page = |n: f64| DocumentSlide {
         id: "deck".into(),
@@ -189,6 +197,7 @@ async fn engine_client_follows_program_surface_rules() {
     assert!(started.elapsed() < Duration::from_secs(1));
     let state = engine.surface_state("screen").unwrap();
     assert!(state.document_mode);
+    assert_eq!(surfaces.shown_text("screen"), None, "a document is up");
     let shown: serde_json::Value = state.last_render.unwrap().theme.value().unwrap();
     assert_eq!(
         shown["background"]["blurPx"], 0.0,

@@ -52,6 +52,7 @@ struct Engine {
     log: Arc<Log>,
     outputs: Vec<OverlayOutput>,
     shown_at: Arc<Mutex<Vec<tokio::time::Instant>>>,
+    shown: Mutex<Option<ShownText>>,
 }
 
 impl EngineClient for Engine {
@@ -63,8 +64,8 @@ impl EngineClient for Engine {
         id: String,
         reference: String,
         text: String,
-        _t: OverlayTheme,
-        _c: Option<Vec<ColoredLine>>,
+        theme: OverlayTheme,
+        colored: Option<Vec<ColoredLine>>,
     ) -> BoxFuture<'_, bool> {
         record(&self.calls, &["ShowSlide", &id, &reference, &text]);
         self.log
@@ -73,7 +74,16 @@ impl EngineClient for Engine {
             .lock()
             .unwrap()
             .push(tokio::time::Instant::now());
+        *self.shown.lock().unwrap() = Some(ShownText {
+            reference,
+            text,
+            colored,
+            theme,
+        });
         Box::pin(async { true })
+    }
+    fn shown_text(&self, _id: &str) -> Option<ShownText> {
+        self.shown.lock().unwrap().clone()
     }
     fn set_background(&self, id: String, background: OverlayBackground) -> BoxFuture<'_, bool> {
         let path = background.media_path.unwrap_or_default();
@@ -107,6 +117,7 @@ impl EngineClient for Engine {
     }
     fn clear(&self, id: String) -> BoxFuture<'_, ()> {
         self.log.push(format!("Clear {id}"));
+        *self.shown.lock().unwrap() = None;
         Box::pin(async {})
     }
     fn live_targets(&self, show: Option<ShowKind>) -> Vec<OverlayOutput> {
@@ -361,11 +372,11 @@ impl SessionGate for Gate {
     }
 }
 
-struct Settings(OverlaySettings);
+struct Settings(Mutex<OverlaySettings>);
 
 impl SettingsClient for Settings {
     fn overlay(&self) -> OverlaySettings {
-        self.0.clone()
+        self.0.lock().unwrap().clone()
     }
 }
 
@@ -402,6 +413,8 @@ impl PlanSource for NoPlans {
 }
 
 struct Harness {
+    engine: Arc<Engine>,
+    settings: Arc<Settings>,
     media: Arc<Media>,
     calls: Calls,
     orchestrator: Orchestrator,
@@ -518,13 +531,16 @@ fn harness_with_backgrounds(service: bool, quotes: bool, backgrounds: bool) -> H
     let plan_for_detector = live_plan.clone();
     let traces = Arc::new(kairo_core::scripture_traces::ScriptureTraces::default());
     let media = Arc::new(Media::default());
+    let engine = Arc::new(Engine {
+        calls: calls.clone(),
+        log: engine_log.clone(),
+        outputs: vec![screen],
+        shown_at: shown_at.clone(),
+        shown: Mutex::default(),
+    });
+    let settings = Arc::new(Settings(Mutex::new(overlay)));
     let services = Services {
-        engine: Arc::new(Engine {
-            calls: calls.clone(),
-            log: engine_log.clone(),
-            outputs: vec![screen],
-            shown_at: shown_at.clone(),
-        }),
+        engine: engine.clone(),
         program: Arc::new(Program {
             calls: calls.clone(),
             log: program_log.clone(),
@@ -535,7 +551,7 @@ fn harness_with_backgrounds(service: bool, quotes: bool, backgrounds: bool) -> H
         stt: stt.clone(),
         transcripts: Arc::new(move || tx.subscribe()),
         gate: Arc::new(Gate { service }),
-        settings: Arc::new(Settings(overlay)),
+        settings: settings.clone(),
         usage: usage.clone(),
         live_plan,
         detector: Arc::new(move |_cfg| {
@@ -552,6 +568,8 @@ fn harness_with_backgrounds(service: bool, quotes: bool, backgrounds: bool) -> H
         traces: traces.clone(),
     };
     Harness {
+        engine,
+        settings,
         media,
         calls,
         traces,
@@ -1375,4 +1393,44 @@ async fn live_files_reach_a_screen_with_theme_backgrounds_off() {
             [format!("SetBackground screen {path}")]
         );
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_new_theme_reaches_the_text_already_on_air() {
+    let h = harness(true);
+    let screen = ["screen".to_owned()];
+    let recolour = |color: &str| {
+        let mut overlay = h.settings.0.lock().unwrap();
+        overlay.outputs[0].theme.verse.color = color.into();
+    };
+    // Nothing on air: nothing is drawn.
+    recolour("#111111");
+    h.orchestrator.retheme(&screen).await;
+    assert!(h.engine_log.take().is_empty());
+
+    h.orchestrator
+        .present_lyric_slide("Song", "Amazing grace", None, None)
+        .await
+        .unwrap();
+    h.engine_log.take();
+    // The same theme again is not redrawn.
+    h.orchestrator.retheme(&screen).await;
+    assert!(h.engine_log.take().is_empty());
+
+    recolour("#222222");
+    h.orchestrator.retheme(&["other".to_owned()]).await;
+    assert!(h.engine_log.take().is_empty(), "another screen's look");
+    h.orchestrator.retheme(&screen).await;
+    assert_eq!(
+        h.engine_log.take(),
+        ["ShowSlide screen Song | Amazing grace"]
+    );
+    let shown = h.engine.shown_text("screen").unwrap();
+    assert_eq!(shown.theme.verse.color, "#222222");
+
+    h.orchestrator.clear_overlay().await;
+    h.engine_log.take();
+    recolour("#333333");
+    h.orchestrator.retheme(&screen).await;
+    assert!(h.engine_log.take().is_empty(), "cleared text stays cleared");
 }

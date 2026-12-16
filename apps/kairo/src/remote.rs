@@ -61,8 +61,13 @@ fn looks(settings: &AppSettings) -> Value {
     json!({ "items": items, "screens": screens })
 }
 
-/// Gives `screen`, or every screen, the theme `look`.
-async fn set_look(theme: &ServicesTheme, look: String, screen: Option<String>) -> Outcome {
+/// Gives `screen`, or every screen, the theme `look`, and redraws what is on air.
+async fn set_look(
+    services: &ApplicationServices,
+    theme: &ServicesTheme,
+    look: String,
+    screen: Option<String>,
+) -> Outcome {
     let screens = match screen {
         Some(id) => vec![id],
         None => theme
@@ -77,7 +82,8 @@ async fn set_look(theme: &ServicesTheme, look: String, screen: Option<String>) -
     if screens.is_empty() {
         return Outcome::failed("Kairo has no screens");
     }
-    for output_id in screens {
+    let mut outcome = Outcome::applied();
+    for output_id in screens.clone() {
         let (tx, rx) = tokio::sync::oneshot::channel();
         theme.edit(
             Op::Assign {
@@ -90,11 +96,12 @@ async fn set_look(theme: &ServicesTheme, look: String, screen: Option<String>) -
         );
         match rx.await {
             Ok(Ok(())) => {}
-            Ok(Err(error)) => return Outcome::failed(error),
-            Err(_) => return Outcome::failed("The write was dropped"),
+            Ok(Err(error)) => outcome = Outcome::failed(error),
+            Err(_) => outcome = Outcome::failed("The write was dropped"),
         }
     }
-    Outcome::applied()
+    services.orchestrator.retheme(&screens).await;
+    outcome
 }
 
 impl LiveBackend {
@@ -210,7 +217,7 @@ impl RemoteBackend for LiveBackend {
                     outcome
                 }
                 Action::Step(delta) => crate::navigation::request(delta).await,
-                Action::SetLook { look, screen } => set_look(&theme, look, screen).await,
+                Action::SetLook { look, screen } => set_look(&services, &theme, look, screen).await,
                 Action::MediaPause(paused) => {
                     let (live, now) = {
                         let media = lock(&services.media);

@@ -258,6 +258,8 @@ struct Inner {
     /// Serializes pushes to the engine so screens see them in order. Held
     /// across engine awaits instead of `state`, which must never be.
     present: tokio::sync::Mutex<()>,
+    /// What kind of text each output was last sent, for [`Orchestrator::retheme`].
+    shown_kinds: Mutex<HashMap<String, OverlayContentKind>>,
     quick: Mutex<Quick>,
     status: broadcast::Sender<OrchestratorStatus>,
     pending_auto: broadcast::Sender<PendingAutoPresent>,
@@ -490,6 +492,7 @@ impl Orchestrator {
                 chapters: Vec::new(),
             }),
             present: tokio::sync::Mutex::new(()),
+            shown_kinds: Mutex::default(),
             quick: Mutex::new(Quick::default()),
             status,
             pending_auto,
@@ -2076,6 +2079,11 @@ impl Orchestrator {
         if missing.is_some() && !engine.composes(output) {
             return missing;
         }
+        self.inner
+            .shown_kinds
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(output.id.clone(), kind);
         let theme = self.with_live_background(
             output_theme_for(output, kind),
             kind == OverlayContentKind::Lyrics,
@@ -2121,6 +2129,49 @@ impl Orchestrator {
             }
             .into(),
         )
+    }
+
+    /// Redraws the text already on `output_ids` with their saved themes, so a
+    /// new theme shows at once instead of with the next slide.
+    pub async fn retheme(&self, output_ids: &[String]) {
+        let _present = self.inner.present.lock().await;
+        let engine = &self.inner.services.engine;
+        for output in engine.live_targets(None) {
+            if !output_ids.contains(&output.id) {
+                continue;
+            }
+            let kind = self
+                .inner
+                .shown_kinds
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(&output.id)
+                .copied();
+            let (Some(kind), Some(shown)) = (kind, engine.shown_text(&output.id)) else {
+                continue;
+            };
+            // The engine's routing may not have the new theme yet.
+            let outputs = self.inner.services.settings.overlay().outputs;
+            let Some(output) = outputs.iter().find(|o| o.id == output.id) else {
+                continue;
+            };
+            let theme = self.with_live_background(
+                output_theme_for(output, kind),
+                kind == OverlayContentKind::Lyrics,
+                &output.show,
+            );
+            if theme != shown.theme {
+                engine
+                    .show_slide(
+                        output.id.clone(),
+                        shown.reference,
+                        shown.text,
+                        theme,
+                        shown.colored,
+                    )
+                    .await;
+            }
+        }
     }
 
     fn record_dispatch_health(&self, state: &mut State, results: &[OverlayDispatchResult]) {

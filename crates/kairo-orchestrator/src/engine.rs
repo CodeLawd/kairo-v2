@@ -8,7 +8,7 @@
 //! the outputs, and which surfaces follow the service. Lobby screens and
 //! stage displays are engine surfaces too, but never take a push or a Clear.
 
-use crate::clients::{ColoredLine, EngineClient, ShowKind};
+use crate::clients::{ColoredLine, EngineClient, ShowKind, ShownText};
 use crate::voice::BoxFuture;
 use kairo_core::engine::{EngineHandle, OutputEngine, PAINT_WAIT};
 use kairo_domain::documents::DocumentSlide;
@@ -97,6 +97,20 @@ impl<E: OutputEngine> EngineClient for EngineSurfaces<E> {
             instant: false,
         });
         Box::pin(async move { sent.accepted })
+    }
+
+    fn shown_text(&self, output_id: &str) -> Option<ShownText> {
+        let state = self.engine.surface_state(output_id)?;
+        let slide = state.last_render.filter(|_| !state.document_mode)?;
+        if slide.text.is_empty() && slide.reference.is_empty() {
+            return None;
+        }
+        Some(ShownText {
+            theme: slide.theme.decode().ok()?,
+            colored: slide.colored_lines.and_then(|lines| lines.decode().ok()),
+            reference: slide.reference,
+            text: slide.text,
+        })
     }
 
     fn set_background(
