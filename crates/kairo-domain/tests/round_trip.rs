@@ -8,7 +8,7 @@
 
 mod common;
 
-use common::{fixture, fixtures, read, round_trip};
+use common::{electron, fixture, fixtures, read, round_trip};
 use kairo_domain::cloud::CrashReportQueue;
 use kairo_domain::collections::{LibrariesState, SetlistState};
 use kairo_domain::json::to_js_value;
@@ -99,7 +99,7 @@ fn current_settings_are_fully_canonical() {
     let settings = stored.into_canonical().unwrap();
     // A key no TypeScript type names survives at the top level.
     assert!(settings.extra.contains_key("audience"));
-    assert_eq!(to_js_value(&settings).unwrap(), json);
+    assert_eq!(electron(to_js_value(&settings).unwrap()), json);
 }
 
 /// Older files are kept, not repaired: the sections that do not match yet stay

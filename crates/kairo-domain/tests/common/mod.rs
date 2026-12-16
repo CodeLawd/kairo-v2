@@ -38,7 +38,30 @@ pub fn read(path: &Path) -> Value {
         .unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
 
-/// Parses `json` as `T` and checks it writes back unchanged. Returns the value.
+/// `value` as the Electron app would hold it: without the screens' `show.media`,
+/// which only this app has. Data from Electron never sets it, so it must be on.
+pub fn electron(mut value: Value) -> Value {
+    fn strip(value: &mut Value) {
+        match value {
+            Value::Object(map) => {
+                if map.contains_key("documents")
+                    && map.contains_key("stageMessage")
+                    && let Some(media) = map.remove("media")
+                {
+                    assert_eq!(media, Value::Bool(true), "show.media is on by default");
+                }
+                map.values_mut().for_each(strip);
+            }
+            Value::Array(items) => items.iter_mut().for_each(strip),
+            _ => {}
+        }
+    }
+    strip(&mut value);
+    value
+}
+
+/// Parses Electron's `json` as `T` and checks it writes back unchanged, apart
+/// from [`electron`]. Returns the value.
 pub fn round_trip<T: Serialize + DeserializeOwned>(label: &str, json: &Value) -> T {
     let parsed: T = serde_json::from_value(json.clone()).unwrap_or_else(|e| {
         panic!(
@@ -46,7 +69,7 @@ pub fn round_trip<T: Serialize + DeserializeOwned>(label: &str, json: &Value) ->
             std::any::type_name::<T>()
         )
     });
-    let written = to_js_value(&parsed).unwrap();
+    let written = electron(to_js_value(&parsed).unwrap());
     if &written != json {
         let differences = compare(json, &written);
         panic!(
