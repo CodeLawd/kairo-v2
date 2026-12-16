@@ -85,7 +85,6 @@ jobs:
     env:
       CARGO_INCREMENTAL: "0"
     outputs:
-      version: ${{ steps.check.outputs.version }}
       test: ${{ steps.check.outputs.test }}
       skip_changelog: ${{ steps.check.outputs.skip_changelog }}
       release_tag: ${{ steps.validate.outputs.release_tag }}
@@ -157,7 +156,6 @@ jobs:
           [ "$SKIP_CHANGELOG" = true ] && args+=(--skip-changelog)
           cargo build --locked -q -p kairo-release
           version="$(target/debug/kairo-release "${args[@]}" | tail -1)"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "test=$([[ "$RELEASE_TAG" == *-test.* ]] && echo true || echo false)" >> "$GITHUB_OUTPUT"
           echo "Native v$version (latest Electron: $electron)"
 
@@ -233,10 +231,15 @@ jobs:
     permissions:
       contents: write # publishes releases into this repository
     env:
-      VERSION: ${{ needs.prepare.outputs.version }}
       RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
       TARGET_REPO: ${{ needs.prepare.outputs.target_repo }}
     steps:
+      - name: Resolve release version from the validated tag
+        run: |
+          [[ "$RELEASE_TAG" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)(-test\.[0-9]+)?$ ]] ||
+            { echo "::error::invalid release tag: $RELEASE_TAG"; exit 1; }
+          echo "VERSION=${BASH_REMATCH[1]}" >> "$GITHUB_ENV"
+
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
