@@ -239,11 +239,17 @@ fn rate_two_plays_a_second_in_half_a_second() {
         rate: 2.0,
         ..ClipSettings::default()
     };
-    let start = Instant::now();
-    let (clip, _sink, _) = player(path, settings);
+    let (clip, sink, _) = player(path, settings);
     wait("ended", 5, || clip.status().ended);
-    let took = start.elapsed().as_secs_f64();
-    assert!((0.45..0.8).contains(&took), "{took}");
+    // Count output frames so decoder startup and runner scheduling don't
+    // affect the measured playback duration.
+    let sounding = sink
+        .take()
+        .iter()
+        .step_by(2)
+        .filter(|sample| sample.abs() > 1e-4)
+        .count();
+    assert!((23_000..=24_500).contains(&sounding), "{sounding}");
     assert!((clip.status().position - 1.0).abs() < 0.02);
 }
 

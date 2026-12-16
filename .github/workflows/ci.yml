@@ -111,8 +111,10 @@ jobs:
       - name: Install GPUI system dependencies
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq gcc g++ clang lld nasm libfontconfig-dev libwayland-dev \
+          # These packages all come from Ubuntu. Ignore third-party runner feeds.
+          apt_sources=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
+          sudo apt-get "${apt_sources[@]}" update -qq
+          sudo apt-get "${apt_sources[@]}" install -y -qq gcc g++ clang lld nasm libfontconfig-dev libwayland-dev \
             libwebkit2gtk-4.1-dev libxkbcommon-x11-dev libx11-xcb-dev \
             libssl-dev libzstd-dev libasound2-dev vulkan-validationlayers libvulkan1 \
             mesa-vulkan-drivers libva-drm2 >/dev/null

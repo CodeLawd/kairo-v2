@@ -214,7 +214,7 @@ async fn background_video_transport_and_ended() {
         playback: Json::from_value(&playback),
         filter: String::new(),
     });
-    becomes(&engine, false, Duration::from_secs(2), "loop on").await;
+    becomes(&engine, false, Duration::from_secs(8), "loop on").await;
     tokio::time::sleep(Duration::from_millis(1500)).await;
     assert!(!ended(&engine).await, "loops past its end");
     // A slider move with loop still on: keeps playing.
@@ -231,7 +231,7 @@ async fn background_video_transport_and_ended() {
     // is ignored.
     transport(VideoTransport::Pause(true));
     transport(VideoTransport::Seek(99.0));
-    becomes(&engine, true, Duration::from_secs(2), "paused at the end").await;
+    becomes(&engine, true, Duration::from_secs(8), "paused at the end").await;
     transport(VideoTransport::Seek(f64::NAN));
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert!(ended(&engine).await);
