@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { RELEASE_REPO, updatesTarget } from './releases.ts'
+import { assetExists, RELEASE_REPO, updatesTarget } from './releases.ts'
 
 const base = `https://github.com/${RELEASE_REPO}/releases`
 
@@ -23,4 +23,12 @@ test('anything else is not redirected', () => {
   ]) {
     assert.equal(updatesTarget(path), null, path.join('/'))
   }
+})
+
+test('a release file exists only when GitHub redirects to it', async () => {
+  const answer = (status: number) => (async () => new Response(null, { status })) as typeof fetch
+  assert.equal(await assetExists(`${base}/download/v2.2.0/Kairo-2.2.0.dmg`, answer(302)), true)
+  assert.equal(await assetExists(`${base}/download/v2.2.0/Kairo-2.2.0.dmg`, answer(404)), false)
+  const offline = (async () => { throw new Error('offline') }) as typeof fetch
+  assert.equal(await assetExists(`${base}/download/v2.2.0/Kairo-2.2.0.dmg`, offline), false)
 })

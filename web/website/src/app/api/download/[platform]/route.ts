@@ -1,7 +1,7 @@
 import { after, NextRequest, NextResponse } from 'next/server'
 import { apiTarget } from '@/lib/api-target'
 import { changelog } from '@/lib/changelog'
-import { RELEASE_REPO, releasesPage } from '@/lib/releases'
+import { assetExists, RELEASE_REPO, releasesPage } from '@/lib/releases'
 
 type ReleaseAsset = { name: string; browser_download_url: string }
 type GitHubRelease = { tag_name?: string; assets?: ReleaseAsset[] }
@@ -76,18 +76,21 @@ export async function GET(
     }
   }
 
-  // 3. Fallback: construct direct release asset URL using latest known changelog version
+  // 3. Fallback: the latest changelog version's file, only if GitHub serves it
+  //    (a changelog entry can come before its release is published).
   const fallbackVersion = changelog[0]?.version
   const getFilename = fallbackFilenames[platform]
   if (fallbackVersion && getFilename) {
     const fallbackUrl = `${releasesPage}/download/v${fallbackVersion}/${getFilename(fallbackVersion)}`
-    record(request, platform, fallbackVersion, true)
-    return NextResponse.redirect(fallbackUrl)
+    if (await assetExists(fallbackUrl)) {
+      record(request, platform, fallbackVersion, true)
+      return NextResponse.redirect(fallbackUrl)
+    }
   }
 
-  // 4. Last resort: direct to GitHub releases page rather than a broken "missing installer" screen
+  // 4. Last resort: the latest release's page rather than a missing file
   record(request, platform, version, false)
-  return NextResponse.redirect(releasesPage)
+  return NextResponse.redirect(`${releasesPage}/latest`)
 }
 
 /**
