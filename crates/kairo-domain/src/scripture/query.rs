@@ -114,11 +114,12 @@ fn is_prefix(index: usize, needle: &str) -> bool {
 }
 
 /// `typedBook` and the numeric `suffix` (with its leading space), from
-/// `/^(.+?)(\s+\d[\d\s:\-\u2013\u2014]*)$/` on the trimmed, collapsed input.
+/// `/^(.+?)(\s+\d[\d\s:,\-\u2013\u2014]*)$/` on the trimmed, collapsed input.
 fn split_book_and_numbers(input: &str) -> (String, String) {
     let normalized = js::collapse_spaces(js::trim(input));
     let chars: Vec<(usize, char)> = normalized.char_indices().collect();
-    let allowed = |c: char| c.is_ascii_digit() || c == ' ' || matches!(c, ':' | '-' | '–' | '—');
+    let allowed =
+        |c: char| c.is_ascii_digit() || c == ' ' || matches!(c, ':' | ',' | '-' | '–' | '—');
     // Start of the longest tail made only of allowed characters.
     let mut tail = chars.len();
     while tail > 0 && allowed(chars[tail - 1].1) {
@@ -239,6 +240,42 @@ fn is_gap(gap: &str, seps: &[char]) -> bool {
     }
 }
 
+/// Non-space separator (comma or dash) with optional surrounding single spaces.
+fn is_sep(gap: &str, seps: &[char]) -> bool {
+    let inner = gap.strip_prefix(' ').unwrap_or(gap);
+    let inner = inner.strip_suffix(' ').unwrap_or(inner);
+    let mut chars = inner.chars();
+    matches!((chars.next(), chars.next()), (Some(c), None) if seps.contains(&c))
+}
+
+/// Comma-separated verses and dash ranges after the chapter separator, e.g.
+/// `8, 12` or `2, 6-9, 12`.
+fn format_verse_list(runs: &[(bool, &str)]) -> Option<String> {
+    let n = |digits: &str| js::number_to_string(js::number_from_digits(digits));
+    let mut parts = Vec::new();
+    let mut i = 0;
+    while i < runs.len() {
+        let (true, start) = runs[i] else {
+            return None;
+        };
+        i += 1;
+        if i + 1 < runs.len() && !runs[i].0 && is_sep(runs[i].1, &['-', '–', '—']) && runs[i + 1].0
+        {
+            parts.push(format!("{}–{}", n(start), n(runs[i + 1].1)));
+            i += 2;
+        } else {
+            parts.push(n(start));
+        }
+        if i < runs.len() {
+            if runs[i].0 || !is_sep(runs[i].1, &[',']) || i + 1 >= runs.len() {
+                return None;
+            }
+            i += 1;
+        }
+    }
+    (parts.len() >= 2).then(|| parts.join(", "))
+}
+
 /// A typed reference in canonical form ("rom 8 28" is "Romans 8:28"), or
 /// `None` when the input is not a reference.
 pub fn normalize_scripture_query(input: &str) -> Option<String> {
@@ -265,6 +302,12 @@ pub fn normalize_scripture_query(input: &str) -> Option<String> {
             if is_gap(g1, &[':', ' ']) && is_gap(g2, &['-', '–', '—', ' ']) =>
         {
             Some(format!("{} {}:{}–{}", prefix.book, n(a), n(b), n(c)))
+        }
+        [(true, a), (false, g1), rest @ ..]
+            if remainder.contains(',') && is_gap(g1, &[':', ' ']) =>
+        {
+            let verses = format_verse_list(rest)?;
+            Some(format!("{} {}:{verses}", prefix.book, n(a)))
         }
         _ => None,
     }
@@ -517,4 +560,47 @@ where
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalizes_comma_separated_verses_and_ranges() {
+        assert_eq!(
+            normalize_scripture_query("Deuteronomy 28:8, 12").as_deref(),
+            Some("Deuteronomy 28:8, 12")
+        );
+        assert_eq!(
+            normalize_scripture_query("deut 28:8,12").as_deref(),
+            Some("Deuteronomy 28:8, 12")
+        );
+        assert_eq!(
+            normalize_scripture_query("deut 28 8, 12").as_deref(),
+            Some("Deuteronomy 28:8, 12")
+        );
+        assert_eq!(
+            normalize_scripture_query("john 1:2, 6-9, 12").as_deref(),
+            Some("John 1:2, 6–9, 12")
+        );
+        assert_eq!(
+            normalize_scripture_query("jn 1:2,6–9,12—14").as_deref(),
+            Some("John 1:2, 6–9, 12–14")
+        );
+        assert_eq!(
+            resolve_submitted_scripture_query("deut 28:8, 12"),
+            "Deuteronomy 28:8, 12"
+        );
+        assert_eq!(
+            resolve_submitted_scripture_query("jn 1:2, 6-9, 12"),
+            "John 1:2, 6–9, 12"
+        );
+        assert!(should_live_suggest_scripture_query("Deuteronomy 28:8, 12"));
+        // Malformed comma lists stay rejected.
+        assert_eq!(normalize_scripture_query("John 1:2,"), None);
+        assert_eq!(normalize_scripture_query("John 1:2,, 6"), None);
+        assert_eq!(normalize_scripture_query("John 1:2, 6-9-12"), None);
+        assert_eq!(normalize_scripture_query("John 1:2 6, 12"), None);
+    }
 }

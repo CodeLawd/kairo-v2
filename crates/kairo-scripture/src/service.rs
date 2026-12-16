@@ -215,6 +215,52 @@ fn to_verse(book: String, chapter: f64, verse: f64, text: String) -> ScriptureVe
     }
 }
 
+/// Format a parsed reference's display string, preserving comma-separated
+/// verse lists like "Deuteronomy 28:8, 12" or "John 1:2, 6–9, 12".
+fn format_reference(book_name: &str, r: &ParsedScriptureReference) -> String {
+    let chapter = number_to_string(r.chapter);
+    if r.is_chapter {
+        return format!("{book_name} {chapter}");
+    }
+    let ranges = r.verse_ranges();
+    if ranges.is_empty() {
+        let start = number_to_string(r.verse_start.unwrap_or(f64::NAN));
+        let end = if truthy(r.verse_end) {
+            format!("–{}", number_to_string(r.verse_end.unwrap_or_default()))
+        } else {
+            String::new()
+        };
+        return format!("{book_name} {chapter}:{start}{end}");
+    }
+    let parts: Vec<String> = ranges
+        .into_iter()
+        .map(|range| {
+            let start = number_to_string(range.start);
+            if truthy(range.end) {
+                format!(
+                    "{start}–{}",
+                    number_to_string(range.end.unwrap_or_default())
+                )
+            } else {
+                start
+            }
+        })
+        .collect();
+    format!("{book_name} {chapter}:{}", parts.join(", "))
+}
+
+fn push_unique_verses(
+    out: &mut Vec<ScriptureVerse>,
+    seen: &mut HashSet<i64>,
+    verses: Vec<ScriptureVerse>,
+) {
+    for verse in verses {
+        if seen.insert(verse.verse as i64) {
+            out.push(verse);
+        }
+    }
+}
+
 /// Rows as single-verse results; an empty row translation takes `fallback`.
 fn map_rows(rows: Vec<BibleVerse>, fallback: &str) -> Vec<ScriptureResult> {
     rows.into_iter()
@@ -712,10 +758,20 @@ impl ScriptureService {
             |tx: String| async move {
                 if r.is_chapter {
                     self.lookup_chapter(&r.book, r.chapter, Some(&tx)).await
-                } else {
+                } else if r.extra_verses.is_empty() {
                     let start = r.verse_start.unwrap_or(f64::NAN);
                     self.lookup_verses(&r.book, r.chapter, start, r.verse_end, Some(&tx))
                         .await
+                } else {
+                    let mut out = Vec::new();
+                    let mut seen = HashSet::new();
+                    for range in r.verse_ranges() {
+                        let chunk = self
+                            .lookup_verses(&r.book, r.chapter, range.start, range.end, Some(&tx))
+                            .await?;
+                        push_unique_verses(&mut out, &mut seen, chunk);
+                    }
+                    Ok(out)
                 }
             },
             api.map(|api| {
@@ -733,18 +789,7 @@ impl ScriptureService {
                     .resolve_book_name(&r.book)
                     .await?
                     .map_or_else(|| r.book.clone(), |book| book.name);
-                let chapter = number_to_string(r.chapter);
-                let reference = if r.is_chapter {
-                    format!("{book_name} {chapter}")
-                } else {
-                    let start = number_to_string(r.verse_start.unwrap_or(f64::NAN));
-                    let end = if truthy(r.verse_end) {
-                        format!("–{}", number_to_string(r.verse_end.unwrap_or_default()))
-                    } else {
-                        String::new()
-                    };
-                    format!("{book_name} {chapter}:{start}{end}")
-                };
+                let reference = format_reference(&book_name, r);
                 Ok(ScriptureResult {
                     reference,
                     verses,
@@ -821,17 +866,45 @@ impl ScriptureService {
         let Some(book) = db.resolve_book_name(&r.book).await? else {
             return Ok(Vec::new());
         };
-        Ok(api
-            .lookup_passage(ApiPassage {
-                bible_id,
-                translation: translation.to_owned(),
-                book_id: book.id,
-                book_name: book.name,
-                chapter: r.chapter,
-                verse_start: r.verse_start.unwrap_or(1.0),
-                verse_end: r.verse_end,
-            })
-            .await?)
+        if r.extra_verses.is_empty() {
+            return Ok(api
+                .lookup_passage(ApiPassage {
+                    bible_id,
+                    translation: translation.to_owned(),
+                    book_id: book.id,
+                    book_name: book.name,
+                    chapter: r.chapter,
+                    verse_start: r.verse_start.unwrap_or(1.0),
+                    verse_end: r.verse_end,
+                })
+                .await?);
+        }
+        let mut verses = Vec::new();
+        let mut seen = HashSet::new();
+        for range in r.verse_ranges() {
+            let chunk = api
+                .lookup_passage(ApiPassage {
+                    bible_id: bible_id.clone(),
+                    translation: translation.to_owned(),
+                    book_id: book.id,
+                    book_name: book.name.clone(),
+                    chapter: r.chapter,
+                    verse_start: range.start,
+                    verse_end: range.end,
+                })
+                .await?;
+            for result in chunk {
+                push_unique_verses(&mut verses, &mut seen, result.verses);
+            }
+        }
+        if verses.is_empty() {
+            return Ok(Vec::new());
+        }
+        Ok(vec![ScriptureResult {
+            reference: format_reference(&book.name, r),
+            translation: translation.to_owned(),
+            verses,
+        }])
     }
 
     async fn lookup_chapter_from_api(
