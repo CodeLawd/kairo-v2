@@ -109,6 +109,10 @@
   scroll-margin-top: 0;
 }
 .show-pin {
+  --room-top: 18svh;
+  --room-left: 2.3vw;
+  --room-width: 46vw;
+  --room-scale: 0.46;
   position: sticky;
   top: 0;
   height: 100svh;
@@ -167,9 +171,9 @@
 }
 .show-slot-room {
   position: absolute;
-  top: 18svh;
-  left: 2.3vw;
-  width: 46vw;
+  top: var(--room-top);
+  left: var(--room-left);
+  width: var(--room-width);
   height: 46svh;
 }
 .show-intro {
@@ -193,6 +197,8 @@
 .show-screen {
   position: absolute;
   inset: 0;
+  /* Match the opening pose before Show.tsx draws its first frame. */
+  transform: translate(var(--room-left), var(--room-top)) scale(var(--room-scale));
   transform-origin: 0 0;
   will-change: transform;
   background: #000;
@@ -1323,10 +1329,13 @@
 
 /* Upright windows: the screen goes on top and the list below it */
 @media (max-width: 767px), (max-aspect-ratio: 1 / 1) {
+  .show-pin {
+    --room-top: 16svh;
+    --room-left: 0px;
+    --room-width: 80vw;
+    --room-scale: 0.8;
+  }
   .show-slot-room {
-    top: 16svh;
-    left: 0;
-    width: 80vw;
     height: 80svh;
   }
   .show-intro {
