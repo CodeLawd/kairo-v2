@@ -7,6 +7,7 @@ publish = false
 [dependencies]
 kairo-camera = { path = "../../crates/kairo-camera" }
 gpui-kit.workspace = true
+gpui-fast = { version = "=0.1.17", default-features = false, features = ["hot-reload"], optional = true }
 kairo-core = { path = "../../crates/kairo-core" }
 kairo-engine-proto = { path = "../../crates/kairo-engine-proto" }
 kairo-domain = { path = "../../crates/kairo-domain" }
@@ -69,3 +70,5 @@ kairo-output = { path = "../../crates/kairo-output", features = ["fake"] }
 [features]
 # Test-only launch hooks (`KAIRO_OPEN_SETTINGS`). Never enable in a shipped build.
 dev-hooks = ["gpui-kit/profiler"]
+# Patches UI edits into the running app (`tools/dev-hot.sh`). Debug builds only.
+hot-reload = ["dep:gpui-fast"]
