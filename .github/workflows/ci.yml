@@ -206,6 +206,9 @@ jobs:
         with:
           shared-key: ci-workspace-${{ matrix.os }}
           cache-on-failure: true
+          # Other branches and tags cannot read what this one saves, and it would
+          # push main's caches out of the storage limit.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Lint workspace
         # The soak driver uses POSIX signals and process inspection.
@@ -266,6 +269,9 @@ jobs:
         with:
           shared-key: ci-perf-macos-15
           cache-on-failure: true
+          # Other branches and tags cannot read what this one saves, and it would
+          # push main's caches out of the storage limit.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Slide raster, scripture search and detector budgets
         env:

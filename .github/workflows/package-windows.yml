@@ -104,11 +104,14 @@ jobs:
 
       - name: Cache Rust build
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        env:
-          CARGO_TARGET_DIR: ${{ runner.temp }}/package/target
         with:
+          # The action ignores CARGO_TARGET_DIR: this is RUNNER_TEMP/package/target.
+          workspaces: ". -> ../../_temp/package/target"
           shared-key: package-windows-x64
           cache-on-failure: true
+          # Other branches and tags cannot read what this one saves, and it would
+          # push main's caches out of the storage limit.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: FFmpeg (LGPL, from source) and pinned inputs
         shell: C:\msys64\usr\bin\bash.exe --login -eo pipefail {0}

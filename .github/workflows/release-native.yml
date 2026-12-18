@@ -129,6 +129,9 @@ jobs:
         with:
           shared-key: release-tool
           cache-on-failure: true
+          # Other branches and tags cannot read what this one saves, and it would
+          # push main's caches out of the storage limit.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Version, sequence and changelog
         id: check
