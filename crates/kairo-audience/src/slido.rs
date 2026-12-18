@@ -469,7 +469,13 @@ impl Inner {
                     let text = normalize_audience_text(item.get("text")?)?;
                     let votes = safe_votes(item.get("votes")?)?;
                     let id = format!("{}:{external_id}", self.id);
-                    let created_at = *s.last_questions.entry(id.clone()).or_insert(now);
+                    // The page's own time when it gives one, else when Kairo first saw it.
+                    let first_seen = *s.last_questions.entry(id.clone()).or_insert(now);
+                    let created_at = item
+                        .get("createdAt")
+                        .and_then(Value::as_f64)
+                        .filter(|at| *at > 0.0 && *at <= now)
+                        .unwrap_or(first_seen);
                     Some(AudienceQuestion {
                         id,
                         source_id: self.id.clone(),

@@ -30,6 +30,16 @@ export type ChangelogEntry = {
 
 export const changelog: ChangelogEntry[] = [
   {
+    version: '2.3.1',
+    date: '2026-12-18',
+    title: 'Every Slido question, and search',
+    notes: [
+      'Kairo now reads every live question from your Slido event. Before, it stopped at the first 20.',
+      'Search your questions in Engage by any words in the question, or by who asked it.',
+      'Slido questions show when they were posted, so Recent puts the newest first.',
+    ],
+  },
+  {
     version: '2.3.0',
     date: '2026-12-18',
     title: '1,200 hymns, ready to add',

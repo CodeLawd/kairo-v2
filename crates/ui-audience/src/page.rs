@@ -75,6 +75,7 @@ pub mod ids {
     pub const SAMPLE_REMOVE: &str = "engage-sample-remove";
     pub const LOAD_SAMPLE: &str = "engage-load-sample";
     pub const TABS: &str = "engage-question-tabs";
+    pub const SEARCH: &str = "engage-question-search";
     pub const SORT: &str = "engage-question-sort";
     pub const HEADER: &str = "engage-header";
     pub const QUESTIONS: &str = "engage-questions";
@@ -262,6 +263,7 @@ pub struct AudiencePage {
     // Questions.
     tab: QuestionTab,
     sort: AudienceQuestionSort,
+    search: Entity<InputState>,
     composer: Option<(String, Composer)>,
     reply_text: Entity<InputState>,
     reply_audience: ReplyAudience,
@@ -386,6 +388,7 @@ impl AudiencePage {
             gpui_kit::component::date_picker::DatePickerState::new(window, cx)
                 .date_format("%Y-%m-%d")
         });
+        let search = input(window, cx, "Search questions");
         let reply_text = input(window, cx, "Write a reply");
         let edit_text = input(window, cx, "");
         let invite_email = input(window, cx, "Email");
@@ -415,6 +418,11 @@ impl AudiencePage {
                 window,
                 |_, _, _: &gpui_kit::component::date_picker::DatePickerEvent, _, cx| cx.notify(),
             ),
+            cx.subscribe_in(&search, window, |_, _, e: &InputEvent, _, cx| {
+                if matches!(e, InputEvent::Change) {
+                    cx.notify()
+                }
+            }),
             cx.subscribe_in(&reply_text, window, |_, _, _: &InputEvent, _, cx| {
                 cx.notify()
             }),
@@ -482,6 +490,7 @@ impl AudiencePage {
             deleting: None,
             tab: QuestionTab::Approved,
             sort: AudienceQuestionSort::Votes,
+            search,
             composer: None,
             reply_text,
             reply_audience: ReplyAudience::Everyone,
@@ -569,6 +578,7 @@ impl AudiencePage {
             new_title: self.new_title.clone(),
             new_starts: self.new_starts.clone(),
             new_ends: self.new_ends.clone(),
+            search: self.search.clone(),
             reply: self.reply_text.clone(),
             edit: self.edit_text.clone(),
             invite: self.invite_email.clone(),
@@ -1046,26 +1056,28 @@ impl AudiencePage {
         cx.notify();
     }
 
-    /// The questions the list shows now.
-    pub fn visible_questions(&self) -> Vec<AudienceQuestion> {
+    /// The active source's questions that match the search.
+    fn found_questions(&self, cx: &App) -> impl Iterator<Item = &AudienceQuestion> {
         let source = self.active_source();
-        let from: Vec<AudienceQuestion> = self
-            .state
+        let search = model::QuestionSearch::new(&self.search.read(cx).value());
+        self.state
             .questions
             .iter()
-            .filter(|q| source.as_ref().is_none_or(|s| q.source_id == *s))
+            .filter(move |q| source.as_ref().is_none_or(|s| q.source_id == *s) && search.finds(q))
+    }
+
+    /// The questions the list shows now.
+    pub fn visible_questions(&self, cx: &App) -> Vec<AudienceQuestion> {
+        let from: Vec<AudienceQuestion> = self
+            .found_questions(cx)
             .filter(|q| self.tab.matches(q.state))
             .cloned()
             .collect();
         sort_audience_questions(&from, self.sort)
     }
 
-    pub fn tab_count(&self, tab: QuestionTab) -> usize {
-        let source = self.active_source();
-        self.state
-            .questions
-            .iter()
-            .filter(|q| source.as_ref().is_none_or(|s| q.source_id == *s))
+    pub fn tab_count(&self, tab: QuestionTab, cx: &App) -> usize {
+        self.found_questions(cx)
             .filter(|q| tab.matches(q.state))
             .count()
     }
@@ -1620,6 +1632,7 @@ pub struct PageInputs {
     pub new_title: Entity<InputState>,
     pub new_starts: Entity<gpui_kit::component::date_picker::DatePickerState>,
     pub new_ends: Entity<gpui_kit::component::date_picker::DatePickerState>,
+    pub search: Entity<InputState>,
     pub reply: Entity<InputState>,
     pub edit: Entity<InputState>,
     pub invite: Entity<InputState>,
@@ -2789,7 +2802,8 @@ impl AudiencePage {
             self.active_source().as_deref(),
             self.initial_loading,
         );
-        let questions = self.visible_questions();
+        let searching = !self.search.read(cx).value().trim().is_empty();
+        let questions = self.visible_questions(cx);
         let ids_now: Vec<String> = questions.iter().map(|q| q.id.clone()).collect();
         if ids_now != self.shown_ids {
             self.questions.reset(ids_now.len());
@@ -2800,7 +2814,7 @@ impl AudiencePage {
             .fit()
             .track(k.surface_tertiary)
             .options(QuestionTab::ALL.map(|t| {
-                let n = self.tab_count(t);
+                let n = self.tab_count(t, cx);
                 SegmentOption::new(
                     t.key(),
                     if !loading && n > 0 {
@@ -2850,7 +2864,14 @@ impl AudiencePage {
                 }))
                 .into_any_element()
         } else if questions.is_empty() {
-            let (title, body) = self.tab.empty();
+            let (title, body) = if searching {
+                (
+                    "No questions match",
+                    "Try fewer words, or look in another tab.",
+                )
+            } else {
+                self.tab.empty()
+            };
             empty_state(
                 ids::QUESTIONS_EMPTY,
                 KairoIcon::MessageSquare,
@@ -2879,7 +2900,21 @@ impl AudiencePage {
         };
         (
             Some(tabs.into_any_element()),
-            Some(sort.into_any_element()),
+            Some(
+                h_flex()
+                    .gap_2()
+                    .child(
+                        div().id(ids::SEARCH).test_support().w_56().child(
+                            Input::new(&self.search)
+                                .kairo_size()
+                                .small()
+                                .cleanable(true)
+                                .prefix(Icon::new(KairoIcon::Search).size_3()),
+                        ),
+                    )
+                    .child(sort)
+                    .into_any_element(),
+            ),
             body,
         )
     }

@@ -238,6 +238,35 @@ fn stale_reads() {
     assert!(slido_read_stale(Some(0.0), 30_000.0));
 }
 
+#[tokio::test]
+async fn a_question_keeps_the_time_it_was_posted() {
+    let rig = Rig::new(Rig::code("1234"), false, true).await;
+    let with = |id: &str, at: Value| {
+        let mut q = question(id, "Q", 1);
+        q["createdAt"] = at;
+        q
+    };
+    // The rig's clock reads 1,000,000: a missing, odd or future time is not used.
+    rig.read(
+        PUBLIC,
+        page(vec![
+            with("1", json!(5_000)),
+            with("2", json!(null)),
+            with("3", json!("x")),
+            with("4", json!(2_000_000)),
+            question("5", "Q", 1),
+        ]),
+    );
+    let updates = rig.question_updates();
+    let times: Vec<f64> = updates[0]
+        .questions
+        .iter()
+        .flatten()
+        .map(|q| q.created_at)
+        .collect();
+    assert_eq!(times, [5_000., 1e6, 1e6, 1e6, 1e6]);
+}
+
 #[test]
 fn page_script_embeds_config_and_selectors() {
     let script = page_script("9374525", true);

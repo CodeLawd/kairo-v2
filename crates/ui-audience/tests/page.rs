@@ -695,23 +695,55 @@ fn sample_questions_load_and_go(cx: &mut TestAppContext) {
     assert!(!exists(cx, &o, ids::SAMPLE));
 }
 
+fn visible(cx: &mut TestAppContext, o: &Opened) -> Vec<String> {
+    cx.update(|cx| o.page.read(cx).visible_questions(cx))
+        .into_iter()
+        .map(|q| q.id)
+        .collect()
+}
+
+#[gpui_kit::test]
+fn questions_are_found_by_words_and_author(cx: &mut TestAppContext) {
+    let mut state = live_kairo();
+    state.questions[0].text = "My husband doesn’t pray. What should I do?".into();
+    state.questions[1].text = "Why is prayer hard?".into();
+    state.questions[1].author = Some("Adébáyò".into());
+    state.questions[2].text = "Should a husband lead prayer?".into();
+    let o = open(cx, Core::new(state));
+    for (typed, found) in [
+        ("husband", vec!["q1"]),
+        ("PRAY", vec!["q2", "q1"]),
+        ("do doesn't", vec!["q1"]),
+        ("adebayo", vec!["q2"]),
+        ("  ", vec!["q2", "q1"]),
+        ("nothing like this", vec![]),
+    ] {
+        type_in(cx, &o, |i| i.search.clone(), typed);
+        assert_eq!(visible(cx, &o), found, "{typed}");
+    }
+    assert!(exists(cx, &o, ids::QUESTIONS_EMPTY));
+    // The tabs count matches too, so a match in another tab can be seen.
+    type_in(cx, &o, |i| i.search.clone(), "husband");
+    let answered = cx.update(|cx| o.page.read(cx).tab_count(QuestionTab::Answered, cx));
+    assert_eq!(answered, 1);
+}
+
 #[gpui_kit::test]
 fn questions_sort_moderate_show_and_reply(cx: &mut TestAppContext) {
     let core = Core::new(live_kairo());
     let o = open(cx, core.clone());
     // Open holds approved and waiting questions, most votes first.
-    let ids_now: Vec<String> = read(cx, &o, |p| {
-        p.visible_questions().into_iter().map(|q| q.id).collect()
-    });
+    let ids_now = visible(cx, &o);
     assert_eq!(ids_now, ["q2", "q1"]);
     act(cx, &o, |p, _, cx| {
         p.set_sort(AudienceQuestionSort::Newest, cx)
     });
-    let ids_now: Vec<String> = read(cx, &o, |p| {
-        p.visible_questions().into_iter().map(|q| q.id).collect()
-    });
+    let ids_now = visible(cx, &o);
     assert_eq!(ids_now, ["q1", "q2"]);
-    assert_eq!(read(cx, &o, |p| p.tab_count(QuestionTab::Answered)), 1);
+    assert_eq!(
+        cx.update(|cx| o.page.read(cx).tab_count(QuestionTab::Answered, cx)),
+        1
+    );
     click(cx, &o, &ids::action("q1", "approve"));
     assert!(core.calls().contains(&AudienceCall::Moderate {
         id: "q1".into(),

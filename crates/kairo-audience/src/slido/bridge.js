@@ -6,6 +6,18 @@ const post = window.ipc && window.ipc.postMessage ? window.ipc.postMessage.bind(
 const send = value => { if (post) post(JSON.stringify(value)); };
 const { code, moderator } = kairoSlido;
 const { SLIDO_SELECTORS, readSlidoPage, pendingQueueButton } = qaSelectors;
+// The page shows only "8 weeks ago"; its own data has the time a question was posted.
+const postedAt = new Map();
+const openRequest = XMLHttpRequest.prototype.open;
+XMLHttpRequest.prototype.open = function (method, url) {
+  if (/\/questions(\?|$)/.test(url)) this.addEventListener('load', () => {
+    try {
+      for (const q of JSON.parse(this.responseText)) postedAt.set(String(q.event_question_id), Date.parse(q.date_created));
+    } catch { /* Not a list of questions. */ }
+  });
+  return openRequest.apply(this, arguments);
+};
+const withTimes = page => ({ ...page, questions: page.questions.map(q => ({ ...q, createdAt: postedAt.get(q.externalId) ?? null })) });
 window.addEventListener('DOMContentLoaded', () => {
   let joined = false;
   let pendingOpened = false;
@@ -31,7 +43,9 @@ window.addEventListener('DOMContentLoaded', () => {
     // The join page reports a wrong code; the event page reports its name.
     if (participant) {
       const page = readSlidoPage(document, location, 'public');
-      if (!moderator || page.notFound || page.eventName) send(moderator ? { ...page, questions: [], empty: false } : page);
+      // Slido lists 20 questions until "Show more" is pressed; press it until all are read.
+      if (!moderator) document.querySelector('.question-list__load-more button:not([disabled])')?.click();
+      if (!moderator || page.notFound || page.eventName) send(moderator ? { ...page, questions: [], empty: false } : withTimes(page));
       if (!moderator) return;
     }
     if (location.hostname !== 'admin.sli.do') return;

@@ -3,9 +3,9 @@
 
 use base64::Engine as _;
 use kairo_domain::audience::{
-    AudienceNames, AudienceQuestionState, AudienceRoomSettings, AudienceSourceState,
-    AudienceSourceStatus, AudienceSourceStep, AudienceState, AudienceStatusKind, EngagementIndex,
-    EngagementStatus, PollView,
+    AudienceNames, AudienceQuestion, AudienceQuestionState, AudienceRoomSettings,
+    AudienceSourceState, AudienceSourceStatus, AudienceSourceStep, AudienceState,
+    AudienceStatusKind, EngagementIndex, EngagementStatus, PollView,
 };
 
 /// `CACHE_KEY` in `Engagements.tsx`.
@@ -82,7 +82,35 @@ impl QuestionTab {
     }
 }
 
-/// `age`: "now", "4m", "2h", "3d".
+/// A search over the questions: every typed word must appear in the question
+/// or its author's name, whatever the case, accents or apostrophes.
+pub struct QuestionSearch(Vec<String>);
+
+impl QuestionSearch {
+    pub fn new(typed: &str) -> Self {
+        Self(plain(typed).split_whitespace().map(str::to_owned).collect())
+    }
+
+    pub fn finds(&self, q: &AudienceQuestion) -> bool {
+        if self.0.is_empty() {
+            return true;
+        }
+        let text = plain(&format!(
+            "{} {}",
+            q.text,
+            q.author.as_deref().unwrap_or("Anonymous")
+        ));
+        self.0.iter().all(|word| text.contains(word.as_str()))
+    }
+}
+
+fn plain(value: &str) -> String {
+    kairo_domain::lyrics::duplicate::unaccented(value)
+        .to_lowercase()
+        .replace(['\'', '‘', '’'], "")
+}
+
+/// `age`: "now", "4m", "2h", "3d", then the date: "25 Oct".
 pub fn age(created_at: f64, now: f64) -> String {
     let minutes = ((now - created_at) / 60_000.0).floor();
     if minutes < 1.0 {
@@ -94,8 +122,10 @@ pub fn age(created_at: f64, now: f64) -> String {
     let hours = (minutes / 60.0).floor();
     if hours < 24.0 {
         format!("{hours}h")
-    } else {
+    } else if hours < 24.0 * 7.0 {
         format!("{}d", (hours / 24.0).floor())
+    } else {
+        day(created_at)
     }
 }
 
@@ -541,6 +571,8 @@ mod tests {
         assert_eq!(age(0.0, 4.0 * 60_000.0), "4m");
         assert_eq!(age(0.0, 2.0 * 3_600_000.0), "2h");
         assert_eq!(age(0.0, 3.0 * 86_400_000.0), "3d");
+        let at = 1_000.0 * 86_400_000.0;
+        assert_eq!(age(at, at + 8.0 * 86_400_000.0), day(at));
         assert_eq!(updated(None, 0.0), "no questions yet");
         assert_eq!(updated(Some(1000.0), 5000.0), "updated just now");
         assert_eq!(updated(Some(1000.0), 31_000.0), "updated 30s ago");
