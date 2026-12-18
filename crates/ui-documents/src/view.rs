@@ -7,6 +7,7 @@
 
 use gpui_kit::component::FocusTrapElement;
 use kairo_ui_kit::ControlSize;
+use kairo_ui_kit::components::modal::OverlaySurface;
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -237,7 +238,6 @@ pub struct DocumentsPage {
     libraries: LibraryState,
     active_library: String,
     library: Entity<LibrarySection>,
-    library_rows: Vec<LibraryRow>,
     selected: Option<String>,
     page: usize,
     busy: bool,
@@ -370,7 +370,6 @@ impl DocumentsPage {
             active_library: DEFAULT_LIBRARY_ID.into(),
             import_choice: None,
             library,
-            library_rows: Vec::new(),
             selected: None,
             page: 0,
             busy: false,
@@ -1670,11 +1669,8 @@ impl DocumentsPage {
             })
             .collect();
         let total = self.documents.len();
-        if rows != self.library_rows {
-            self.library_rows = rows.clone();
-            self.library
-                .update(cx, |s, cx| s.set_libraries(rows, total, cx));
-        }
+        self.library
+            .update(cx, |s, cx| s.set_libraries(rows, total, cx));
         let active = self.active_library.clone();
         self.library.update(cx, |s, cx| s.set_active(active, cx));
     }
@@ -2283,9 +2279,7 @@ impl DocumentsPage {
                 .w(px(240.))
                 .p_3()
                 .gap_2()
-                .rounded(radius::lg())
-                .bg(k.surface_elevated)
-                .shadow_lg()
+                .popup_surface(cx)
                 .on_mouse_down_out(move |_, _, cx| {
                     close.update(cx, |p, cx| {
                         p.slideshow_menu = false;
@@ -3182,8 +3176,7 @@ fn modal(
             .items_center()
             .justify_center()
             .p_4()
-            // `backdrop:bg-black/35`.
-            .bg(gpui_kit::black().opacity(0.35))
+            .bg(k.scrim())
             .occlude()
             .child(
                 v_flex()
@@ -3197,11 +3190,7 @@ fn modal(
                     .px(px(28.))
                     .pt(px(28.))
                     .pb(px(24.))
-                    .rounded(radius::xl2())
-                    .border_1()
-                    .border_color(k.white.opacity(0.08))
-                    // Solid: the frosted glass let the grid show through.
-                    .bg(k.surface_elevated)
+                    .dialog_surface(cx)
                     .child(content)
                     .focus_trap(id, focus),
             ),

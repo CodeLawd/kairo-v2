@@ -5,6 +5,7 @@ use gpui_kit::component::{Disableable, Sizable};
 use gpui_kit::*;
 use kairo_domain::displays::{describe_display, resolve_display};
 use kairo_domain::overlay::OverlayOutputKind;
+use kairo_ui_kit::tokens::radius;
 use kairo_ui_kit::{
     KairoThemeExt,
     tokens::{TextStep, text},
@@ -61,6 +62,7 @@ impl ScreensWindow {
                 .flex()
                 .items_center()
                 .justify_center()
+                .rounded(radius::xl())
                 .bg(k.surface_stage)
                 .text_color(k.text(TextStep::T500))
                 .child("Looking for displays…")
@@ -164,9 +166,9 @@ impl ScreensWindow {
             .flex()
             .items_center()
             .justify_center()
+            .rounded(radius::xl())
+            .overflow_hidden()
             .bg(k.surface_stage)
-            .border_b_1()
-            .border_color(k.panel_border)
             .text_size(text::XS.size)
             .child(band)
             .into_any_element()

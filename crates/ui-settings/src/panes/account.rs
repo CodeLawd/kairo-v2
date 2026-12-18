@@ -277,7 +277,7 @@ impl SettingsWindow {
                 .map(|this| match on_click {
                     Some(handler) if !disabled => this
                         .cursor_pointer()
-                        .hover(|s| s.bg(k.surface_elevated))
+                        .hover(|s| s.bg(k.surface_tertiary))
                         .on_click(move |e, w, cx| handler(e, w, cx)),
                     Some(_) => this.opacity(0.5),
                     None => this,
@@ -292,9 +292,9 @@ impl SettingsWindow {
             };
         let card = |rows: Vec<AnyElement>| {
             gpui_kit::component::v_flex()
-                .rounded(radius::lg())
+                .rounded(radius::xl())
                 .overflow_hidden()
-                .bg(k.surface_tertiary)
+                .bg(k.surface_secondary)
                 .children(rows.into_iter().enumerate().map(|(ix, r)| {
                     div()
                         .relative()
@@ -431,8 +431,8 @@ impl SettingsWindow {
             .when_some(self.account_pane.verify.clone(), |this, verify| {
                 this.child(
                     div()
-                        .rounded(radius::lg())
-                        .bg(k.surface_tertiary)
+                        .rounded(radius::xl())
+                        .bg(k.surface_secondary)
                         .px(px(14.))
                         .py_3()
                         .child(verify),

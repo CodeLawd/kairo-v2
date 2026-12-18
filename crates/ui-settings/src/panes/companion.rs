@@ -13,7 +13,8 @@ use gpui_kit::{
     StatefulInteractiveElement, Styled, Task, div, prelude::FluentBuilder, px,
 };
 use kairo_ui_kit::KairoThemeExt;
-use kairo_ui_kit::tokens::{TextStep, radius, text};
+use kairo_ui_kit::components::modal::OverlaySurface;
+use kairo_ui_kit::tokens::{TextStep, text};
 use std::time::Duration;
 
 /// Element ids, for tests.
@@ -130,7 +131,7 @@ impl SettingsWindow {
             Some(
                 "Let Bitfocus Companion, Stream Deck and other apps on this network control Kairo.",
             ),
-            widgets::toggle(ids::ENABLED, "Allow remote control", on, {
+            widgets::toggle(cx, ids::ENABLED, "Allow remote control", on, {
                 let entity = entity.clone();
                 move |on, _, cx| entity.update(cx, |this, cx| this.set_companion(on, cx))
             }),
@@ -193,8 +194,7 @@ impl SettingsWindow {
                     .gap_3()
                     .m_2()
                     .p_3()
-                    .rounded(radius::lg())
-                    .bg(k.surface_elevated)
+                    .popup_surface(cx)
                     .child(
                         div()
                             .text_size(text::SM.size)

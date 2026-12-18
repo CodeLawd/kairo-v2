@@ -18,6 +18,7 @@ use gpui_kit::{
     px, size,
 };
 use kairo_ui_kit::KairoThemeExt;
+use kairo_ui_kit::components::modal::OverlaySurface;
 use kairo_ui_kit::tokens::{TextStep, text};
 use std::time::{Duration, Instant};
 
@@ -301,8 +302,7 @@ impl Render for CoachTour {
             .top(px(card_top))
             .w(px(CARD_W))
             .p_4()
-            .rounded(px(10.))
-            .bg(k.surface_elevated)
+            .popup_surface(cx)
             .occlude()
             .when(self.steps.len() > 1, |el| {
                 el.child(
@@ -375,7 +375,7 @@ impl Render for CoachTour {
                     .border(px(1.5))
                     .border_color(k.text(TextStep::T500)),
             )
-            // Each tip fades in (`spring-in`), as the card moves on.
+            // Each tip gets its own entrance when the tour advances.
             .child(kairo_ui_kit::motion::enter(
                 card,
                 SharedString::from(format!("coach-card-{}", self.index)),

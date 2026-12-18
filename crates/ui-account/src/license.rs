@@ -168,7 +168,7 @@ impl Render for LicensePanel {
                         .child(
                             Button::new(ids::ACTIVATE)
                                 .cursor_pointer()
-                                .primary()
+                                .map(|b| if empty { b.secondary() } else { b.primary() })
                                 .disabled(self.busy || empty)
                                 .label(if self.busy {
                                     "Activating…"
@@ -211,13 +211,15 @@ impl Render for LicensePanel {
             .aria_label("Activation")
             .gap(if self.bare { rems(0.5) } else { rems(0.75) })
             .when(!self.bare, |el| {
-                el.rounded(radius::lg()).bg(k.surface_tertiary).p_4().child(
-                    div()
-                        .text_size(text::SM.size)
-                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                        .text_color(k.text_primary)
-                        .child("Activation"),
-                )
+                el.rounded(radius::xl())
+                    .bg(k.surface_secondary)
+                    .p_4()
+                    .child(
+                        div()
+                            .text_size(text::XS.size)
+                            .text_color(k.text_primary)
+                            .child("Activation"),
+                    )
             })
             .child(body)
             .when_some(self.error.clone(), |el, error| {

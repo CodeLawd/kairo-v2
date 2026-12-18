@@ -7,14 +7,14 @@ use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::{ContextMenuExt, DropdownMenu, PopupMenuItem};
-use gpui_kit::component::{Disableable, Sizable, h_flex, v_flex};
+use gpui_kit::component::{Disableable, Icon, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use kairo_domain::{overlay::*, settings::AppSettings};
 use kairo_ui_kit::ControlSize;
 use kairo_ui_kit::components::PopoverTriggerExt;
 use kairo_ui_kit::components::{
-    MovableDialog, MovableDialogEvent, TrafficLights, confirm, messages,
+    ModalLayout, MovableDialog, MovableDialogEvent, TrafficLights, confirm, messages, modal_path,
 };
 use kairo_ui_kit::tokens::{Appearance, TextStep, radius, text};
 use kairo_ui_kit::{KairoIcon, KairoThemeExt};
@@ -599,19 +599,8 @@ impl ScreensWindow {
         }
         self.edit(Edit::Bind { key, display }, window, cx);
     }
-    fn sidebar(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    fn sidebar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let k = *cx.kairo();
-        let dark = k.appearance == Appearance::Dark;
-        let selected_rim = if dark {
-            k.white.opacity(0.16)
-        } else {
-            gpui_kit::black().opacity(0.10)
-        };
-        let sheen_top = if dark {
-            k.white.opacity(0.08)
-        } else {
-            k.white.opacity(0.45)
-        };
         let entity = cx.entity();
         let snapshot = self.snapshot.clone();
         let mut groups = v_flex()
@@ -760,22 +749,19 @@ impl ScreensWindow {
                 let header = h_flex()
                     .items_center()
                     .gap_2()
-                    .px_3()
-                    .pt(if stage { px(12.) } else { px(8.) })
-                    .pb_1p5()
-                    .when(stage, |el| {
-                        el.border_t_1().border_color(k.panel_border.opacity(0.6))
-                    })
-                    .when(!rows.is_empty(), |el| el.child(toggle))
+                    .pl(px(18.))
+                    .pr_2p5()
+                    .pt_2()
+                    .pb_1()
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
-                            .text_size(text::SM.size)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(k.text_primary)
+                            .text_size(text::LABEL.size)
+                            .text_color(k.text(TextStep::T500))
                             .child(if stage { "Stage" } else { "Audience" }),
                     )
+                    .when(!rows.is_empty(), |el| el.child(toggle))
                     .child(add);
                 let mut group = v_flex().gap_0p5().child(header);
                 if rows.is_empty() && !stage {
@@ -828,7 +814,7 @@ impl ScreensWindow {
                         model::Tone::Warn => k.text(TextStep::T400),
                         model::Tone::Off => k.text(TextStep::T600),
                     };
-                    let hover = k.surface_tertiary.opacity(0.65);
+                    let hover = k.ink(0.05);
                     let row = h_flex()
                         .id(SharedString::from(format!("screens-row-{key}")))
                         .test_support()
@@ -839,25 +825,17 @@ impl ScreensWindow {
                         .w_full()
                         .items_center()
                         .gap_2()
-                        .rounded_lg()
-                        .border_1()
+                        .rounded(radius::md())
                         .px(px(10.))
-                        .py(px(7.))
+                        .py(px(6.))
                         .cursor_pointer()
-                        .when(selected, |el| {
-                            el.bg(k.surface_tertiary)
-                                .border_color(selected_rim)
-                                .shadow_sm()
-                                .child(div().absolute().inset_0().rounded_lg().bg(linear_gradient(
-                                    180.,
-                                    linear_color_stop(sheen_top, 0.0),
-                                    linear_color_stop(k.white.opacity(0.0), 0.55),
-                                )))
-                        })
-                        .when(!selected, |el| {
-                            el.border_color(transparent_black())
-                                .hover(move |s| s.bg(hover))
-                        })
+                        .bg(kairo_ui_kit::motion::selection(
+                            format!("screens-selection-{key}"),
+                            selected,
+                            window,
+                            cx,
+                        ))
+                        .when(!selected, |el| el.hover(move |s| s.bg(hover)))
                         .on_click(move |_, w, cx| {
                             e.update(cx, |t, cx| t.select(target.clone(), w, cx))
                         })
@@ -869,7 +847,6 @@ impl ScreensWindow {
                                     div()
                                         .truncate()
                                         .text_size(px(13.))
-                                        .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(if selected {
                                             k.text_primary
                                         } else if !on {
@@ -915,74 +892,87 @@ impl ScreensWindow {
                 groups = groups.child(group);
             }
         }
-        v_flex()
-            .w(px(236.))
+        // The whole sidebar moves the window, as in Settings.
+        self.dialog
+            .update(cx, |d, cx| d.drag_handle("screens-sidebar-drag", cx))
+            .flex()
+            .flex_col()
+            .w(px(220.))
             .flex_shrink_0()
             .h_full()
-            .bg(k.surface_rail)
+            .bg(k.surface_secondary)
             .border_r_1()
             .border_color(k.panel_border)
+            .child(
+                div().px(px(18.)).pt(px(18.)).pb_2().child(
+                    TrafficLights::new("screens-lights")
+                        .on_close(cx.listener(|_, _, _, cx| cx.emit(ScreensEvent::Close))),
+                ),
+            )
             .child(groups)
-            // `SidebarFooter`: two plain left-aligned rows, then the test buttons.
             .child({
                 let show_open = self
                     .selected
                     .as_deref()
                     .is_some_and(|key| model::SHOW_KEYS.contains(&key));
-                let hover = k.surface_tertiary;
-                let footer_row = |id: &'static str, label: &'static str, current: bool| {
+                let footer_row = |id: &'static str, label: &'static str, icon, current: bool| {
                     h_flex()
                         .id(id)
                         .test_support()
                         .role(Role::Button)
                         .aria_label(SharedString::new_static(label))
                         .w_full()
+                        .h_7()
                         .items_center()
-                        .px_3()
-                        .py(px(10.))
-                        .text_size(px(13.))
+                        .gap_2()
+                        .px(px(10.))
+                        .rounded(radius::md())
+                        .text_size(text::XS.size)
+                        .text_color(k.text_primary)
                         .cursor_pointer()
-                        .when(current, |el| {
-                            el.bg(k.surface_elevated)
-                                .text_color(k.text_primary)
-                                .font_weight(FontWeight::MEDIUM)
-                        })
-                        .when(!current, |el| {
-                            el.text_color(k.text(TextStep::T400))
-                                .hover(move |s| s.bg(hover).text_color(k.text(TextStep::T200)))
-                        })
+                        .when(current, |el| el.bg(k.surface_elevated))
+                        .when(!current, |el| el.hover(move |s| s.bg(k.ink(0.05))))
+                        .child(Icon::new(icon).size(px(15.)))
                         .child(label)
                 };
                 v_flex()
                     .flex_shrink_0()
-                    .border_t_1()
-                    .border_color(k.panel_border)
+                    .gap_0p5()
+                    .px_2p5()
+                    .pt_2()
+                    .pb_3()
                     .child(
-                        footer_row("screens-show", "Looks & transition", show_open).on_click(
-                            cx.listener(|t, _, w, cx| t.select("show:setup".into(), w, cx)),
-                        ),
+                        footer_row(
+                            "screens-show",
+                            "Looks & transition",
+                            KairoIcon::SlidersHorizontal,
+                            show_open,
+                        )
+                        .on_click(cx.listener(|t, _, w, cx| t.select("show:setup".into(), w, cx))),
                     )
                     .child(
-                        footer_row("screens-identify", "Identify screens", false)
-                            .tooltip(|w, cx| {
-                                gpui_kit::component::tooltip::Tooltip::new(
-                                    "Show each display's number on it",
-                                )
-                                .build(w, cx)
-                            })
-                            .on_click(cx.listener(|t, _, _, cx| {
-                                if !t.busy {
-                                    t.run(Command::Identify, cx)
-                                }
-                            })),
+                        footer_row(
+                            "screens-identify",
+                            "Identify screens",
+                            KairoIcon::MonitorPlay,
+                            false,
+                        )
+                        .tooltip(|w, cx| {
+                            gpui_kit::component::tooltip::Tooltip::new(
+                                "Show each display's number on it",
+                            )
+                            .build(w, cx)
+                        })
+                        .on_click(cx.listener(|t, _, _, cx| {
+                            if !t.busy {
+                                t.run(Command::Identify, cx)
+                            }
+                        })),
                     )
                     .child(
                         h_flex()
-                            .border_t_1()
-                            .border_color(k.panel_border)
                             .gap(px(6.))
-                            .px_3()
-                            .py(px(10.))
+                            .pt_2()
                             .child(
                                 Button::new("screens-test")
                                     .cursor_pointer()
@@ -1043,6 +1033,13 @@ impl ScreensWindow {
             .map(|s| s.reason.clone())
             .unwrap_or("Checking…".into())
     }
+    /// "Screens › page", which also moves the window.
+    fn header(&mut self, page: AnyElement, cx: &mut Context<Self>) -> Stateful<Div> {
+        let path = modal_path("Screens", page, cx);
+        self.dialog
+            .update(cx, |d, cx| d.drag_handle("screens-header", cx))
+            .modal_header(path, cx)
+    }
     fn content(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(snapshot) = self.snapshot.clone() else {
             return v_flex()
@@ -1059,7 +1056,12 @@ impl ScreensWindow {
         };
         let key = self.selected.clone().unwrap_or_default();
         if model::SHOW_KEYS.contains(&key.as_str()) {
-            return self.show_page(window, cx);
+            let page = self.show_page(window, cx);
+            return v_flex()
+                .size_full()
+                .child(self.header("Looks & transition".into_any_element(), cx))
+                .child(div().flex_1().min_h_0().child(page))
+                .into_any_element();
         }
         let output = snapshot
             .settings
@@ -1139,35 +1141,24 @@ impl ScreensWindow {
         };
         let k = *cx.kairo();
         let dark = k.appearance == Appearance::Dark;
-        let glass_rim = if dark {
-            k.white.opacity(0.14)
-        } else {
-            gpui_kit::black().opacity(0.09)
-        };
+        let name = Input::new(&self.name)
+            .kairo_size()
+            .small()
+            .appearance(false)
+            .px_0()
+            .text_size(text::XS.size)
+            .aria_label("Name");
         let header = self
-            .dialog
-            .update(cx, |d, cx| d.drag_handle("screens-header", cx))
-            .px_6()
-            .py_3p5()
-            .border_b_1()
-            .border_color(k.panel_border)
+            .header(name.into_any_element(), cx)
+            // Name and status only (af978c5): screens are removed
+            // from the list, not from the detail header.
             .child(
-                h_flex()
-                    .gap_3()
-                    .items_center()
-                    // Name and status only (af978c5): screens are removed
-                    // from the list, not from the detail header.
-                    .child(
-                        div().flex_1().ml(px(-10.)).child(
-                            Input::new(&self.name)
-                                .kairo_size()
-                                .appearance(false)
-                                .text_size(text::LG.size)
-                                .aria_label("Name"),
-                        ),
-                    ),
-            )
-            .child(crate::fields::muted(status, cx));
+                div()
+                    .flex_none()
+                    .max_w(px(300.))
+                    .truncate()
+                    .child(crate::fields::muted(status, cx)),
+            );
         let entity = cx.entity();
         let tabs = kairo_ui_kit::components::SegmentedControl::new("screens-tabs", "Settings")
             .tabs()
@@ -1207,9 +1198,8 @@ impl ScreensWindow {
                     .flex()
                     .items_center()
                     .justify_center()
+                    .rounded(radius::xl())
                     .bg(k.surface_stage)
-                    .border_b_1()
-                    .border_color(k.panel_border)
                     .child(
                         div()
                             .w(px(260.))
@@ -1252,7 +1242,6 @@ impl ScreensWindow {
         v_flex()
             .h_full()
             .child(header)
-            .when_some(canvas, |d, c| d.child(c))
             .child(
                 div()
                     .id("screens-detail-scroll")
@@ -1260,46 +1249,16 @@ impl ScreensWindow {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .p_6()
-                    // `Detail`: a box of at most 760 px, the tabs a compact
-                    // pill centred on its top edge.
+                    .p_5()
                     .child(
-                        div()
+                        v_flex()
                             .w_full()
                             .max_w(px(760.))
                             .mx_auto()
-                            .mt_3()
-                            .relative()
-                            .child(
-                                div()
-                                    .bg(k.surface_secondary)
-                                    .rounded(radius::lg())
-                                    .border_1()
-                                    .border_color(k.panel_border)
-                                    .shadow_sm()
-                                    .px_5()
-                                    .pb_5()
-                                    .pt(px(36.))
-                                    .child(fields),
-                            )
-                            .child(
-                                h_flex()
-                                    .absolute()
-                                    .top(px(-16.))
-                                    .left_0()
-                                    .right_0()
-                                    .justify_center()
-                                    .child(
-                                        div()
-                                            .bg(k.surface_tertiary)
-                                            .rounded(radius::lg())
-                                            .border_1()
-                                            .border_color(glass_rim)
-                                            .shadow_sm()
-                                            .overflow_hidden()
-                                            .child(tabs),
-                                    ),
-                            ),
+                            .gap_4()
+                            .children(canvas)
+                            .child(h_flex().child(tabs))
+                            .child(fields),
                     ),
             )
             .into_any_element()
@@ -1332,7 +1291,7 @@ impl Render for ScreensWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let _ = &self.events;
         let k = *cx.kairo();
-        let sidebar = self.sidebar(cx);
+        let sidebar = self.sidebar(window, cx);
         let content = self.content(window, cx);
         let grip = div()
             .id("screens-resize")
@@ -1377,36 +1336,12 @@ impl Render for ScreensWindow {
                 t.resize((t.frame.0 + dx, t.frame.1 + dy), w, cx);
                 cx.stop_propagation();
             }));
-        let titlebar = self
-            .dialog
-            .update(cx, |d, cx| d.drag_handle("screens-sidebar-drag", cx))
-            .flex()
-            .items_center()
-            .gap_3()
-            .h(px(36.))
-            .flex_shrink_0()
-            .px_3p5()
-            .bg(k.surface_header)
-            .border_b_1()
-            .border_color(k.panel_border)
-            .child(
-                TrafficLights::new("screens-lights")
-                    .on_close(cx.listener(|_, _, _, cx| cx.emit(ScreensEvent::Close))),
-            )
-            .child(
-                div()
-                    .text_size(text::XS.size)
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(k.text(TextStep::T300))
-                    .child("Screen Configuration"),
-            );
         let body = v_flex()
             .relative()
             .size_full()
             .overflow_hidden()
             .bg(k.surface)
             .text_color(k.text_primary)
-            .child(titlebar)
             .child(
                 h_flex()
                     .flex_1()

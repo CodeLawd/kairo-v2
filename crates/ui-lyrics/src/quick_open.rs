@@ -5,6 +5,7 @@
 //! `Overlay::SongSearch`.
 
 use kairo_ui_kit::ControlSize;
+use kairo_ui_kit::components::modal::OverlaySurface;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -291,7 +292,7 @@ impl QuickOpen {
         } else {
             Vec::new()
         };
-        let q = self.query.trim().to_lowercase();
+        let q = rows::searchable(&self.query);
         self.matched_entries = self
             .entries
             .iter()
@@ -299,8 +300,8 @@ impl QuickOpen {
             .filter(|(_, e)| self.scope == SearchScope::All || e.scope == self.scope)
             .filter(|(_, e)| {
                 q.is_empty()
-                    || e.title.to_lowercase().contains(&q)
-                    || e.subtitle.to_lowercase().contains(&q)
+                    || rows::searchable(&e.title).contains(&q)
+                    || rows::searchable(&e.subtitle).contains(&q)
             })
             .map(|(i, _)| i)
             .collect();
@@ -947,19 +948,7 @@ impl QuickOpen {
             .h(px(HEADER_HEIGHT + BODY_HEIGHT))
             .flex_none()
             .overflow_hidden()
-            .rounded(radius::xl())
-            .bg(if k.appearance == Appearance::Dark {
-                gpui_kit::rgb(0x1a1d24).into()
-            } else {
-                k.surface
-            })
-            .border_1()
-            .border_color(if k.appearance == Appearance::Dark {
-                k.white.opacity(0.16)
-            } else {
-                k.surface_border
-            })
-            .shadow_2xl()
+            .dialog_surface(cx)
             .child(
                 h_flex()
                     .h(px(HEADER_HEIGHT))
@@ -1058,21 +1047,12 @@ impl QuickOpen {
                             }),
                     ),
             );
-        Some(if self.closing {
-            motion::animate(
-                preview_panel,
-                "quick-open-preview-out",
-                motion::MODAL_EXIT,
-                cx,
-            )
-        } else {
-            motion::animate(
-                preview_panel,
-                "quick-open-preview-in",
-                motion::FLYOUT_IN,
-                cx,
-            )
-        })
+        Some(motion::animate(
+            preview_panel,
+            "quick-open-preview-in",
+            motion::FLYOUT_IN,
+            cx,
+        ))
     }
 }
 
@@ -1128,7 +1108,7 @@ pub(crate) fn section_block(
 }
 
 impl Render for QuickOpen {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let k = *cx.kairo();
         let rows_n = self.row_count();
         let sizes: Rc<Vec<_>> = Rc::new((0..rows_n).map(|i| self.row_size(i)).collect());
@@ -1420,37 +1400,10 @@ impl Render for QuickOpen {
                 .on_click(move |_, _, cx| e.update(cx, |this, cx| this.close(cx)))
         };
         let backdrop = entity.clone();
-        let dark = k.appearance == Appearance::Dark;
-        let modal_bg: gpui_kit::Hsla = if dark {
-            gpui_kit::rgb(0x1a1d24).into()
-        } else {
-            k.surface
-        };
-        let chrome_bg: gpui_kit::Hsla = if dark {
-            gpui_kit::rgb(0x22262f).into()
-        } else {
-            k.surface_header
-        };
-        let modal_border = if dark {
-            k.white.opacity(0.16)
-        } else {
-            k.surface_border
-        };
-        let divider_border = if dark {
-            k.white.opacity(0.10)
-        } else {
-            k.panel_border
-        };
-        let muted_fg = if dark {
-            k.white.opacity(0.62)
-        } else {
-            k.text(TextStep::T500)
-        };
-        let hover_fg = if dark {
-            k.white.opacity(0.95)
-        } else {
-            k.text_primary
-        };
+        let chrome_bg = k.surface_secondary;
+        let divider_border = k.panel_border;
+        let muted_fg = k.text(TextStep::T500);
+        let hover_fg = k.text_primary;
         let dialog = v_flex()
             .id(ids::DIALOG)
             .test_support()
@@ -1460,11 +1413,7 @@ impl Render for QuickOpen {
             .w(px(440.))
             .flex_none()
             .overflow_hidden()
-            .rounded(radius::xl())
-            .bg(modal_bg)
-            .border_1()
-            .border_color(modal_border)
-            .shadow_2xl()
+            .dialog_surface(cx)
             .child(
                 h_flex()
                     .h(px(HEADER_HEIGHT))
@@ -1565,22 +1514,11 @@ impl Render for QuickOpen {
                             .child("↵ Open"),
                     ),
             );
-        let animated_dialog = if self.closing {
-            motion::animate(dialog, "quick-open-dialog-out", motion::MODAL_EXIT, cx)
-        } else {
-            motion::animate(dialog, "quick-open-dialog-in", motion::MODAL_ENTER, cx)
-        };
-        let scrim_curve = if self.closing {
-            motion::SCRIM_OUT
-        } else {
-            motion::SCRIM_IN
-        };
-        let scrim_id = if self.closing {
-            "quick-open-scrim-out"
-        } else {
-            "quick-open-scrim-in"
-        };
-        let backdrop_el = div()
+        // One reversible transition for the scrim, panel and preview. Fading
+        // the parent and panel separately would multiply their opacity.
+        let visibility = motion::dialog_visibility("quick-open", !self.closing, window, cx);
+        div()
+            .opacity(visibility)
             .id(ids::BACKDROP)
             .absolute()
             .inset_0()
@@ -1603,19 +1541,10 @@ impl Render for QuickOpen {
                     .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| {
                         cx.stop_propagation()
                     })
-                    .child(animated_dialog)
+                    .child(dialog)
                     .children(self.render_preview(cx)),
-            );
-        if cx.reduced_motion() {
-            backdrop_el.into_any_element()
-        } else {
-            use gpui_kit::AnimationExt;
-            backdrop_el
-                .with_animation(scrim_id, scrim_curve.animation(), move |el, delta| {
-                    el.opacity(scrim_curve.sample(delta).opacity.clamp(0.0, 1.0))
-                })
-                .into_any_element()
-        }
+            )
+            .into_any_element()
     }
 }
 

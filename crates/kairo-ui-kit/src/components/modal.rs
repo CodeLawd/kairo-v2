@@ -4,22 +4,118 @@
 //!   windows (Settings, Screens) that the operator can drag by a header or
 //!   sidebar marked as a handle.
 //! - [`FrostedPanel`] (`.glass` / `.modal-glass` in `index.css`): the
-//!   frosted fill for a modal's sidebar, title bar or a whole small dialog.
+//!   translucent sidebar or title bar and solid small dialog surfaces.
 //!
 //! GPUI cannot blur what is behind a surface inside one window, so the
 //! frost is the translucent `--glass` tint without `backdrop-filter`. This is
 //! logged in DECISIONS.md.
 
+use crate::KairoIcon;
 use crate::theme::KairoThemeExt;
-use crate::tokens::{metrics, radius};
+use crate::tokens::{TextStep, metrics, radius, text};
 use gpui_kit::base::TestSupportExt;
-use gpui_kit::component::FocusTrapElement;
+use gpui_kit::component::{FocusTrapElement, Icon, h_flex};
 use gpui_kit::{
     AnyElement, App, AppContext, Bounds, Context, DragMoveEvent, ElementId, Empty, EventEmitter,
     FocusHandle, Focusable, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Pixels,
     Point, Render, RenderOnce, Role, SharedString, Size, StatefulInteractiveElement, Styled,
     Window, div, point, prelude::FluentBuilder, px,
 };
+
+/// Shared chrome leaves sizing, scrolling and focus to the owning view.
+pub trait OverlaySurface: Styled + Sized {
+    /// Main dialog surface, with a quiet rim against the backdrop.
+    fn dialog_surface(self, cx: &App) -> Self {
+        let k = cx.kairo();
+        self.rounded(radius::xl2())
+            .bg(k.surface)
+            .border(metrics::panel_border_width())
+            .border_color(k.panel_border)
+    }
+
+    /// Fade positioned popups in place, preserving their anchor and scroll bounds.
+    fn reveal_popup(self, id: impl Into<ElementId>, cx: &App) -> AnyElement
+    where
+        Self: IntoElement + 'static,
+    {
+        crate::motion::reveal(self, id, crate::motion::POPUP_MS, cx)
+    }
+
+    /// Compact floating surface for menus, inspectors and anchored cards.
+    fn popup_surface(self, cx: &App) -> Self {
+        let k = cx.kairo();
+        self.rounded(radius::xl())
+            .bg(k.surface_menu)
+            .border_1()
+            .border_color(k.surface_menu_line)
+            .shadow_md()
+    }
+}
+
+impl<T: Styled> OverlaySurface for T {}
+
+/// The fixed lines of a modal, shared so every dialog has the same title line
+/// and action line. Works on a drag handle as well as a plain `div`.
+pub trait ModalLayout: Styled + ParentElement + Sized {
+    /// One quiet title line over a hairline. Add trailing actions as children.
+    fn modal_header(self, title: impl IntoElement, cx: &App) -> Self {
+        let k = cx.kairo();
+        self.flex()
+            .flex_none()
+            .items_center()
+            .gap_2()
+            .h(metrics::modal_header_height())
+            .px_5()
+            .border_b_1()
+            .border_color(k.panel_border)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(text::XS.size)
+                    .text_color(k.text_primary)
+                    .child(title),
+            )
+    }
+
+    /// Trailing actions under a hairline, on the dialog's own surface.
+    fn modal_footer(self, cx: &App) -> Self {
+        self.flex()
+            .flex_none()
+            .items_center()
+            .justify_end()
+            .gap_2()
+            .px_5()
+            .py_3()
+            .border_t_1()
+            .border_color(cx.kairo().panel_border)
+    }
+}
+
+impl<T: Styled + ParentElement> ModalLayout for T {}
+
+/// "Settings › General": the muted window name, then the open page.
+pub fn modal_path(window: impl Into<SharedString>, page: impl IntoElement, cx: &App) -> AnyElement {
+    let k = cx.kairo();
+    h_flex()
+        .gap_1p5()
+        .items_center()
+        .child(
+            div()
+                .flex_none()
+                .text_color(k.text(TextStep::T500))
+                .child(window.into()),
+        )
+        .child(
+            Icon::new(KairoIcon::ChevronRight)
+                .size_3()
+                .flex_none()
+                .text_color(k.text(TextStep::T600)),
+        )
+        .child(div().flex_1().min_w_0().truncate().child(page))
+        .into_any_element()
+}
 
 /// How much of a dragged dialog must stay on screen, in pixels.
 pub const DRAG_EDGE: f32 = 48.0;
@@ -68,6 +164,9 @@ pub struct MovableDialog {
     size: Size<Pixels>,
     focus: FocusHandle,
     restore_focus: Option<FocusHandle>,
+    /// Whether the first frame was drawn, and when the entrance then began.
+    drawn: bool,
+    opened: Option<std::time::Instant>,
     dragging: bool,
     press: Option<(Point<Pixels>, Point<f32>)>,
 }
@@ -94,6 +193,8 @@ impl MovableDialog {
             size,
             focus,
             restore_focus,
+            drawn: false,
+            opened: None,
             dragging: false,
             press: None,
         }
@@ -170,7 +271,7 @@ impl MovableDialog {
 
     /// Wraps `content` in the scrim and the positioned, focus-trapped frame.
     pub fn frame(
-        &self,
+        &mut self,
         content: impl IntoElement,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -179,57 +280,71 @@ impl MovableDialog {
         let viewport = window.viewport_size();
         let left = (viewport.width - self.size.width) / 2.0 + px(self.offset.x);
         let top = (viewport.height - self.size.height) / 2.0 + px(self.offset.y);
-        crate::motion::enter(
-            div()
-                .id(self.id.clone())
-                .absolute()
-                .inset_0()
-                .bg(k.scrim())
-                .occlude()
-                .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| {
-                    cx.stop_propagation()
-                })
-                .child(crate::motion::rise_in(
-                    div().absolute().inset_0().child(
-                        div()
-                            .id("movable-dialog-frame")
-                            .test_support()
-                            .role(Role::Dialog)
-                            .aria_label(self.label.clone())
-                            .track_focus(&self.focus)
-                            .key_context("MovableDialog")
-                            .on_key_down(cx.listener(|_, event: &KeyDownEvent, _, cx| {
-                                if event.keystroke.key == "escape" {
-                                    cx.stop_propagation();
-                                    cx.emit(MovableDialogEvent::Dismiss);
-                                }
-                            }))
-                            .absolute()
-                            .left(left)
-                            .top(top)
-                            .w(self.size.width)
-                            .h(self.size.height)
-                            .rounded(radius::xl())
-                            .overflow_hidden()
-                            .bg(k.surface)
-                            .border(metrics::panel_border_width())
-                            .border_color(k.panel_border)
-                            .when(self.dragging, |this| this.cursor_grabbing())
-                            .child(content)
-                            .focus_trap(
-                                ElementId::NamedChild(
-                                    std::sync::Arc::new(self.id.clone()),
-                                    "trap".into(),
-                                ),
-                                &self.focus,
-                            ),
+        let progress = if cx.reduced_motion() {
+            1.0
+        } else if let Some(opened) = self.opened {
+            crate::motion::dialog_progress(
+                opened.elapsed().as_secs_f32() / crate::motion::DIALOG_IN.as_secs_f32(),
+            )
+        } else {
+            // Building the content can take longer than the fade, so the
+            // clock starts on the second frame instead of skipping ahead.
+            if self.drawn {
+                self.opened = Some(std::time::Instant::now());
+            }
+            self.drawn = true;
+            0.0
+        };
+        if progress < 1.0 {
+            window.request_animation_frame();
+        }
+        // The resize grip and other edge controls must remain interactive
+        // from the first frame. Animate opacity without clipping hit targets.
+        div()
+            .opacity(progress)
+            .id(self.id.clone())
+            .absolute()
+            .inset_0()
+            .bg(k.scrim())
+            .occlude()
+            .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| {
+                cx.stop_propagation()
+            })
+            .child(
+                div()
+                    .id("movable-dialog-frame")
+                    .test_support()
+                    .role(Role::Dialog)
+                    .aria_label(self.label.clone())
+                    .track_focus(&self.focus)
+                    .key_context("MovableDialog")
+                    .on_key_down(cx.listener(|_, event: &KeyDownEvent, _, cx| {
+                        if event.keystroke.key == "escape" {
+                            cx.stop_propagation();
+                            cx.emit(MovableDialogEvent::Dismiss);
+                        }
+                    }))
+                    .absolute()
+                    .left(left)
+                    .top(top)
+                    .w(self.size.width)
+                    .h(self.size.height)
+                    .when(self.dragging, |this| this.cursor_grabbing())
+                    .dialog_surface(cx)
+                    .overflow_hidden()
+                    .child(content)
+                    .focus_trap(
+                        ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), "trap".into()),
+                        &self.focus,
                     ),
-                    "movable-dialog-rise",
-                    cx,
-                )),
-            "movable-dialog-enter",
-            cx,
-        )
+            )
+            .into_any_element()
+    }
+
+    /// Whether the entrance has started, for tests.
+    #[doc(hidden)]
+    pub fn entrance_started(&self) -> bool {
+        self.opened.is_some()
     }
 
     /// The frame's bounds in window coordinates, for tests and anchoring.
@@ -297,11 +412,11 @@ impl RenderOnce for FrostedPanel {
         let k = cx.kairo();
         let fill = match self.frost {
             Frost::Panel => k.glass_panel(),
-            Frost::Modal => k.glass_modal(),
+            Frost::Modal => k.surface,
         };
         div()
             .bg(fill)
-            .when(self.rounded, |this| this.rounded(radius::xl()))
+            .when(self.rounded, |this| this.rounded(radius::xl2()))
             .children(self.children)
     }
 }

@@ -14,7 +14,6 @@ use crate::theme::KairoThemeExt;
 use gpui_kit::base::Easing;
 use gpui_kit::{
     Animation, AnimationExt, App, ElementId, IntoElement, SpringConfig, Styled, px, relative,
-    sampled_easing,
 };
 use std::time::Duration;
 
@@ -91,6 +90,13 @@ impl Frame {
     }
 }
 
+/// Short interactions and sliding panels.
+pub const POPUP_MS: u64 = 150;
+/// Dialog and scrim opening duration.
+pub const DIALOG_MS: u64 = 220;
+/// Cubic deceleration, with linear time and no overshoot.
+pub const SETTLE: Timing = Timing::Bezier(1.0 / 3.0, 1.0, 2.0 / 3.0, 1.0);
+
 /// A CSS timing function.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Timing {
@@ -110,7 +116,7 @@ pub enum Timing {
 pub const OUT_EXPO: Timing = Timing::Bezier(0.16, 1.0, 0.3, 1.0);
 
 impl Timing {
-    fn easing(self) -> Easing {
+    pub(crate) fn easing(self) -> Easing {
         match self {
             Timing::Linear => Easing::Linear,
             Timing::EaseOut => Easing::EaseOut,
@@ -297,8 +303,8 @@ pub const PA_TICKER: Keyframes = Keyframes {
 /// `animate-fade-in`.
 pub const FADE_IN: Keyframes = Keyframes {
     name: "fadeIn",
-    duration_ms: 400,
-    timing: OUT_EXPO,
+    duration_ms: DIALOG_MS,
+    timing: SETTLE,
     repeat: false,
     alternate: false,
     stops: &[(0.0, f!(opacity: 0.0)), (1.0, REST)],
@@ -306,17 +312,17 @@ pub const FADE_IN: Keyframes = Keyframes {
 /// `animate-slide-in`.
 pub const SLIDE_IN: Keyframes = Keyframes {
     name: "slideIn",
-    duration_ms: 400,
-    timing: OUT_EXPO,
+    duration_ms: POPUP_MS,
+    timing: SETTLE,
     repeat: false,
     alternate: false,
-    stops: &[(0.0, f!(opacity: 0.0, x: -12.0)), (1.0, REST)],
+    stops: &[(0.0, f!(opacity: 0.0, x: -6.0)), (1.0, REST)],
 };
 /// `animate-spring-in`: menus and the row context menu.
 pub const SPRING_IN: Keyframes = Keyframes {
     name: "springIn",
-    duration_ms: 200,
-    timing: Timing::Bezier(0.2, 0.0, 0.0, 1.0),
+    duration_ms: POPUP_MS,
+    timing: SETTLE,
     repeat: false,
     alternate: false,
     stops: &[(0.0, f!(opacity: 0.0, scale: 0.98, y: 4.0)), (1.0, REST)],
@@ -342,8 +348,8 @@ pub const CARET_BLINK: Keyframes = Keyframes {
 /// `ob-fade`: the scrim and coach root.
 pub const OB_FADE: Keyframes = Keyframes {
     name: "ob-fade",
-    duration_ms: 250,
-    timing: Timing::EaseOut,
+    duration_ms: DIALOG_MS,
+    timing: SETTLE,
     repeat: false,
     alternate: false,
     stops: &[(0.0, f!(opacity: 0.0)), (1.0, REST)],
@@ -351,11 +357,11 @@ pub const OB_FADE: Keyframes = Keyframes {
 /// `ob-dialog`: the dialog scales in.
 pub const OB_DIALOG: Keyframes = Keyframes {
     name: "ob-dialog",
-    duration_ms: 450,
-    timing: OUT_EXPO,
+    duration_ms: DIALOG_MS,
+    timing: SETTLE,
     repeat: false,
     alternate: false,
-    stops: &[(0.0, f!(opacity: 0.0, y: 10.0, scale: 0.97)), (1.0, REST)],
+    stops: &[(0.0, f!(opacity: 0.0, y: 4.0, scale: 0.95)), (1.0, REST)],
 };
 /// `ob-in`: a slide enters in the direction of travel (28px, `--dir` 1).
 /// Use [`ob_in_frame`] for the other direction or distance.
@@ -494,32 +500,32 @@ pub const OB_LETTER_WAVE: Keyframes = Keyframes {
     ],
 };
 
-/// A modal or palette entering: fades in while rising 12 px on `OUT_EXPO`.
+/// A modal or palette entering: fades in while rising a few pixels.
 pub const MODAL_ENTER: Keyframes = Keyframes {
     name: "modal-enter",
-    duration_ms: 240,
-    timing: OUT_EXPO,
+    duration_ms: DIALOG_MS,
+    timing: SETTLE,
     repeat: false,
     alternate: false,
-    stops: &[(0.0, f!(opacity: 0.0, y: 12.0)), (1.0, REST)],
+    stops: &[(0.0, f!(opacity: 0.0, y: 4.0)), (1.0, REST)],
 };
-/// A modal or palette leaving: fades out while settling 8 px down.
+/// A modal or palette leaving: fades out while settling slightly.
 pub const MODAL_EXIT: Keyframes = Keyframes {
     name: "modal-exit",
-    duration_ms: 140,
-    timing: Timing::EaseOut,
+    duration_ms: EXIT_MS,
+    timing: SETTLE,
     repeat: false,
     alternate: false,
-    stops: &[(0.0, REST), (1.0, f!(opacity: 0.0, y: 8.0))],
+    stops: &[(0.0, REST), (1.0, f!(opacity: 0.0, y: 2.0))],
 };
 /// A side flyout (such as a preview pane) sliding out from the main panel.
 pub const FLYOUT_IN: Keyframes = Keyframes {
     name: "flyout-in",
-    duration_ms: 220,
-    timing: OUT_EXPO,
+    duration_ms: POPUP_MS,
+    timing: SETTLE,
     repeat: false,
     alternate: false,
-    stops: &[(0.0, f!(opacity: 0.0, x: -14.0)), (1.0, REST)],
+    stops: &[(0.0, f!(opacity: 0.0, x: -6.0)), (1.0, REST)],
 };
 /// A gentle breathing pulse for loading skeletons and pending indicators.
 pub const PULSE: Keyframes = Keyframes {
@@ -537,8 +543,8 @@ pub const PULSE: Keyframes = Keyframes {
 /// Inline controls sliding gently into place on the active row.
 pub const ACTION_IN: Keyframes = Keyframes {
     name: "action-in",
-    duration_ms: 160,
-    timing: OUT_EXPO,
+    duration_ms: POPUP_MS,
+    timing: SETTLE,
     repeat: false,
     alternate: false,
     stops: &[(0.0, f!(opacity: 0.0, x: 6.0)), (1.0, REST)],
@@ -546,8 +552,8 @@ pub const ACTION_IN: Keyframes = Keyframes {
 /// Backdrop scrim fade in.
 pub const SCRIM_IN: Keyframes = Keyframes {
     name: "scrim-in",
-    duration_ms: 180,
-    timing: Timing::EaseOut,
+    duration_ms: DIALOG_MS,
+    timing: SETTLE,
     repeat: false,
     alternate: false,
     stops: &[(0.0, f!(opacity: 0.0)), (1.0, REST)],
@@ -555,8 +561,8 @@ pub const SCRIM_IN: Keyframes = Keyframes {
 /// Backdrop scrim fade out.
 pub const SCRIM_OUT: Keyframes = Keyframes {
     name: "scrim-out",
-    duration_ms: 140,
-    timing: Timing::EaseOut,
+    duration_ms: EXIT_MS,
+    timing: SETTLE,
     repeat: false,
     alternate: false,
     stops: &[(0.0, REST), (1.0, f!(opacity: 0.0))],
@@ -650,44 +656,102 @@ where
         .into_any_element()
 }
 
-/// An overlay's entrance (Electron's `animate-spring-in` and `fade-in` on
-/// dialogs, sheets and popovers): the layer fades in over `spring-in`'s
-/// 0.2 s curve. Only opacity changes, so absolute and centred layouts keep
-/// their place. With reduced motion it appears at once.
+/// Fade a positioned overlay without changing its layout or hit bounds.
 pub fn enter<E>(element: E, id: impl Into<ElementId>, cx: &App) -> gpui_kit::AnyElement
 where
     E: IntoElement + Styled + 'static,
 {
+    reveal(element, id, DIALOG_MS, cx)
+}
+
+pub(crate) fn reveal<E: IntoElement + Styled + 'static>(
+    element: E,
+    id: impl Into<ElementId>,
+    duration_ms: u64,
+    cx: &App,
+) -> gpui_kit::AnyElement {
     if cx.reduced_motion() {
         return element.into_any_element();
     }
-    // `spring-in`'s 0.2 s and curve: quick enough for a menu or dialog.
-    let curve = SPRING_IN.timing;
     element
         .with_animation(
             id,
-            Animation::new(Duration::from_millis(SPRING_IN.duration_ms)),
-            move |el, delta| el.opacity(curve.sample(delta).clamp(0.0, 1.0)),
+            Animation::new(Duration::from_millis(duration_ms)),
+            |el, t| el.opacity(dialog_progress(t)),
         )
         .into_any_element()
 }
 
-/// A quick spring with a hint of overshoot (damping ratio ≈ 0.8): menus,
-/// panels and dialogs land rather than appear. Settles in about 0.25 s.
-pub const SPRING_POP: SpringConfig = SpringConfig::new(520.0, 36.0, 1.0);
+/// Sample both directions under one identity. GPUI carries the current
+/// opacity into a reversal and stops requesting frames once settled.
+pub fn dialog_visibility(
+    id: &'static str,
+    present: bool,
+    window: &mut gpui_kit::Window,
+    cx: &mut App,
+) -> f32 {
+    let duration = if cx.reduced_motion() {
+        Duration::ZERO
+    } else if present {
+        DIALOG_IN
+    } else {
+        Duration::from_millis(EXIT_MS)
+    };
+    gpui_kit::base::Presence::new(id, present)
+        .transition(gpui_kit::base::Transition::new(duration).easing(SETTLE.easing()))
+        .sample(window, cx)
+        .progress
+}
+
+/// Retarget a navigation highlight from its current opacity, including on
+/// rapid reversals. The identity belongs to the item, not its list position.
+pub fn selection(
+    id: impl Into<gpui_kit::base::TransitionId>,
+    selected: bool,
+    window: &mut gpui_kit::Window,
+    cx: &mut App,
+) -> gpui_kit::Hsla {
+    let target = if selected { 0.09_f32 } else { 0.0 };
+    let opacity = if cx.reduced_motion() {
+        target
+    } else {
+        gpui_kit::base::transition(
+            id,
+            target,
+            gpui_kit::base::Transition::new(Duration::from_millis(POPUP_MS))
+                .easing(SETTLE.easing()),
+            window,
+            cx,
+        )
+    };
+    cx.kairo().ink(opacity)
+}
+
+/// A separate scrim for dialogs whose foreground is mounted independently.
+pub fn backdrop(id: impl Into<ElementId>, cx: &App) -> gpui_kit::AnyElement {
+    enter(
+        gpui_kit::div().absolute().inset_0().bg(cx.kairo().scrim()),
+        id,
+        cx,
+    )
+}
 
 /// A calmer spring for a highlight moving between items (the rail's
 /// current workspace, a step coming on).
 pub const SPRING_SOFT: SpringConfig = SpringConfig::new(300.0, 30.0, 1.0);
 
 /// How far a popover or panel travels as it lands.
-pub const POP_DISTANCE: f32 = 8.0;
+pub const POP_DISTANCE: f32 = 4.0;
 
-/// How far a dialog rises as it lands.
-pub const DIALOG_DISTANCE: f32 = 14.0;
+/// Dialog chrome and scrim share a single clock.
+pub const DIALOG_IN: Duration = Duration::from_millis(DIALOG_MS);
+
+pub(crate) fn dialog_progress(t: f32) -> f32 {
+    1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(3)
+}
 
 /// How long a closing overlay takes to fade.
-pub const EXIT_MS: u64 = 140;
+pub const EXIT_MS: u64 = 150;
 
 /// Where an entering surface comes from: the side of its trigger it opens
 /// away from.
@@ -711,20 +775,8 @@ impl From {
     }
 }
 
-/// The spring's progress as an easing, and how long it runs.
-fn spring(config: SpringConfig) -> Animation {
-    let (duration, ease) = sampled_easing(config, 0.002);
-    Animation::new(duration).with_easing(ease)
-}
-
-/// Fade early, travel on the spring: GPUI has no group opacity, so a panel
-/// that stays see-through for long shows its own shadow through it.
-fn fade(progress: f32) -> f32 {
-    (progress * 2.2).clamp(0.0, 1.0)
-}
-
 /// A popover, menu or panel landing: it fades in while travelling
-/// [`POP_DISTANCE`] from `from` on [`SPRING_POP`]. The element becomes
+/// [`POP_DISTANCE`] from its anchor. The element becomes
 /// `relative`, so use it on in-flow elements only. Reduced motion shows it at
 /// rest at once.
 pub fn pop_in<E>(element: E, id: impl Into<ElementId>, from: From, cx: &App) -> gpui_kit::AnyElement
@@ -750,29 +802,17 @@ where
     }
     let (dx, dy) = from.offset(distance);
     element
-        .with_animation(id, spring(SPRING_POP), move |el, p| {
-            el.opacity(fade(p))
-                .relative()
-                .left(px(dx * (1.0 - p)))
-                .top(px(dy * (1.0 - p)))
-        })
-        .into_any_element()
-}
-
-/// A dialog landing inside a full-window layer: the layer's top edge moves,
-/// so absolutely placed children rise with it. For an `absolute().inset_0()`
-/// element that holds the dialog.
-pub fn rise_in<E>(element: E, id: impl Into<ElementId>, cx: &App) -> gpui_kit::AnyElement
-where
-    E: IntoElement + Styled + 'static,
-{
-    if cx.reduced_motion() {
-        return element.into_any_element();
-    }
-    element
-        .with_animation(id, spring(SPRING_POP), move |el, p| {
-            el.opacity(fade(p)).top(px(DIALOG_DISTANCE * (1.0 - p)))
-        })
+        .with_animation(
+            id,
+            Animation::new(Duration::from_millis(POPUP_MS)),
+            move |el, t| {
+                let p = dialog_progress(t);
+                el.opacity(p)
+                    .relative()
+                    .left(px(dx * (1.0 - p)))
+                    .top(px(dy * (1.0 - p)))
+            },
+        )
         .into_any_element()
 }
 
@@ -789,7 +829,7 @@ where
         .with_animation(
             id,
             Animation::new(Duration::from_millis(EXIT_MS)),
-            move |el, t| el.opacity(1.0 - OUT_EXPO.sample(t)),
+            move |el, t| el.opacity(1.0 - dialog_progress(t)),
         )
         .into_any_element()
 }
@@ -818,6 +858,30 @@ impl<E: Styled> FractionExt for E {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn layers_share_the_dialog_clock() {
+        for (panel, scrim, duration) in [
+            (MODAL_ENTER, SCRIM_IN, DIALOG_MS),
+            (MODAL_EXIT, SCRIM_OUT, EXIT_MS),
+        ] {
+            assert_eq!(panel.duration_ms, duration);
+            assert_eq!(scrim.duration_ms, duration);
+            for step in 0..=20 {
+                let t = step as f32 / 20.;
+                assert_eq!(panel.sample(t).opacity, scrim.sample(t).opacity);
+                assert!((panel.timing.sample(t) - dialog_progress(t)).abs() < 0.001);
+            }
+        }
+    }
+
+    #[test]
+    fn dialog_settles_without_overshoot() {
+        assert_eq!(dialog_progress(0.), 0.);
+        assert_eq!(dialog_progress(0.5), 0.875);
+        assert_eq!(dialog_progress(1.), 1.);
+        assert_eq!(dialog_progress(1.2), 1.);
+    }
 
     #[test]
     fn every_rule_starts_at_zero_and_ends_at_one() {

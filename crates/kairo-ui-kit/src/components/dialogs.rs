@@ -6,8 +6,10 @@
 //! button names the action (Delete, Remove, Download) instead of the
 //! browser's OK, as the Design Guides require; Cancel stays.
 
+use super::modal::OverlaySurface;
 use gpui_kit::component::WindowExt;
 use gpui_kit::component::button::ButtonVariant;
+use gpui_kit::component::dialog::DialogEntrance;
 use gpui_kit::{App, SharedString, Window};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -90,11 +92,14 @@ pub fn confirm(
         }
     };
     let resolve = Rc::new(resolve);
-    window.open_alert_dialog(cx, move |dialog, _, _| {
+    window.open_alert_dialog(cx, move |dialog, _, cx| {
         let on_ok = resolve.clone();
         let on_cancel = resolve.clone();
         let on_close = resolve.clone();
         dialog
+            .centered()
+            .entrance(DialogEntrance::Fade)
+            .dialog_surface(cx)
             .title(request.title.clone())
             .when_some_detail(request.detail.clone())
             .ok_text(request.confirm.clone())
@@ -120,8 +125,11 @@ pub fn confirm(
 /// Shows `message` with one OK button, as `window.alert` did.
 pub fn alert(message: impl Into<SharedString>, window: &mut Window, cx: &mut App) {
     let message = message.into();
-    window.open_alert_dialog(cx, move |dialog, _, _| {
+    window.open_alert_dialog(cx, move |dialog, _, cx| {
         dialog
+            .centered()
+            .entrance(DialogEntrance::Fade)
+            .dialog_surface(cx)
             .title(message.clone())
             .ok_text("OK")
             .show_cancel(false)

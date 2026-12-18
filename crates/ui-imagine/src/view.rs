@@ -2,6 +2,7 @@
 //! prompt bar (after the Codex "Images" screen), and a project view with the
 //! version strip, compare and restore, refine, and Save to Media.
 
+use kairo_ui_kit::components::modal::OverlaySurface;
 use std::sync::Arc;
 
 use gpui_kit::base::TestSupportExt;
@@ -3577,12 +3578,8 @@ impl ImaginePage {
             .right_0()
             .w(px(MENU_W))
             .py_1()
-            .rounded(radius::lg())
-            .bg(k.surface_menu)
-            .border_1()
-            .border_color(k.surface_border)
-            .shadow_lg()
             .children(rows)
+            .popup_surface(cx)
             .child(div().h(px(1.)).my_1().bg(k.surface_menu_line))
             .child(
                 div()
@@ -3595,7 +3592,7 @@ impl ImaginePage {
                         estimate_usd(self.quality, 1)
                     )),
             )
-            .into_any_element()
+            .reveal_popup("imagine-options-panel-in", cx)
     }
 
     /// The choices for one row, beside the panel.
@@ -3624,11 +3621,7 @@ impl ImaginePage {
             .left(px(MENU_W - 4.))
             .min_w(px(168.))
             .py_1()
-            .rounded(radius::lg())
-            .bg(k.surface_menu)
-            .border_1()
-            .border_color(k.surface_border)
-            .shadow_lg()
+            .popup_surface(cx)
             .children(choices.into_iter().map(|(key, label, picked)| {
                 let page = cx.entity();
                 let pick = key.clone();
@@ -3677,7 +3670,7 @@ impl ImaginePage {
                         })
                     })
             }))
-            .into_any_element()
+            .reveal_popup("imagine-flyout-in", cx)
     }
 }
 

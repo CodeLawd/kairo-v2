@@ -365,6 +365,9 @@ impl Shell {
             // The first opening of a window without a splash does not fade.
             self.opened_at = self.launch_epoch.map(|_| now);
         }
+        if cx.reduced_motion() {
+            self.opened_at = None;
+        }
         let Some(opened) = self.opened_at else {
             return (1.0, false);
         };

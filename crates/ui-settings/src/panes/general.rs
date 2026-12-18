@@ -496,7 +496,7 @@ impl SettingsWindow {
                     Some(
                         "Counts of the features you use and basic system info, so we can improve Kairo. Never your songs, sermons, verses or files.",
                     ),
-                    widgets::toggle(ids::SHARE, "Share usage statistics", share, {
+                    widgets::toggle(cx, ids::SHARE, "Share usage statistics", share, {
                         let entity = entity.clone();
                         move |on, _, cx| {
                             entity.update(cx, |this, cx| this.set_usage(Some(on), None, cx))
@@ -509,7 +509,7 @@ impl SettingsWindow {
                     Some(
                         "If Kairo crashes, send what failed and the end of its log so we can fix it. The log can name songs and files.",
                     ),
-                    widgets::toggle(ids::CRASH, "Send crash reports", crash, {
+                    widgets::toggle(cx, ids::CRASH, "Send crash reports", crash, {
                         let entity = entity.clone();
                         move |on, _, cx| {
                             entity.update(cx, |this, cx| this.set_usage(None, Some(on), cx))

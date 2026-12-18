@@ -316,43 +316,43 @@ impl KairoColors {
 
     /// `:root`.
     pub fn dark() -> Self {
-        let surface_border = rgb(56, 61, 74);
+        let surface_border = rgb(62, 67, 77);
         Self {
             appearance: Appearance::Dark,
             solid_chrome: false,
-            surface: rgb(18, 20, 24),
-            surface_secondary: rgb(30, 33, 40),
-            surface_tertiary: rgb(40, 44, 53),
-            surface_elevated: rgb(52, 57, 68),
-            surface_rail: rgb(28, 31, 38),
-            surface_header: rgb(25, 27, 33),
+            surface: rgb(24, 27, 32),
+            surface_secondary: rgb(35, 38, 45),
+            surface_tertiary: rgb(49, 53, 62),
+            surface_elevated: rgb(64, 69, 80),
+            surface_rail: rgb(15, 17, 21),
+            surface_header: rgb(15, 17, 21),
             surface_border,
-            surface_menu: rgb(36, 40, 48),
-            surface_menu_hover: rgb(49, 54, 65),
-            surface_menu_line: rgb(56, 61, 74),
-            surface_line: rgb(10, 11, 14),
+            surface_menu: rgb(41, 45, 53),
+            surface_menu_hover: rgb(64, 69, 80),
+            surface_menu_line: rgb(70, 75, 86),
+            surface_line: rgb(62, 67, 77),
             panel_border: surface_border.opacity(0.85),
             surface_stage: rgb(10, 11, 14),
             surface_display: rgb(82, 82, 91),
             surface_canvas: rgb(82, 82, 91),
-            sidebar_sources: rgb(30, 33, 40),
-            sidebar_list: rgb(26, 29, 35),
-            sidebar_band: rgb(30, 33, 40),
-            sidebar_pick_sources: rgb(40, 44, 53),
-            sidebar_pick_sources_line: rgb(40, 44, 53),
-            sidebar_pick_list: rgb(40, 44, 53),
-            sidebar_pick_list_line: rgb(40, 44, 53),
-            sidebar_field: rgb(36, 40, 48),
-            control_accent: rgb(10, 132, 255),
+            sidebar_sources: rgb(35, 38, 45),
+            sidebar_list: rgb(24, 27, 32),
+            sidebar_band: rgb(35, 38, 45),
+            sidebar_pick_sources: rgb(64, 69, 80),
+            sidebar_pick_sources_line: rgb(64, 69, 80),
+            sidebar_pick_list: rgb(64, 69, 80),
+            sidebar_pick_list_line: rgb(64, 69, 80),
+            sidebar_field: rgb(49, 53, 62),
+            control_accent: rgb(61, 111, 196),
             accent: [
                 rgb(235, 244, 255),
                 rgb(214, 234, 255),
                 rgb(173, 214, 255),
-                rgb(128, 190, 255),
+                rgb(120, 174, 242),
                 rgb(64, 156, 255),
                 rgb(10, 132, 255),
-                rgb(0, 112, 232),
-                rgb(0, 92, 196),
+                rgb(52, 96, 172),
+                rgb(43, 80, 146),
                 rgb(0, 66, 140),
                 rgb(0, 44, 92),
                 rgb(0, 28, 58),
@@ -380,20 +380,20 @@ impl KairoColors {
                 rose: rgb(54, 26, 28),
             },
             range_track: rgb(51, 51, 56),
-            text_primary: rgb(244, 244, 245),
+            text_primary: rgb(212, 216, 223),
             fg: [
                 rgb(250, 250, 250),
                 rgb(228, 228, 231),
-                rgb(212, 212, 216),
-                rgb(161, 161, 170),
+                rgb(191, 197, 207),
+                rgb(149, 156, 168),
                 rgb(137, 137, 146),
             ],
             neutral: [
                 rgb(250, 250, 250),
                 rgb(244, 244, 245),
                 rgb(228, 228, 231),
-                rgb(212, 212, 216),
-                rgb(161, 161, 170),
+                rgb(191, 197, 207),
+                rgb(149, 156, 168),
                 rgb(113, 113, 122),
                 rgb(82, 82, 91),
                 rgb(63, 63, 70),
@@ -401,7 +401,7 @@ impl KairoColors {
                 rgb(24, 24, 27),
                 rgb(9, 9, 11),
             ],
-            glass: rgb(30, 30, 33),
+            glass: rgb(35, 38, 45),
             stone: rgb(0x37, 0x41, 0x51),
             destructive: rgb(0xef, 0x44, 0x44),
             // Tailwind red-400 and rose-300; dark mode keeps the stock steps.
@@ -607,7 +607,9 @@ impl KairoColors {
     /// The line inside a `.pref-group` on a normal (`surface-secondary`)
     /// group. `.pref-group-dim` drops it a step.
     pub fn pref_line(&self, dim: bool) -> Hsla {
-        if dim {
+        if self.appearance.is_dark() {
+            self.surface_border
+        } else if dim {
             self.surface_tertiary
         } else {
             self.surface_elevated
@@ -780,6 +782,10 @@ pub mod metrics {
     pub fn traffic_light_corner() -> Pixels {
         px(68.)
     }
+    /// The title line of a modal: breadcrumb or title, then its actions.
+    pub fn modal_header_height() -> Pixels {
+        px(46.)
+    }
     /// One macOS traffic light.
     pub fn traffic_light() -> Pixels {
         px(12.)
@@ -846,6 +852,36 @@ mod tests {
         };
         let (x, y) = (lum(a), lum(b));
         (x.max(y) + 0.05) / (x.min(y) + 0.05)
+    }
+
+    #[test]
+    fn dark_surfaces_that_touch_stay_distinct() {
+        let k = KairoColors::dark();
+        for (name, a, b) in [
+            ("rail and panel", k.surface_rail, k.surface_secondary),
+            ("rail and page", k.surface_rail, k.surface),
+            ("page and group", k.surface, k.surface_secondary),
+            ("group and field", k.surface_secondary, k.surface_tertiary),
+            (
+                "field and selection",
+                k.surface_tertiary,
+                k.surface_elevated,
+            ),
+            ("group and line", k.surface_secondary, k.surface_line),
+        ] {
+            let ratio = contrast(a, b);
+            assert!(ratio >= 1.09, "{name}: {ratio}");
+        }
+    }
+
+    #[test]
+    fn dark_settings_text_and_actions_stay_readable() {
+        let k = KairoColors::dark();
+        for surface in [k.surface, k.surface_secondary] {
+            assert!(contrast(k.text_primary, surface) >= 7.0);
+            assert!(contrast(k.text(TextStep::T500), surface) >= 4.5);
+        }
+        assert!(contrast(k.on_accent, k.control_accent) >= 4.5);
     }
 
     #[test]

@@ -24,8 +24,10 @@ use gpui_kit::{
     px,
 };
 use kairo_ui_kit::brand::{KairoMark, MarkSize};
+use kairo_ui_kit::components::ModalLayout;
 use kairo_ui_kit::components::PopoverTriggerExt;
-use kairo_ui_kit::components::{Frost, FrostedPanel, RailItem};
+use kairo_ui_kit::components::RailItem;
+use kairo_ui_kit::components::modal::OverlaySurface;
 use kairo_ui_kit::tokens::{Hue, TextStep, metrics, radius, text};
 use kairo_ui_kit::{KairoIcon, KairoThemeExt};
 use std::time::Instant;
@@ -676,14 +678,9 @@ impl Shell {
                         AccountPage::Menu => None,
                         AccountPage::Feedback => Some(this.feedback_content(window, cx)),
                         AccountPage::Audio => this.audio.clone().map(|(view, _)| {
-                            let k = *cx.kairo();
                             div()
-                                .rounded(radius::xl())
+                                .popup_surface(cx)
                                 .overflow_hidden()
-                                .bg(k.surface_secondary)
-                                .border_1()
-                                .border_color(k.ink(0.14))
-                                .shadow_2xl()
                                 .child(view)
                                 .into_any_element()
                         }),
@@ -868,11 +865,7 @@ impl Shell {
         v_flex()
             .w(px(272.))
             .p_1p5()
-            .rounded(radius::xl())
-            .bg(k.surface_secondary)
-            .border_1()
-            .border_color(k.ink(0.14))
-            .shadow_2xl()
+            .popup_surface(cx)
             // Who is signed in; opens the Account pane.
             .child(
                 h_flex()
@@ -1043,11 +1036,7 @@ impl Shell {
                 let menu = v_flex()
                     .w(px(264.))
                     .p_1p5()
-                    .rounded(radius::xl())
-                    .bg(k.surface_secondary)
-                    .border_1()
-                    .border_color(k.ink(0.14))
-                    .shadow_2xl()
+                    .popup_surface(cx)
                     .child(
                         div()
                             .px_2p5()
@@ -1354,16 +1343,7 @@ impl Shell {
     fn feedback_content(&mut self, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let k = *cx.kairo();
         let account = &self.state.account;
-        let panel = || {
-            v_flex()
-                .w(px(340.))
-                .rounded(radius::xl())
-                .overflow_hidden()
-                .bg(k.surface_secondary)
-                .border_1()
-                .border_color(k.ink(0.14))
-                .shadow_2xl()
-        };
+        let panel = || v_flex().w(px(340.)).popup_surface(cx).overflow_hidden();
         if self.feedback_phase == FeedbackPhase::Sent {
             let reply = account
                 .email
@@ -1816,21 +1796,11 @@ impl Shell {
                         .role(Role::Dialog)
                         .aria_label(overlay.title())
                         .w(gpui_kit::rems(30.))
-                        .rounded(radius::xl2())
+                        .dialog_surface(cx)
                         .overflow_hidden()
-                        .bg(k.surface)
                         .cursor_pointer()
                         .on_click(|_, _, cx| cx.stop_propagation())
-                        .child(
-                            FrostedPanel::new(Frost::Panel).rounded(false).child(
-                                h_flex()
-                                    .h_10()
-                                    .px_4()
-                                    .text_size(text::SM.size)
-                                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                    .child(overlay.title()),
-                            ),
-                        )
+                        .child(div().modal_header(overlay.title(), cx))
                         .child(
                             v_flex()
                                 .gap_4()
@@ -1879,8 +1849,7 @@ impl Shell {
                     .left_4()
                     .max_w_112()
                     .gap_2()
-                    .rounded(radius::lg())
-                    .bg(k.surface_elevated)
+                    .popup_surface(cx)
                     .px_3p5()
                     .py_3()
                     .occlude()
@@ -1917,7 +1886,7 @@ impl Shell {
                             .text_color(k.text(TextStep::T300))
                             .child(note.clone())
                     }))
-                    .into_any_element(),
+                    .reveal_popup("migration-notes-in", cx),
             );
         }
         let live = self.state.is_live();
@@ -1934,8 +1903,7 @@ impl Shell {
                     .max_w_96()
                     .items_start()
                     .gap_3()
-                    .rounded(radius::lg())
-                    .bg(k.surface_elevated)
+                    .popup_surface(cx)
                     .px_3p5()
                     .py_3()
                     .child(
@@ -1988,7 +1956,7 @@ impl Shell {
                                     ),
                             ),
                     )
-                    .into_any_element(),
+                    .reveal_popup("update-toast-in", cx),
             );
         }
         let account = &self.state.account;
@@ -2009,8 +1977,7 @@ impl Shell {
                     .max_w_96()
                     .items_start()
                     .gap_3()
-                    .rounded(radius::lg())
-                    .bg(k.surface_elevated)
+                    .popup_surface(cx)
                     .px_3p5()
                     .py_3()
                     .child(
@@ -2038,7 +2005,7 @@ impl Shell {
                                 cx.notify();
                             })),
                     )
-                    .into_any_element(),
+                    .reveal_popup("keychain-notice-in", cx),
             );
         }
         notices
@@ -2118,9 +2085,8 @@ impl Shell {
                         .w_full()
                         .max_w(gpui_kit::rems(40.))
                         .max_h(gpui_kit::relative(0.9))
-                        .rounded(radius::xl2())
+                        .dialog_surface(cx)
                         .overflow_hidden()
-                        .bg(k.glass)
                         .cursor_pointer()
                         .on_click(|_, _, cx| cx.stop_propagation())
                         .child(
@@ -2241,9 +2207,9 @@ impl Shell {
                 .items_center()
                 .justify_center()
                 .p_4()
-                .bg(gpui_kit::black().opacity(0.35))
+                .bg(k.scrim())
                 .occlude()
-                .child(kairo_ui_kit::motion::pop_in(
+                .child(
                     v_flex()
                         .id("quit-confirmation")
                         .test_support()
@@ -2253,11 +2219,7 @@ impl Shell {
                         .max_w(gpui_kit::rems(28.))
                         .p_6()
                         .gap_5()
-                        .rounded(radius::xl2())
-                        .bg(k.surface_secondary)
-                        .border_1()
-                        .border_color(k.ink(0.12))
-                        .shadow_2xl()
+                        .dialog_surface(cx)
                         .on_key_down(cx.listener(|this, event: &gpui_kit::KeyDownEvent, _, cx| {
                             if event.keystroke.key == "escape" {
                                 cx.stop_propagation();
@@ -2340,10 +2302,7 @@ impl Shell {
                                 ),
                         )
                         .focus_trap("quit-confirmation", self.quit_focus.handle()),
-                    "quit-dialog-in",
-                    kairo_ui_kit::motion::From::Below,
-                    cx,
-                )),
+                ),
             "quit-enter",
             cx,
         ))
@@ -2414,13 +2373,7 @@ fn synced_label(at_ms: u64) -> String {
 /// The surface of a header popover drawn by the shell, so it can animate
 /// as one piece: the same as the rail's menus.
 fn header_popover_surface(cx: &App) -> gpui_kit::Div {
-    let k = *cx.kairo();
-    div()
-        .rounded(radius::xl())
-        .bg(k.surface_secondary)
-        .border_1()
-        .border_color(k.ink(0.14))
-        .shadow_2xl()
+    div().popup_surface(cx)
 }
 
 /// What a row in the account menu does when clicked.

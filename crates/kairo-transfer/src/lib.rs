@@ -9,6 +9,7 @@
 //! normalises on every read as the TypeScript does.
 
 mod cleanup;
+mod hymnal;
 mod libraries;
 mod open_queue;
 mod passages;
@@ -17,6 +18,7 @@ mod song_usage;
 mod transfer;
 
 pub use cleanup::{delete_song, remove_document_from_libraries};
+pub use hymnal::add_hymnal;
 pub use libraries::LibrariesService;
 pub use open_queue::{KairoOpenQueue, KairoOpened, kairo_paths_in};
 pub use passages::PassagesService;

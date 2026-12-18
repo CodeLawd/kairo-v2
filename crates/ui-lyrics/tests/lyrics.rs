@@ -489,6 +489,11 @@ fn a_new_song_arrives_from_the_core_and_newer_copies_win(cx: &mut TestAppContext
             "Doxology"
         ]
     );
+    // "All songs" counts it too, though no library changed.
+    let all = opened
+        .page
+        .read_with(cx, |p, cx| p.library().read(cx).default_count());
+    assert_eq!(all, 4);
 }
 
 // ─── Search ─────────────────────────────────────────────────────────────────
@@ -527,6 +532,31 @@ fn the_filter_matches_locally_then_adds_full_text_hits(cx: &mut TestAppContext) 
     query(cx, &opened, "x");
     after_debounce(cx, &opened);
     assert_eq!(core.count(|c| matches!(c, LyricsCall::Search(_))), 1);
+}
+
+#[gpui_kit::test]
+fn search_results_fill_the_list_from_the_top(cx: &mut TestAppContext) {
+    let opened = open(cx, Core::new(many(100)));
+    let drawn = |cx: &mut TestAppContext| {
+        (0..100)
+            .filter(|&i| exists(cx, &opened, &ids::song(i)))
+            .count()
+    };
+    let all = drawn(cx);
+    act(cx, &opened, |m, cx| m.select_song("s00098".into(), cx));
+    focus_list(cx, &opened);
+    press(cx, &opened, "down");
+    draw(cx, &opened);
+    assert!(!exists(cx, &opened, &ids::song(0)), "scrolled to the end");
+    query(cx, &opened, "song");
+    draw(cx, &opened);
+    assert!(
+        exists(cx, &opened, &ids::song(0)),
+        "a search starts at the top"
+    );
+    // Only the "Search online for more" line takes room from the songs.
+    assert!(drawn(cx) + 2 >= all, "{} of {all} rows", drawn(cx));
+    assert!(exists(cx, &opened, ids::SEARCH_ONLINE));
 }
 
 #[gpui_kit::test]
@@ -1756,4 +1786,96 @@ fn quick_edit_keeps_typed_text(cx: &mut TestAppContext) {
         "{:?}",
         last.sections[0].lines
     );
+}
+
+#[gpui_kit::test]
+fn the_hymnal_offer_adds_the_book_and_opens_its_library(cx: &mut TestAppContext) {
+    let offered = || LyricsSnapshot {
+        offer_hymnal: true,
+        ..base()
+    };
+    let core = Core::new(offered());
+    core.script(|call| {
+        matches!(call, LyricsCall::AddHymnal).then(|| {
+            Ok(LyricsAnswer::Hymnal {
+                songs: vec![song("sankey-0001", "All people that on earth", "", 4.0)],
+                libraries: LibraryState {
+                    libraries: vec![library("h", "Sacred Songs and Solos")],
+                    assignments: [("sankey-0001".to_string(), "h".to_string())].into(),
+                    extra: Default::default(),
+                },
+                library_id: "h".into(),
+            })
+        })
+    });
+    let o = open(cx, core.clone());
+    click(cx, &o, ids::HYMNAL_ADD);
+    assert!(!exists(cx, &o, ids::HYMNAL));
+    o.model.read_with(cx, |m, _| {
+        assert_eq!(m.active_library(), "h");
+        assert_eq!(m.shown().len(), 1);
+        assert_eq!(m.songs().len(), 4, "the songs already there stay");
+    });
+
+    // A failure keeps the offer and says why.
+    let core = Core::new(offered());
+    core.script(|call| {
+        matches!(call, LyricsCall::AddHymnal)
+            .then(|| Err("Delete a library before creating another.".into()))
+    });
+    let o = open(cx, core.clone());
+    click(cx, &o, ids::HYMNAL_ADD);
+    assert!(exists(cx, &o, ids::HYMNAL) && exists(cx, &o, ids::RAIL_ERROR));
+
+    // Dismissing the row hides it and is remembered.
+    click(cx, &o, ids::HYMNAL_DISMISS);
+    assert!(!exists(cx, &o, ids::HYMNAL));
+    assert_eq!(core.count(|c| matches!(c, LyricsCall::DismissHymnal)), 1);
+}
+
+#[gpui_kit::test]
+fn the_hymnal_greets_once_and_skipping_leaves_the_sidebar_offer(cx: &mut TestAppContext) {
+    let greeting = || LyricsSnapshot {
+        offer_hymnal: true,
+        greet_hymnal: true,
+        ..base()
+    };
+    let core = Core::new(greeting());
+    let o = open(cx, core.clone());
+    assert!(
+        !exists(cx, &o, ids::HYMNAL_INTRO),
+        "not before the app says"
+    );
+    act(cx, &o, |m, cx| m.greet_with_hymnal(cx));
+    act(cx, &o, |m, cx| m.cover_hymnal(true, cx));
+    assert!(!exists(cx, &o, ids::HYMNAL_INTRO), "under the app's layers");
+    act(cx, &o, |m, cx| m.cover_hymnal(false, cx));
+    assert!(exists(cx, &o, ids::HYMNAL_INTRO));
+    press(cx, &o, "escape");
+    assert!(!exists(cx, &o, ids::HYMNAL_INTRO) && exists(cx, &o, ids::HYMNAL));
+    assert_eq!(core.count(|c| matches!(c, LyricsCall::SkipHymnal)), 1);
+    act(cx, &o, |m, cx| m.greet_with_hymnal(cx));
+    assert!(!exists(cx, &o, ids::HYMNAL_INTRO), "it greets once");
+
+    // A failure stays in the dialog, so it can be tried again.
+    let core = Core::new(greeting());
+    core.script(|call| matches!(call, LyricsCall::AddHymnal).then(|| Err("Disk full.".into())));
+    let o = open(cx, core);
+    act(cx, &o, |m, cx| m.greet_with_hymnal(cx));
+    click(cx, &o, ids::HYMNAL_INTRO_ADD);
+    assert!(exists(cx, &o, ids::HYMNAL_INTRO));
+    click(cx, &o, ids::HYMNAL_INTRO_SKIP);
+    assert!(!exists(cx, &o, ids::HYMNAL_INTRO));
+
+    // Hymns already in the library: nothing to offer.
+    let mut held = greeting();
+    held.songs.push(song(
+        "h",
+        "Amazing grace",
+        "Sacred Songs and Solos 894",
+        1.0,
+    ));
+    let o = open(cx, Core::new(held));
+    act(cx, &o, |m, cx| m.greet_with_hymnal(cx));
+    assert!(!exists(cx, &o, ids::HYMNAL_INTRO) && !exists(cx, &o, ids::HYMNAL));
 }

@@ -3,6 +3,7 @@
 //! queue (`Operator.tsx`, the rail's `search`).
 
 use kairo_ui_kit::ControlSize;
+use kairo_ui_kit::components::modal::OverlaySurface;
 use std::time::Duration;
 
 use gpui_kit::base::TestSupportExt;
@@ -390,11 +391,7 @@ impl Render for QueueSearch {
                 .left_0()
                 .right_0()
                 .top(px(44.))
-                .rounded_lg()
-                .border_1()
-                .border_color(k.surface_border)
-                .bg(k.surface_elevated)
-                .shadow_2xl()
+                .popup_surface(cx)
                 .overflow_hidden()
                 .occlude()
         };
@@ -439,7 +436,8 @@ impl Render for QueueSearch {
                                         .child(c.book),
                                 )
                                 .child(div().text_color(k.text(TextStep::T500)).child(c.value))
-                        })),
+                        }))
+                        .reveal_popup("queue-books-in", cx),
                 )
                 .with_priority(1),
             );
@@ -537,7 +535,8 @@ impl Render for QueueSearch {
                         ),
                 );
             }
-            root = root.child(deferred(list).with_priority(1));
+            root = root
+                .child(deferred(list.reveal_popup("queue-suggestions-in", cx)).with_priority(1));
         }
         if let Some(error) = self.error.as_ref().filter(|_| !choosing_book) {
             root = root.child(
@@ -926,7 +925,7 @@ impl QueuePanel {
                 .px_2p5()
                 .py_2()
                 .when(live, |s| s.bg(k.tints.live))
-                .when(!live, |s| s.hover(|s| s.bg(k.surface_rail)))
+                .when(!live, |s| s.hover(|s| s.bg(k.surface_secondary)))
                 .child(content)
                 .child(
                     div()

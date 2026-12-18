@@ -10,6 +10,7 @@ use gpui_kit::{
     Render, Role, SharedString, StatefulInteractiveElement, Styled, Subscription, Window, div, px,
     size,
 };
+use kairo_ui_kit::components::ModalLayout;
 use kairo_ui_kit::components::modal::{MovableDialog, MovableDialogEvent};
 use kairo_ui_kit::tokens::{TextStep, text};
 use kairo_ui_kit::{KairoIcon, KairoThemeExt};
@@ -86,47 +87,36 @@ impl Render for ActivationDialog {
         let handle = self
             .frame
             .update(cx, |frame, cx| frame.drag_handle("activation-drag", cx));
+        let close = div()
+            .id(ids::CLOSE)
+            .test_support()
+            .role(Role::Button)
+            .aria_label("Close")
+            .size_7()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .rounded_md()
+            .cursor_pointer()
+            .text_color(k.text(TextStep::T400))
+            .hover(move |s| s.bg(k.ink(0.1)).text_color(k.text_primary))
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(DismissActivation)))
+            .child(gpui_kit::component::Icon::new(KairoIcon::X).size(px(14.)));
         let content = v_flex()
-            .relative()
             .size_full()
-            .p_6()
+            .child(handle.modal_header(self.title.clone(), cx).child(close))
             .child(
-                handle.pr_8().child(
-                    div()
-                        .mb_2()
-                        .text_size(px(17.))
-                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                        .text_color(k.text_primary)
-                        .child(self.title.clone()),
-                ),
-            )
-            .child(
-                div()
-                    .mb(px(20.))
-                    .text_size(text::SM.size)
-                    .text_color(k.text(TextStep::T400))
-                    .child(self.description.clone()),
-            )
-            .child(self.panel.clone())
-            .child(
-                div()
-                    .id(ids::CLOSE)
-                    .test_support()
-                    .role(Role::Button)
-                    .aria_label("Close")
-                    .absolute()
-                    .right_3()
-                    .top_3()
-                    .size_7()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded_md()
-                    .cursor_pointer()
-                    .text_color(k.text(TextStep::T400))
-                    .hover(move |s| s.bg(k.white.opacity(0.1)).text_color(k.text_primary))
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(DismissActivation)))
-                    .child(gpui_kit::component::Icon::new(KairoIcon::X).size(px(14.))),
+                v_flex()
+                    .p_5()
+                    .gap_4()
+                    .child(
+                        div()
+                            .text_size(text::XS.size)
+                            .text_color(k.text(TextStep::T400))
+                            .child(self.description.clone()),
+                    )
+                    .child(self.panel.clone()),
             );
         self.frame
             .update(cx, |frame, cx| frame.frame(content, window, cx))

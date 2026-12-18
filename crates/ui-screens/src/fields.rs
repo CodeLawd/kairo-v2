@@ -15,7 +15,7 @@ use kairo_domain::{overlay::*, program::StageDisplayConfig};
 use kairo_ui_kit::components::PopoverTriggerExt;
 use kairo_ui_kit::{
     KairoIcon, KairoThemeExt,
-    components::{NumberField, NumberFieldChanged, NumberModel},
+    components::{NumberField, NumberFieldChanged, NumberModel, PrefGroup, pref_group},
     tokens::{TextStep, radius, text},
 };
 use serde_json::{Value, json};
@@ -41,21 +41,19 @@ pub(crate) fn toggle(
         .on_change(move |v, w, cx| change(*v, w, cx))
         .into_any_element()
 }
-fn field(label: &str, control: impl IntoElement) -> AnyElement {
+fn row(label: &str, control: impl IntoElement, cx: &App) -> AnyElement {
+    pref_group::row(label, None::<&str>, control, cx)
+}
+/// One untitled group of rows, with its notes below it.
+fn rows_and_notes(rows: Vec<AnyElement>, notes: Vec<String>, cx: &App) -> AnyElement {
     v_flex()
         .gap_2()
-        .child(div().text_size(text::SM.size).child(label.to_owned()))
-        .child(control)
-        .into_any_element()
-}
-fn row(label: &str, control: impl IntoElement) -> AnyElement {
-    h_flex()
-        .items_center()
-        .justify_between()
-        .gap_4()
-        .py_1p5()
-        .child(div().text_size(text::SM.size).child(label.to_owned()))
-        .child(control)
+        .when(!rows.is_empty(), |d| d.child(PrefGroup::new().rows(rows)))
+        .children(
+            notes
+                .into_iter()
+                .map(|note| div().px_0p5().child(muted(note, cx))),
+        )
         .into_any_element()
 }
 
@@ -92,15 +90,12 @@ fn choices(
         .unwrap_or_else(|| value.to_owned());
     let change = std::rc::Rc::new(change);
     let value = value.to_owned();
-    // A select (`input`): full width, the choice on the left, a caret on the right.
-    // Electron's `.input` select: filled, 36 px tall, 12 px a side.
+    // A value at the end of its row: the choice, then a caret.
     Button::new(id)
         .cursor_pointer()
-        .secondary()
-        .with_size(gpui_kit::component::Size::Medium)
-        .h(px(36.))
-        .px(px(12.))
-        .w_full()
+        .ghost()
+        .small()
+        .max_w(px(320.))
         .dropdown_caret(true)
         .label(current)
         .accessibility_label(label.to_owned())
@@ -313,43 +308,54 @@ impl ScreensWindow {
             }
         });
         let e = cx.entity();
-        let hint = resolved.is_some_and(|d| d.hosts_main_window);
-        v_flex()
-            .gap_2()
-            .child(choices(
-                "screens-output",
-                "Output",
-                &value,
-                options,
-                move |value, w, cx| {
-                    e.update(cx, |t, cx| {
-                        let s = t.snapshot.as_ref().unwrap();
-                        if let Some(port) = value
-                            .strip_prefix("card:")
-                            .and_then(|id| s.devices.ports.iter().find(|p| p.id == id))
-                            .cloned()
-                        {
-                            let next_id = crate::window::new_id("device");
-                            let id = t.selected.clone().unwrap();
-                            t.selected = Some(next_id.clone());
-                            t.tab = "hardware".into();
-                            t.clear_fields();
-                            t.edit(Edit::MoveToCard { id, next_id, port }, w, cx);
-                        } else {
-                            let display = s
-                                .displays
-                                .iter()
-                                .find(|d| d.id.to_string() == value)
-                                .cloned();
-                            t.bind(display, w, cx);
-                        }
-                    })
-                },
-            ))
-            .when(hint, |d| {
-                d.child(muted("Opens as a window — Kairo’s controls are here.", cx))
-            })
-            .into_any_element()
+        choices(
+            "screens-output",
+            "Output",
+            &value,
+            options,
+            move |value, w, cx| {
+                e.update(cx, |t, cx| {
+                    let s = t.snapshot.as_ref().unwrap();
+                    if let Some(port) = value
+                        .strip_prefix("card:")
+                        .and_then(|id| s.devices.ports.iter().find(|p| p.id == id))
+                        .cloned()
+                    {
+                        let next_id = crate::window::new_id("device");
+                        let id = t.selected.clone().unwrap();
+                        t.selected = Some(next_id.clone());
+                        t.tab = "hardware".into();
+                        t.clear_fields();
+                        t.edit(Edit::MoveToCard { id, next_id, port }, w, cx);
+                    } else {
+                        let display = s
+                            .displays
+                            .iter()
+                            .find(|d| d.id.to_string() == value)
+                            .cloned();
+                        t.bind(display, w, cx);
+                    }
+                })
+            },
+        )
+    }
+    /// The row for the display a screen is on, saying when it opens as a window.
+    fn display_row(
+        &self,
+        id: Option<f64>,
+        label: &str,
+        size: &Option<kairo_domain::overlay::Size>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let s = self.snapshot.as_ref().unwrap();
+        let on_main = resolve_display(&model::binding(id, label, size), &s.displays, &[])
+            .is_some_and(|d| d.hosts_main_window);
+        pref_group::row(
+            "Output",
+            on_main.then_some("Opens as a window — Kairo’s controls are here."),
+            self.display_picker(id, label, size, cx),
+            cx,
+        )
     }
     pub(crate) fn output_fields(
         &mut self,
@@ -361,34 +367,19 @@ impl ScreensWindow {
         let mut body = v_flex().gap_4();
         match tab {
             "display" => {
-                // Electron's grid: Output | Fit, then Content in the left column.
-                let half = |el: AnyElement| div().flex_1().min_w_0().child(el);
-                let output = field(
-                    "Output",
-                    self.display_picker(o.display_id, &o.display_label, &o.display_size, cx),
-                );
-                let fit = (o.source != OutputSource::Playlist).then(|| self.fit(o, window, cx));
-                body = body
-                    .child(
-                        h_flex()
-                            .gap_4()
-                            .items_start()
-                            .child(half(output))
-                            .child(half(fit.unwrap_or_else(|| div().into_any_element()))),
-                    )
-                    .child(
-                        h_flex()
-                            .gap_4()
-                            .items_start()
-                            .child(half(self.source(o, window, cx)))
-                            .child(half(div().into_any_element())),
-                    );
-                if o.kind == OverlayOutputKind::Screen {
-                    body = body.child(muted(
-                        "To show the Prompter here, open Prompter and choose this screen. Its usual content returns when you take the Prompter off.",
-                        cx,
-                    ));
+                let mut rows =
+                    vec![self.display_row(o.display_id, &o.display_label, &o.display_size, cx)];
+                let mut notes = Vec::new();
+                if o.source != OutputSource::Playlist {
+                    rows.extend(self.fit(o, window, cx));
                 }
+                self.source(o, &mut rows, &mut notes, window, cx);
+                if o.kind == OverlayOutputKind::Screen {
+                    notes.push(
+                        "To show the Prompter here, open Prompter and choose this screen. Its usual content returns when you take the Prompter off.".into(),
+                    );
+                }
+                body = body.child(rows_and_notes(rows, notes, cx));
             }
             "hardware" => body = body.child(self.hardware(o, window, cx)),
             "look" => {
@@ -416,6 +407,7 @@ impl ScreensWindow {
             }
             "theme" => {
                 body = body.child(self.theme_preview(o, cx));
+                let mut rows = Vec::new();
                 for (kind, label) in [
                     (OverlayContentKind::Scripture, "Scripture"),
                     (OverlayContentKind::Lyrics, "Lyrics"),
@@ -451,7 +443,7 @@ impl ScreensWindow {
                         options.push(Choice::new(t.id.clone(), t.name.clone()));
                     }
                     let id = o.id.clone();
-                    body = body.child(field(
+                    rows.push(row(
                         label,
                         self.choice(
                             &format!("screens-theme-{}", kind.as_str()),
@@ -465,14 +457,19 @@ impl ScreensWindow {
                             },
                             cx,
                         ),
+                        cx,
                     ));
                 }
-                body = body.child(muted("Design themes on the Theme page.", cx));
+                body = body.child(rows_and_notes(
+                    rows,
+                    vec!["Design themes on the Theme page.".into()],
+                    cx,
+                ));
             }
             "sound" => {
                 let s = self.snapshot.as_ref().unwrap();
                 let e = cx.entity();
-                body = body.child(row(
+                let sound = row(
                     "Send program sound with every NDI feed",
                     toggle(
                         "screens-ndi-audio",
@@ -485,10 +482,14 @@ impl ScreensWindow {
                             })
                         },
                     ),
-                ));
-                if !s.ndi_audio {
-                    body=body.child(muted("This machine’s NDI library can only send video. Sound needs the NDI 6 runtime Kairo ships for your platform.",cx));
-                }
+                    cx,
+                );
+                let notes = if s.ndi_audio {
+                    Vec::new()
+                } else {
+                    vec!["This machine’s NDI library can only send video. Sound needs the NDI 6 runtime Kairo ships for your platform.".into()]
+                };
+                body = body.child(rows_and_notes(vec![sound], notes, cx));
             }
             _ => {}
         }
@@ -499,7 +500,7 @@ impl ScreensWindow {
         o: &OverlayOutput,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> Vec<AnyElement> {
         let options = OUTPUT_ASPECTS
             .iter()
             .map(|o| {
@@ -522,45 +523,43 @@ impl ScreensWindow {
                 })
             },
         );
-        let mut body = v_flex().gap_2().child(
-            h_flex()
-                .items_end()
-                .gap_2()
-                .child(div().flex_1().min_w_0().child(field("Fit", fit)))
-                .child(
-                    Button::new("screens-frame")
-                        .cursor_pointer()
-                        .secondary()
-                        .with_size(gpui_kit::component::Size::Medium)
-                        .size(px(36.))
-                        .icon(KairoIcon::MonitorPlay)
-                        .accessibility_label("Show the frame on this display")
-                        .disabled(o.display_id.is_none() || self.busy)
-                        .on_click({
-                            let o = o.clone();
-                            cx.listener(move |t, _, _, cx| {
-                                if let Some(display_id) = o.display_id {
-                                    t.run(
-                                        Command::Frame(TestPatternInput {
-                                            display_id,
-                                            name: o.name.clone(),
-                                            aspect: o.aspect,
-                                            custom_aspect: o.custom_aspect.clone(),
-                                        }),
-                                        cx,
-                                    )
-                                }
-                            })
-                        }),
-                ),
-        );
+        let mut rows = vec![pref_group::row(
+            "Fit",
+            fit_hint(o),
+            h_flex().items_center().gap_1().child(fit).child(
+                Button::new("screens-frame")
+                    .cursor_pointer()
+                    .ghost()
+                    .small()
+                    .icon(KairoIcon::MonitorPlay)
+                    .accessibility_label("Show the frame on this display")
+                    .disabled(o.display_id.is_none() || self.busy)
+                    .on_click({
+                        let o = o.clone();
+                        cx.listener(move |t, _, _, cx| {
+                            if let Some(display_id) = o.display_id {
+                                t.run(
+                                    Command::Frame(TestPatternInput {
+                                        display_id,
+                                        name: o.name.clone(),
+                                        aspect: o.aspect,
+                                        custom_aspect: o.custom_aspect.clone(),
+                                    }),
+                                    cx,
+                                )
+                            }
+                        })
+                    }),
+            ),
+            cx,
+        )];
         if o.aspect == OutputAspect::Custom {
             for (key, label, value) in [
                 ("width", "Ratio width", o.custom_aspect.width),
                 ("height", "Ratio height", o.custom_aspect.height),
             ] {
                 let id = o.id.clone();
-                body = body.child(self.number(
+                let number = self.number(
                     &format!("screens-ratio-{key}"),
                     label,
                     NumberModel::new(value, 1.).min(1.).max(100.),
@@ -570,21 +569,22 @@ impl ScreensWindow {
                     },
                     window,
                     cx,
-                ));
+                );
+                rows.push(div().px(px(14.)).py_2().child(number).into_any_element());
             }
         }
-        if let Some(hint) = fit_hint(o) {
-            body = body.child(muted(hint, cx));
-        }
-        body.into_any_element()
+        rows
     }
+    /// Adds what the screen plays: its content, and its playlist's rows.
     fn source(
         &mut self,
         o: &OverlayOutput,
+        rows: &mut Vec<AnyElement>,
+        notes: &mut Vec<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let mut body = v_flex().gap_4().child(field(
+    ) {
+        rows.push(row(
             "Content",
             self.output_choice(
                 o,
@@ -597,6 +597,7 @@ impl ScreensWindow {
                 ],
                 cx,
             ),
+            cx,
         ));
         if o.source == OutputSource::Playlist {
             let playlists = &self.snapshot.as_ref().unwrap().playlists;
@@ -611,47 +612,45 @@ impl ScreensWindow {
                 ));
             }
             let empty = playlists.is_empty();
-            body = body.child(field(
+            rows.push(row(
                 "Playlist",
                 self.output_choice(o, "playlistId", "Playlist", &o.playlist_id, options, cx),
+                cx,
             ));
             if empty {
-                body = body.child(muted("Make a playlist in the Media dock first.", cx));
+                notes.push("Make a playlist in the Media dock first.".into());
             }
             let id = o.id.clone();
-            body = body
-                .child(self.number(
-                    "screens-slide-sec",
-                    "Image length",
-                    NumberModel::new(o.slide_sec, 1.).min(3.).max(600.),
-                    move |v| Edit::Output {
-                        id: id.clone(),
-                        patch: json!({"slideSec":v}),
-                    },
-                    window,
-                    cx,
-                ))
-                .child(muted("Seconds. Videos play to their end.", cx));
+            let length = self.number(
+                "screens-slide-sec",
+                "Image length",
+                NumberModel::new(o.slide_sec, 1.).min(3.).max(600.),
+                move |v| Edit::Output {
+                    id: id.clone(),
+                    patch: json!({"slideSec":v}),
+                },
+                window,
+                cx,
+            );
+            rows.push(div().px(px(14.)).py_2().child(length).into_any_element());
+            notes.push("Image length is in seconds. Videos play to their end.".into());
         }
-        body.into_any_element()
     }
     fn looks(&self, o: &OverlayOutput, cx: &mut Context<Self>) -> AnyElement {
-        let mut body = v_flex().gap_3();
+        let mut body = v_flex().gap_4();
         let show = serde_json::to_value(&o.show).unwrap();
         for (title, keys) in LOOK_GROUPS {
-            let mut group = v_flex().gap_1();
-            let mut any = false;
+            let mut group = Vec::new();
             for key in *keys {
                 if !model::look_applies(o, key.as_str()) {
                     continue;
                 }
-                any = true;
                 let e = cx.entity();
                 let id = o.id.clone();
                 let key = *key;
                 let label = output_show_label(key);
                 let on = show[key.as_str()].as_bool().unwrap_or(false);
-                group = group.child(row(
+                group.push(row(
                     label,
                     toggle(
                         SharedString::from(format!("screens-look-{}", key.as_str())),
@@ -664,20 +663,15 @@ impl ScreensWindow {
                             })
                         },
                     ),
+                    cx,
                 ));
             }
-            if any {
-                body = body
-                    .child(
-                        div()
-                            .text_size(text::SM.size)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(*title),
-                    )
-                    .child(group);
+            if !group.is_empty() {
+                body = body.child(pref_group::group(Some(title), None, group, cx));
             }
         }
         if o.show.countdown || o.show.clock || o.show.stage_message {
+            let mut rows = Vec::new();
             for (key, label, value, options) in [
                 (
                     "position",
@@ -697,7 +691,7 @@ impl ScreensWindow {
                 ),
             ] {
                 let id = o.id.clone();
-                body = body.child(row(
+                rows.push(row(
                     label,
                     self.choice(
                         &format!("screens-confidence-{key}"),
@@ -710,8 +704,10 @@ impl ScreensWindow {
                         },
                         cx,
                     ),
+                    cx,
                 ));
             }
+            body = body.child(rows_and_notes(rows, Vec::new(), cx));
         }
         body.child(muted(
             "Put the countdown, clock and stage message up from Operator → Timers.",
@@ -725,14 +721,12 @@ impl ScreensWindow {
         tab: &str,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let mut body = v_flex().gap_4();
+        let mut rows = Vec::new();
+        let mut notes = Vec::new();
         if tab == "display" {
-            body = body.child(field(
-                "Output",
-                self.display_picker(s.display_id, &s.display_label, &s.display_size, cx),
-            ));
+            rows.push(self.display_row(s.display_id, &s.display_label, &s.display_size, cx));
             let id = s.id.clone();
-            body = body.child(field(
+            rows.push(row(
                 "Mode",
                 self.choice(
                     "stage-display-mode",
@@ -753,6 +747,7 @@ impl ScreensWindow {
                     },
                     cx,
                 ),
+                cx,
             ));
         } else if s.mode == kairo_domain::program::StageDisplayMode::ConfidenceMonitor {
             for (key, label, on) in [
@@ -762,7 +757,7 @@ impl ScreensWindow {
             ] {
                 let e = cx.entity();
                 let id = s.id.clone();
-                body = body.child(row(
+                rows.push(row(
                     label,
                     toggle(
                         SharedString::from(format!("screens-stage-{key}")),
@@ -782,14 +777,12 @@ impl ScreensWindow {
                             })
                         },
                     ),
+                    cx,
                 ));
             }
-            body = body.child(muted(
-                "The current slide and stage messages always show.",
-                cx,
-            ));
+            notes.push("The current slide and stage messages always show.".into());
         }
-        body.into_any_element()
+        rows_and_notes(rows, notes, cx)
     }
     fn theme_preview(&mut self, o: &OverlayOutput, cx: &mut Context<Self>) -> AnyElement {
         if let Some(sample) = &self.sample {
@@ -953,11 +946,11 @@ impl ScreensWindow {
         let e = cx.entity();
         let id = o.id.clone();
         let ports = snapshot.ports.clone();
-        let output_field = field(
+        let output_field = row(
             "Output",
             h_flex()
-                .gap_2()
-                .child(div().flex_1().min_w_0().child(choices(
+                .gap_1()
+                .child(choices(
                     "screens-port",
                     "Output",
                     &o.device_port_id,
@@ -972,7 +965,7 @@ impl ScreensWindow {
                         });
                         e.update(cx, |t, cx| t.output_patch(id.clone(), patch, w, cx));
                     },
-                )))
+                ))
                 .child(
                     Button::new("screens-refresh").cursor_pointer()
                         .small()
@@ -984,6 +977,7 @@ impl ScreensWindow {
                         .disabled(self.refreshing)
                         .on_click(cx.listener(|t, _, _, cx| t.run(Command::RefreshCards, cx))),
                 ),
+            cx,
         );
         let mode_field = port.map(|port| {
             let mut options = vec![Choice::new("", "Choose a mode")];
@@ -997,9 +991,10 @@ impl ScreensWindow {
                         .disabled(true),
                 );
             }
-            field(
+            row(
                 "Mode",
                 self.output_choice(o, "deviceModeId", "Mode", &o.device_mode_id, options, cx),
+                cx,
             )
         });
         let state = snapshot.outputs.get(&o.id);
@@ -1011,7 +1006,7 @@ impl ScreensWindow {
         let e = cx.entity();
         let id = o.id.clone();
         let busy = self.busy;
-        let pattern_field = field(
+        let pattern_field = row(
             "Test pattern",
             div().when(!ready || busy, |d| d.opacity(0.4)).child(
                 kairo_ui_kit::components::SegmentedControl::new(
@@ -1049,31 +1044,23 @@ impl ScreensWindow {
                     });
                 }),
             ),
+            cx,
         );
-        let half = |el: AnyElement| div().flex_1().min_w_0().child(el);
-        body = body
-            .child(
-                h_flex()
-                    .gap_4()
-                    .items_start()
-                    .child(half(output_field))
-                    .child(half(mode_field.unwrap_or_else(|| div().into_any_element()))),
-            )
-            .child(
-                h_flex()
-                    .gap_4()
-                    .items_start()
-                    .child(half(self.source(o, window, cx)))
-                    .child(half(pattern_field)),
-            );
+        let mut rows = vec![output_field];
+        let mut notes = Vec::new();
+        rows.extend(mode_field);
+        self.source(o, &mut rows, &mut notes, window, cx);
+        rows.push(pattern_field);
         if let Some(port) = port
             && port.supports_key_fill
         {
-            body = body.child(row(
+            rows.push(row(
                 "Key/fill",
                 self.output_toggle(o, "deviceKeyFill", "Key/fill", o.device_key_fill, cx),
+                cx,
             ));
         }
+        body = body.child(rows_and_notes(rows, notes, cx));
         // Only a problem earns a line; a healthy output says nothing.
         if !ready && !driver_explains {
             body = body.child(
@@ -1193,8 +1180,8 @@ impl ScreensWindow {
             ];
             let mut grid = v_flex()
                 .gap_3()
-                .rounded(radius::md())
-                .bg(k.surface)
+                .rounded(radius::xl())
+                .bg(k.surface_secondary)
                 .p_3()
                 .text_size(px(12.));
             for pair in cells.chunks(3) {
@@ -1300,26 +1287,41 @@ impl ScreensWindow {
                 })
             },
         );
-        let mut body=v_flex().gap_4().child(div().text_size(px(18.)).font_weight(FontWeight::SEMIBOLD).child("Looks & transition"))
-            .child(muted("Which layers each screen shows, how slides change, and a check of everything a push depends on.",cx))
-            .child(div().text_size(text::SM.size).font_weight(FontWeight::SEMIBOLD).child("Looks"))
-            .child(div().id("screens-looks-scroll").test_support().overflow_x_scroll().bg(k.surface_secondary).rounded(radius::md()).p_3().child(grid))
-            .child(div().text_size(text::SM.size).font_weight(FontWeight::SEMIBOLD).child("Transition")).child(transition_choice);
-        if transition.kind == kairo_domain::program::TransitionKind::Fade {
-            body = body.child(
-                self.number(
-                    "screens-fade-length",
-                    "Fade length (ms)",
-                    NumberModel::new(transition.duration_ms, 50.)
-                        .min(100.)
-                        .max(2000.),
-                    |v| Edit::Presentation(json!({"transition":{"durationMs":v}})),
-                    window,
-                    cx,
+        let heading = |label: &'static str| div().px_0p5().child(muted(label, cx));
+        let mut transition_rows = vec![row("Transition", transition_choice, cx)];
+        let mut body = v_flex()
+            .gap_5()
+            .child(muted("Which layers each screen shows, how slides change, and a check of everything a push depends on.", cx))
+            .child(
+                v_flex().gap_2().child(heading("Looks")).child(
+                    div()
+                        .id("screens-looks-scroll")
+                        .test_support()
+                        .overflow_x_scroll()
+                        .bg(k.surface_secondary)
+                        .rounded(radius::xl())
+                        .p_3()
+                        .child(grid),
                 ),
             );
+        if transition.kind == kairo_domain::program::TransitionKind::Fade {
+            let length = self.number(
+                "screens-fade-length",
+                "Fade length (ms)",
+                NumberModel::new(transition.duration_ms, 50.)
+                    .min(100.)
+                    .max(2000.),
+                |v| Edit::Presentation(json!({"transition":{"durationMs":v}})),
+                window,
+                cx,
+            );
+            transition_rows.push(div().px(px(14.)).py_2().child(length).into_any_element());
         }
-        body=body.child(muted("Applies to slides, backgrounds, messages, props and the logo. Document page turns are always instant.",cx)).child(div().text_size(text::SM.size).font_weight(FontWeight::SEMIBOLD).child("Setup check"));
+        body = body.child(rows_and_notes(
+            transition_rows,
+            vec!["Applies to slides, backgrounds, messages, props and the logo. Document page turns are always instant.".into()],
+            cx,
+        ));
         let enabled: Vec<_> = snapshot
             .settings
             .overlay
@@ -1357,22 +1359,35 @@ impl ScreensWindow {
             steps.push(("NDI sender running".into(),ready,"The NDI runtime failed to load or the sender could not start — check the logs. Other screens still work.".into()));
         }
         let count = steps.iter().filter(|s| !s.1).count();
-        body = body.child(muted(
-            if count == 0 {
-                "Everything is ready.".into()
-            } else {
-                format!("{count} things to fix.")
-            },
+        let summary = if count == 0 {
+            "Everything is ready.".to_owned()
+        } else {
+            format!("{count} things to fix.")
+        };
+        let checks = steps
+            .into_iter()
+            .map(|(label, ready, hint)| {
+                pref_group::row(
+                    &label,
+                    (!ready).then_some(hint),
+                    div()
+                        .text_color(if ready {
+                            k.success_text
+                        } else {
+                            k.warning_text
+                        })
+                        .text_size(text::LABEL.size)
+                        .child(if ready { "Ready" } else { "To fix" }),
+                    cx,
+                )
+            })
+            .collect();
+        body = body.child(pref_group::group(
+            Some("Setup check"),
+            Some(&summary),
+            checks,
             cx,
         ));
-        for (label, ready, hint) in steps {
-            body = body.child(
-                v_flex()
-                    .gap_1()
-                    .child(format!("{} {label}", if ready { "✓" } else { "○" }))
-                    .when(!ready, |d| d.child(muted(hint, cx))),
-            );
-        }
         body = body.child(
             Button::new("screens-setup-test")
                 .cursor_pointer()
@@ -1386,7 +1401,7 @@ impl ScreensWindow {
             .test_support()
             .size_full()
             .overflow_y_scroll()
-            .p_6()
+            .p_5()
             .child(body)
             .into_any_element()
     }

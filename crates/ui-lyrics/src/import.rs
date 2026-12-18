@@ -6,6 +6,8 @@
 use gpui_kit::FocusHandle;
 use gpui_kit::component::FocusTrapElement;
 use kairo_ui_kit::ControlSize;
+use kairo_ui_kit::components::ModalLayout;
+use kairo_ui_kit::components::modal::OverlaySurface;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
@@ -2096,7 +2098,6 @@ impl ImportDialog {
 impl Render for ImportDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync(window, cx);
-        let k = *cx.kairo();
         let entity = cx.entity();
         let wide = self.tab == Tab::Online || (self.tab == Tab::File && !self.queue.is_empty());
         let body = match self.tab {
@@ -2145,11 +2146,13 @@ impl Render for ImportDialog {
             .items_center()
             .justify_center()
             .p_4()
-            .bg(k.scrim())
+            .child(kairo_ui_kit::motion::backdrop("lyrics-import-scrim", cx))
             .occlude()
-            .on_mouse_down(gpui_kit::MouseButton::Left, move |_, _, cx| backdrop.update(cx, |this, cx| this.close(cx)))
-            .child(
-                kairo_ui_kit::motion::enter(v_flex()
+            .on_mouse_down(gpui_kit::MouseButton::Left, move |_, _, cx| {
+                backdrop.update(cx, |this, cx| this.close(cx))
+            })
+            .child(kairo_ui_kit::motion::enter(
+                v_flex()
                     .id(ids::DIALOG)
                     .test_support()
                     .role(Role::Dialog)
@@ -2158,40 +2161,46 @@ impl Render for ImportDialog {
                     .when(wide, |d| d.h(px(720.)))
                     .max_h(px(860.))
                     .overflow_hidden()
-                    .rounded(radius::xl2())
-                    .bg(k.surface_secondary)
-                    .border_1()
-                    .border_color(k.white.opacity(0.14))
-                    .shadow_2xl()
-                    .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .dialog_surface(cx)
+                    .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| {
+                        cx.stop_propagation()
+                    })
                     .child(
-                        h_flex()
-                            .justify_between()
-                            .px_5()
-                            .py_4()
-                            .child(
-                                v_flex()
-                                    .child(div().text_size(text::BASE.size).font_weight(FontWeight::SEMIBOLD).text_color(k.text_primary).child("Import Song"))
-                                    .child(div().mt_0p5().text_size(text::XS.size).text_color(k.text(TextStep::T400)).child("Upload song files, paste from your clipboard, or search online")),
-                            )
-                            .child(Button::new(ids::CLOSE).cursor_pointer().ghost().small().icon(Icon::new(KairoIcon::X)).accessibility_label("Close").on_click(move |_, _, cx| close.update(cx, |this, cx| this.close(cx)))),
+                        div().modal_header("Import Song", cx).child(
+                            Button::new(ids::CLOSE)
+                                .cursor_pointer()
+                                .ghost()
+                                .small()
+                                .icon(Icon::new(KairoIcon::X))
+                                .accessibility_label("Close")
+                                .on_click(move |_, _, cx| {
+                                    close.update(cx, |this, cx| this.close(cx))
+                                }),
+                        ),
                     )
                     .child(self.render_tabs(cx))
                     .child(body)
                     .child(
-                        h_flex()
-                            .justify_end()
-                            .gap_2p5()
-                            .px_5()
-                            .py_3p5()
-                            .bg(k.surface_header)
-                            .border_t_1()
-                            .border_color(k.panel_border)
-                            .child(Button::new("lyrics-import-cancel").cursor_pointer().label(if self.tab == Tab::Online { "Close" } else { "Cancel" }).on_click(move |_, _, cx| cancel.update(cx, |this, cx| this.close(cx))))
+                        div()
+                            .modal_footer(cx)
+                            .child(
+                                Button::new("lyrics-import-cancel")
+                                    .cursor_pointer()
+                                    .label(if self.tab == Tab::Online {
+                                        "Close"
+                                    } else {
+                                        "Cancel"
+                                    })
+                                    .on_click(move |_, _, cx| {
+                                        cancel.update(cx, |this, cx| this.close(cx))
+                                    }),
+                            )
                             .children(confirm),
                     )
-.focus_trap(ids::DIALOG, &self.modal_focus), "lyrics-import-enter", cx),
-            )
+                    .focus_trap(ids::DIALOG, &self.modal_focus),
+                "lyrics-import-enter",
+                cx,
+            ))
     }
 }
 

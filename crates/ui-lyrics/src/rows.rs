@@ -7,10 +7,13 @@ use std::cmp::Ordering;
 use std::collections::HashMap;
 
 use kairo_domain::collections::{LibraryState, items_in_library};
+use kairo_domain::lyrics::duplicate::unaccented;
 use kairo_domain::lyrics::{
-    LyricsOnlineResult, LyricsProvider, LyricsReview, LyricsSectionType, LyricsSong,
+    HYMNAL_NAME, LyricsOnlineResult, LyricsProvider, LyricsReview, LyricsSectionType, LyricsSong,
     UnverifiedReason,
 };
+use kairo_ui_kit::components::grouped;
+use kairo_ui_kit::components::library_section::DEFAULT_LIBRARY_ID;
 use kairo_ui_kit::tokens::SectionKind;
 
 /// Debounce before the full-text search (`setTimeout(..., 180)`).
@@ -51,10 +54,18 @@ pub enum Sort {
     Artist,
     Recent,
     Added,
+    /// The shipped hymnal's own order.
+    Number,
 }
 
 impl Sort {
-    pub const ALL: [Sort; 4] = [Sort::Title, Sort::Artist, Sort::Recent, Sort::Added];
+    pub const ALL: [Sort; 5] = [
+        Sort::Title,
+        Sort::Artist,
+        Sort::Number,
+        Sort::Recent,
+        Sort::Added,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -62,12 +73,34 @@ impl Sort {
             Sort::Artist => "Artist",
             Sort::Recent => "Last modified",
             Sort::Added => "Date added",
+            Sort::Number => "Hymn number",
         }
     }
 }
 
 fn favorite(song: &LyricsSong) -> bool {
     song.is_favorite == Some(true)
+}
+
+/// A hymn's number in the shipped hymnal, which its artist line carries
+/// ("Sacred Songs and Solos 17").
+pub fn hymn_number(song: &LyricsSong) -> Option<u32> {
+    song.artist
+        .strip_prefix(HYMNAL_NAME)?
+        .strip_prefix(' ')?
+        .parse()
+        .ok()
+}
+
+/// The order a library opens in: a hymnal by number, the rest by title.
+pub fn default_sort(songs: &[LyricsSong], libraries: &LibraryState, library: &str) -> Sort {
+    let held = items_in_library(libraries, songs, library, |s| &s.id);
+    let hymns = held.iter().filter(|s| hymn_number(s).is_some()).count();
+    if library != DEFAULT_LIBRARY_ID && hymns * 2 > held.len() {
+        Sort::Number
+    } else {
+        Sort::Title
+    }
 }
 
 /// `applySort`. Stable, as `Array.prototype.sort` is.
@@ -77,6 +110,13 @@ pub fn sort_songs(songs: &mut [&LyricsSong], sort: Sort) {
         Sort::Artist => songs.sort_by(|a, b| locale_compare(&a.artist, &b.artist)),
         Sort::Recent => songs.sort_by(|a, b| b.updated_at.total_cmp(&a.updated_at)),
         Sort::Added => songs.sort_by(|a, b| b.created_at.total_cmp(&a.created_at)),
+        // Songs without a number follow the hymns, by title.
+        Sort::Number => songs.sort_by(|a, b| {
+            let number = |s: &LyricsSong| hymn_number(s).unwrap_or(u32::MAX);
+            number(a)
+                .cmp(&number(b))
+                .then_with(|| locale_compare(&a.title, &b.title))
+        }),
     }
 }
 
@@ -104,15 +144,20 @@ pub fn filtered_songs(songs: &[LyricsSong], scope: ListScope<'_>) -> Vec<usize> 
     // The library narrows the pool first.
     let mut pool: Vec<&LyricsSong> =
         items_in_library(scope.libraries, songs, scope.active_library, |s| &s.id);
-    let q = scope.query.trim().to_lowercase();
+    let q = scope.query.trim();
+    let needle = searchable(q);
     if !q.is_empty() {
         let mut matched: Vec<&LyricsSong> = pool
             .iter()
             .copied()
             .filter(|s| {
-                s.title.to_lowercase().contains(&q)
-                    || s.artist.to_lowercase().contains(&q)
-                    || s.ccli_number.as_deref().unwrap_or("").contains(&q)
+                let held = searchable(&format!("{} {}", s.title, s.artist));
+                (!needle.is_empty()
+                    && (held.contains(&needle)
+                        || needle
+                            .split(' ')
+                            .all(|word| held.split(' ').any(|h| h.starts_with(word)))))
+                    || s.ccli_number.as_deref().unwrap_or("").contains(q)
             })
             .collect();
         // Full-text hits add lyric-body matches within the pool.
@@ -145,6 +190,21 @@ pub fn filtered_songs(songs: &[LyricsSong], scope: ListScope<'_>) -> Vec<usize> 
         scope.sort
     };
     sort_songs(&mut pool, sort);
+    // The title typed comes before songs that only hold its words.
+    if !needle.is_empty() {
+        pool.sort_by_cached_key(|s| {
+            let title = searchable(&s.title);
+            match title.find(&needle) {
+                Some(0) => 0,
+                Some(_) => 1,
+                None => 2,
+            }
+        });
+    }
+    // "17" means hymn 17, ahead of 117 and 170.
+    if let Ok(number) = q.parse::<u32>() {
+        pool.sort_by_key(|s| hymn_number(s) != Some(number));
+    }
     pool.iter()
         .filter_map(|s| index.get(s.id.as_str()).copied())
         .collect()
@@ -204,7 +264,11 @@ pub fn list_footer(
 
 /// "N song(s)".
 pub fn count_label(count: usize, noun: &str) -> String {
-    format!("{count} {noun}{}", if count == 1 { "" } else { "s" })
+    format!(
+        "{} {noun}{}",
+        grouped(count),
+        if count == 1 { "" } else { "s" }
+    )
 }
 
 /// `providerLabel`.
@@ -310,12 +374,15 @@ pub fn setlist_drop_index(song_ids: &[String], song_id: &str, insert_at: usize) 
 
 // ─── Quick open ─────────────────────────────────────────────────────────────
 
-/// `searchable`: lower case, runs of non-letters and non-digits become one
-/// space, trimmed.
+/// `searchable`: lower case and unaccented, apostrophes dropped, other runs of
+/// non-letters and non-digits become one space, trimmed.
 pub fn searchable(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     let mut gap = false;
-    for c in value.chars().flat_map(char::to_lowercase) {
+    for c in unaccented(value).chars().flat_map(char::to_lowercase) {
+        if matches!(c, '\'' | '\u{2018}' | '\u{2019}') {
+            continue;
+        }
         if c.is_alphanumeric() {
             if gap && !out.is_empty() {
                 out.push(' ');
@@ -530,6 +597,35 @@ mod tests {
     }
 
     #[test]
+    fn a_hymnal_opens_by_number_and_a_number_finds_its_hymn() {
+        let hymn =
+            |n: u32, title: &str| song(&format!("h{n}"), title, &format!("{HYMNAL_NAME} {n}"), 1.0);
+        let songs = vec![
+            hymn(170, "Abide"),
+            hymn(17, "Zion"),
+            hymn(117, "Begin"),
+            song("a", "Amazing Grace", "Newton", 1.0),
+        ];
+        let mut libraries = LibraryState::default();
+        for id in ["h170", "h17", "h117"] {
+            libraries.assignments.insert(id.into(), "book".into());
+        }
+        assert_eq!(default_sort(&songs, &libraries, "book"), Sort::Number);
+        assert_eq!(default_sort(&songs, &libraries, "default"), Sort::Title);
+        assert_eq!(default_sort(&songs, &libraries, "empty"), Sort::Title);
+        let by_number = ListScope {
+            sort: Sort::Number,
+            ..scope(&libraries)
+        };
+        assert_eq!(filtered_songs(&songs, by_number), vec![1, 2, 0, 3]);
+        let typed = ListScope {
+            query: "17",
+            ..scope(&libraries)
+        };
+        assert_eq!(filtered_songs(&songs, typed), vec![1, 0, 2]);
+    }
+
+    #[test]
     fn a_query_matches_metadata_then_adds_fts_hits_in_the_library() {
         let mut songs = vec![
             song("a", "Amazing Grace", "Newton", 1.0),
@@ -565,6 +661,29 @@ mod tests {
         };
         // Only "b" is in library x.
         assert_eq!(filtered_songs(&songs, fts), vec![1]);
+    }
+
+    #[test]
+    fn a_title_is_found_without_its_punctuation_and_comes_first() {
+        let songs = vec![
+            song("a", "All my soul, praise", "", 1.0),
+            song("p", "Praise, my soul, the King of heaven", "Lyte", 2.0),
+            song("z", "Zion", "", 3.0),
+        ];
+        let libraries = LibraryState::default();
+        let find = |query| {
+            filtered_songs(
+                &songs,
+                ListScope {
+                    query,
+                    ..scope(&libraries)
+                },
+            )
+        };
+        assert_eq!(find("praise my soul"), vec![1, 0]);
+        assert_eq!(find("praise my soul the ki"), vec![1]);
+        assert_eq!(find("king praise lyte"), vec![1]);
+        assert!(find("...").is_empty());
     }
 
     #[test]
@@ -619,6 +738,7 @@ mod tests {
             .collect();
         assert_eq!(all, vec![5, 1, 3, 2, 0, 4]);
         assert_eq!(searchable("  Way—Maker!! (Live) "), "way maker live");
+        assert_eq!(searchable("Alápáńlá, God’s King"), "alapanla gods king");
         assert_eq!(quick_count("", 1), "1 song");
         assert_eq!(quick_count("x", 2), "2 matches");
     }

@@ -714,6 +714,31 @@ fn movable_dialog_traps_focus_closes_on_escape_and_restores_focus(cx: &mut TestA
 }
 
 #[gpui_kit::test]
+fn a_slow_first_frame_does_not_skip_the_dialog_entrance(cx: &mut TestAppContext) {
+    setup(cx);
+    let (window, host) = open(cx, |window, cx| {
+        cx.new(|cx| MovableHost {
+            trigger: cx.new(|cx| InputState::new(window, cx)),
+            dialog: None,
+        })
+    });
+    cx.update_window(window, |_, window, cx| {
+        let dialog = cx.new(|cx| {
+            MovableDialog::new("settings", "Settings", size(px(400.), px(300.)), window, cx)
+        });
+        host.update(cx, |host, cx| {
+            host.dialog = Some(dialog.clone());
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert!(!dialog.read(cx).entrance_started());
+        window.render_frame(cx);
+        assert!(dialog.read(cx).entrance_started());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn dragging_the_handle_moves_and_clamps_the_dialog(cx: &mut TestAppContext) {
     setup(cx);
     // Positions are measured, so the dialog must not be mid-entrance.

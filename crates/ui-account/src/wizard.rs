@@ -953,7 +953,7 @@ fn error_line(
 fn welcome_entry<E: Styled>(el: E, ix: usize, progress: f32) -> E {
     let progress = crate::fluid::staged(progress, ix, 5);
     el.relative()
-        .top(px(16. * (1. - progress)))
+        .top(px(kairo_ui_kit::motion::POP_DISTANCE * (1. - progress)))
         .opacity(progress)
 }
 
@@ -1145,7 +1145,7 @@ impl Render for OnboardingWizard {
                             .top(px(if still {
                                 0.
                             } else {
-                                self.dir * 24. * (1. - progress)
+                                self.dir * kairo_ui_kit::motion::POP_DISTANCE * (1. - progress)
                             }))
                             .opacity(progress)
                             .child(body),

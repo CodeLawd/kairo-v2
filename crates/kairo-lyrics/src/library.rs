@@ -563,6 +563,40 @@ impl LyricsService {
             .await?)
     }
 
+    /// Adds the shipped hymnal in one transaction and answers every hymn's id.
+    /// A hymn already in the library keeps the user's edits.
+    pub async fn add_hymnal(&self) -> Result<Vec<String>> {
+        let dir = self.songs_dir();
+        Ok(self
+            .db
+            .write(move |db| {
+                let hymns = crate::hymnal::hymns(now_ms());
+                let tx = db.transaction()?;
+                let mut added = Vec::new();
+                for hymn in &hymns {
+                    if get(&tx, &hymn.id)?.is_none() {
+                        put(&tx, hymn, false)?;
+                        added.push(hymn);
+                    }
+                }
+                tx.commit()?;
+                // Each file waits for the disk, so one at a time takes seconds.
+                let batch = added.len().div_ceil(16).max(1);
+                let dir = &dir;
+                std::thread::scope(|threads| {
+                    for hymns in added.chunks(batch) {
+                        threads.spawn(move || {
+                            for hymn in hymns {
+                                write_song_file(dir, hymn);
+                            }
+                        });
+                    }
+                });
+                Ok(hymns.into_iter().map(|hymn| hymn.id).collect())
+            })
+            .await?)
+    }
+
     pub async fn import_open_lyrics(&self, xml: &str) -> Result<LyricsSong> {
         self.save_import(parse_open_lyrics(xml, now_ms())?).await
     }

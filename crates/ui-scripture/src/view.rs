@@ -7,6 +7,7 @@
 use kairo_ui_kit::ControlSize;
 use kairo_ui_kit::components::PopoverButtonTriggerExt;
 use kairo_ui_kit::components::PopoverTriggerExt;
+use kairo_ui_kit::components::modal::OverlaySurface;
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -157,7 +158,6 @@ pub struct ScriptureWorkspace {
     filter: Entity<InputState>,
     zoom: Entity<ZoomControl>,
     library: Entity<LibrarySection>,
-    library_rows: Vec<LibraryRow>,
     scroll: VirtualListScrollHandle,
     grid_width: Rc<Cell<f32>>,
     lines: Rc<Vec<GridLine>>,
@@ -308,7 +308,6 @@ impl ScriptureWorkspace {
             filter,
             zoom,
             library,
-            library_rows: Vec::new(),
             scroll: VirtualListScrollHandle::new(),
             grid_width: Rc::new(Cell::new(800.0)),
             lines: Rc::new(Vec::new()),
@@ -615,11 +614,8 @@ impl ScriptureWorkspace {
                 m.take_library_to_rename(),
             )
         });
-        if libraries != self.library_rows {
-            self.library_rows = libraries.clone();
-            self.library
-                .update(cx, |l, cx| l.set_libraries(libraries, default_count, cx));
-        }
+        self.library
+            .update(cx, |l, cx| l.set_libraries(libraries, default_count, cx));
         self.library.update(cx, |l, cx| l.set_active(active, cx));
         if let Some(id) = to_rename {
             self.library
@@ -1886,11 +1882,7 @@ impl ScriptureWorkspace {
                 .min_w(px(460.))
                 .max_h(px(360.))
                 .overflow_y_scroll()
-                .rounded(radius::lg())
-                .border_1()
-                .border_color(k.surface_border)
-                .bg(k.surface_elevated)
-                .shadow_lg()
+                .popup_surface(cx)
                 .p_1p5()
                 .on_mouse_down(gpui_kit::MouseButton::Left, |_, window, _| {
                     window.prevent_default()
@@ -2099,7 +2091,8 @@ impl ScriptureWorkspace {
                             .text_color(k.text(TextStep::T500))
                             .child("↵ adds the verse · ⇧↵ adds the whole chapter"),
                     )
-                }),
+                })
+                .reveal_popup("scripture-suggestions-in", cx),
         )
         .with_priority(1)
         .into_any_element()

@@ -13,6 +13,7 @@
 use kairo_ui_kit::ControlSize;
 use kairo_ui_kit::components::PopoverButtonTriggerExt;
 use kairo_ui_kit::components::PopoverTriggerExt;
+use kairo_ui_kit::components::modal::OverlaySurface;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -3147,11 +3148,7 @@ impl ThemeInspector {
                     .max_h(px(300.))
                     .overflow_y_scroll()
                     .p_1()
-                    .rounded(radius::lg())
-                    .bg(k.surface_secondary)
-                    .border_1()
-                    .border_color(k.white.opacity(0.14))
-                    .shadow_2xl()
+                    .popup_surface(cx)
                     .children(rows)
             })
             .into_any_element()

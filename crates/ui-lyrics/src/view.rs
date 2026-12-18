@@ -7,7 +7,9 @@
 
 use gpui_kit::component::FocusTrapElement;
 use kairo_ui_kit::ControlSize;
+use kairo_ui_kit::components::ModalLayout;
 use kairo_ui_kit::components::PopoverTriggerExt;
+use kairo_ui_kit::components::modal::OverlaySurface;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -22,14 +24,14 @@ use gpui_kit::{
     AnyElement, AnyView, App, AppContext, Context, DragMoveEvent, Entity, ExternalPaths,
     FocusHandle, Focusable, FontWeight, InteractiveElement, IntoElement, KeyDownEvent,
     ParentElement, Render, Role, ScrollStrategy, SharedString, StatefulInteractiveElement, Styled,
-    Subscription, Window, deferred, div, prelude::FluentBuilder, px, size,
+    Subscription, Window, anchored, deferred, div, point, prelude::FluentBuilder, px, rgb, size,
 };
 use kairo_domain::collections::{LibrariesCommand, LibraryKind as DomainKind};
 use kairo_domain::lyrics::{LyricsOnlineResult, LyricsReview};
 use kairo_ui_kit::coach::{anchors, coach_anchor};
 use kairo_ui_kit::components::{
     ConfirmRequest, LibraryDragItem, LibraryKind, LibraryRow, LibrarySection, LibrarySectionEvent,
-    SelectionAction, SelectionBar, confirm, messages,
+    SelectionAction, SelectionBar, confirm, grouped, messages,
 };
 use kairo_ui_kit::tokens::{Hue, Step, TextStep, radius, text};
 use kairo_ui_kit::{KairoColors, KairoIcon, KairoThemeExt};
@@ -50,6 +52,12 @@ pub mod ids {
     pub const LIST: &str = "lyrics-song-list";
     pub const COUNT: &str = "lyrics-song-count";
     pub const OPTIONS: &str = "lyrics-list-options";
+    pub const HYMNAL: &str = "lyrics-hymnal";
+    pub const HYMNAL_INTRO: &str = "lyrics-hymnal-intro";
+    pub const HYMNAL_INTRO_ADD: &str = "lyrics-hymnal-intro-add";
+    pub const HYMNAL_INTRO_SKIP: &str = "lyrics-hymnal-intro-skip";
+    pub const HYMNAL_ADD: &str = "lyrics-hymnal-add";
+    pub const HYMNAL_DISMISS: &str = "lyrics-hymnal-dismiss";
     pub const UPLOAD_LYRICS: &str = "lyrics-upload";
     pub const NEW_SONG: &str = "lyrics-new";
     pub const QUERY: &str = "lyrics-query";
@@ -151,7 +159,6 @@ pub struct LyricsWorkspace {
     usage_to: Entity<InputState>,
     usage_open: bool,
     library: Entity<LibrarySection>,
-    library_rows: Vec<LibraryRow>,
     scroll: VirtualListScrollHandle,
     list_focus: FocusHandle,
     drop_over: Option<String>,
@@ -163,6 +170,7 @@ pub struct LyricsWorkspace {
     import: Option<(Entity<ImportDialog>, Subscription)>,
     import_focus: kairo_ui_kit::components::ModalFocus,
     usage_focus: kairo_ui_kit::components::ModalFocus,
+    hymnal_focus: kairo_ui_kit::components::ModalFocus,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -197,6 +205,7 @@ impl LyricsWorkspace {
                 InputEvent::Change => {
                     let value = this.query.read(cx).value().to_string();
                     this.model.update(cx, |m, cx| m.set_query(value, cx));
+                    this.scroll.scroll_to_item(0, ScrollStrategy::Top);
                 }
                 InputEvent::PressEnter { .. } => {
                     // ↵ in the filter asks the web when nothing local matches.
@@ -290,6 +299,7 @@ impl LyricsWorkspace {
             import: None,
             import_focus: kairo_ui_kit::components::ModalFocus::new(cx),
             usage_focus: kairo_ui_kit::components::ModalFocus::new(cx),
+            hymnal_focus: kairo_ui_kit::components::ModalFocus::new(cx),
             song_focus: cx.focus_handle(),
             model,
             rail: None,
@@ -301,7 +311,6 @@ impl LyricsWorkspace {
             usage_to,
             usage_open: false,
             library,
-            library_rows: Vec::new(),
             scroll: VirtualListScrollHandle::new(),
             list_focus: cx.focus_handle(),
             drop_over: None,
@@ -313,6 +322,11 @@ impl LyricsWorkspace {
 
     pub fn model(&self) -> &Entity<Lyrics> {
         &self.model
+    }
+
+    /// The LIBRARY rows of the sidebar.
+    pub fn library(&self) -> &Entity<LibrarySection> {
+        &self.library
     }
 
     /// The song view's focus: arrows, hotkeys and Esc answer while it has it.
@@ -509,14 +523,12 @@ impl LyricsWorkspace {
         });
         let usage = m.usage().map(|u| (u.from.clone(), u.to.clone()));
         if self.query.read(cx).value().as_ref() != query {
+            self.scroll.scroll_to_item(0, ScrollStrategy::Top);
             self.query
                 .update(cx, |s, cx| s.set_value(query, window, cx));
         }
-        if rows != self.library_rows {
-            self.library_rows = rows.clone();
-            self.library
-                .update(cx, |s, cx| s.set_libraries(rows, default_count, cx));
-        }
+        self.library
+            .update(cx, |s, cx| s.set_libraries(rows, default_count, cx));
         self.library.update(cx, |s, cx| s.set_active(active, cx));
         if renaming != self.renaming_for {
             if let Some(name) = rename_name {
@@ -808,12 +820,12 @@ impl LyricsWorkspace {
                 }))
                 .child(
                     h_flex()
-                        .px_1()
+                        .px_2()
                         .pt_2()
                         .pb_1()
-                        .text_size(text::MICRO.size)
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(k.text(TextStep::T500))
+                        .text_size(text::LABEL.size)
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(k.text(TextStep::T400))
                         .child(div().flex_1().child("PLAYLISTS"))
                         .when(section_drop, |d| {
                             d.child(div().text_color(k.text(TextStep::T300)).child(drop_label))
@@ -890,6 +902,233 @@ impl LyricsWorkspace {
             .into_any_element()
     }
 
+    /// The shipped hymnal, offered as the library it will become until it is
+    /// added or turned down.
+    fn render_hymnal(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let k = *cx.kairo();
+        let m = self.model.read(cx);
+        if !m.offer_hymnal() {
+            return None;
+        }
+        let adding = m.adding_hymnal();
+        let (add, dismiss) = (self.model.clone(), self.model.clone());
+        Some(
+            h_flex()
+                .id(ids::HYMNAL)
+                .test_support()
+                .gap_2()
+                .px_2()
+                .py_1()
+                .child(
+                    Icon::new(KairoIcon::BookOpen)
+                        .size_3()
+                        .text_color(k.hue(Hue::Violet)),
+                )
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .truncate()
+                                .text_size(text::XS.size)
+                                .text_color(k.text(TextStep::T200))
+                                .child(kairo_domain::lyrics::HYMNAL_NAME),
+                        )
+                        .child(
+                            div()
+                                .truncate()
+                                .text_size(text::MICRO.size)
+                                .text_color(k.text(TextStep::T500))
+                                .child(if adding {
+                                    "Adding 1,200 hymns…"
+                                } else {
+                                    "1,200 hymns"
+                                }),
+                        ),
+                )
+                .child(
+                    Button::new(ids::HYMNAL_ADD)
+                        .cursor_pointer()
+                        .outline()
+                        .xsmall()
+                        .label("Add")
+                        .accessibility_label("Add Sacred Songs and Solos")
+                        .loading(adding)
+                        .disabled(adding)
+                        .on_click(move |_, _, cx| add.update(cx, |m, cx| m.add_hymnal(cx))),
+                )
+                .when(!adding, |d| {
+                    d.child(
+                        Button::new(ids::HYMNAL_DISMISS)
+                            .cursor_pointer()
+                            .ghost()
+                            .xsmall()
+                            .icon(Icon::new(KairoIcon::X).size_3())
+                            .accessibility_label("Hide this suggestion")
+                            .tooltip("Hide. Add it later from the song list options.")
+                            .on_click(move |_, _, cx| {
+                                dismiss.update(cx, |m, cx| m.dismiss_hymnal(cx))
+                            }),
+                    )
+                })
+                .into_any_element(),
+        )
+    }
+
+    /// The first visit's introduction to the shipped hymnal, centred on the
+    /// whole window. The app hides it (`Lyrics::cover_hymnal`) under its own
+    /// layers, which a `deferred` element would otherwise draw over.
+    fn render_hymnal_intro(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let k = *cx.kairo();
+        let m = self.model.read(cx);
+        let adding = m.adding_hymnal();
+        let error = m.rail_error().map(str::to_owned);
+        let (add, skip, escape) = (self.model.clone(), self.model.clone(), self.model.clone());
+        let samples = [
+            (23, "To God be the glory"),
+            (319, "What a Friend we have in Jesus"),
+            (894, "Amazing grace! how sweet the sound"),
+        ];
+        let dialog = v_flex()
+            .id(ids::HYMNAL_INTRO)
+            .test_support()
+            .role(Role::Dialog)
+            .aria_label("Add Sacred Songs and Solos")
+            .w(px(520.))
+            .max_w_full()
+            .overflow_hidden()
+            .dialog_surface(cx)
+            .on_key_down(move |event, _, cx| {
+                if event.keystroke.key == "escape" {
+                    cx.stop_propagation();
+                    escape.update(cx, |m, cx| m.skip_hymnal(cx));
+                }
+            })
+            .child(
+                h_flex()
+                    .items_center()
+                    .gap_6()
+                    .p_5()
+                    .child(hymnal_cover())
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_4()
+                            .child(
+                                v_flex()
+                                    .gap_1()
+                                    .child(
+                                        div()
+                                            .text_size(text::LG.size)
+                                            .line_height(text::LG.line_height)
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(k.text_primary)
+                                            .child("Add the red hymn book"),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(text::XS.size)
+                                            .line_height(text::SM.line_height)
+                                            .text_color(k.text(TextStep::T400))
+                                            .child(
+                                                "All 1,200 hymns from Sacred Songs and Solos, \
+                                                 numbered as in the book and split into slides.",
+                                            ),
+                                    ),
+                            )
+                            .child(v_flex().gap_1p5().children(samples.map(|(number, title)| {
+                                h_flex()
+                                    .gap_3()
+                                    .text_size(text::XS.size)
+                                    .child(
+                                        div()
+                                            .w_8()
+                                            .flex_none()
+                                            .text_right()
+                                            .text_color(k.text(TextStep::T500))
+                                            .child(number.to_string()),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .truncate()
+                                            .text_color(k.text(TextStep::T200))
+                                            .child(title),
+                                    )
+                            })))
+                            .children(error.map(|e| {
+                                div()
+                                    .id("lyrics-hymnal-intro-error")
+                                    .role(Role::Alert)
+                                    .text_size(text::LABEL.size)
+                                    .text_color(k.danger_text)
+                                    .child(e)
+                            })),
+                    ),
+            )
+            .child(
+                div()
+                    .modal_footer(cx)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(text::LABEL.size)
+                            .text_color(k.text(TextStep::T500))
+                            .child(if adding {
+                                "Adding 1,200 hymns…"
+                            } else {
+                                "You can add it later from the sidebar."
+                            }),
+                    )
+                    .child(
+                        Button::new(ids::HYMNAL_INTRO_SKIP)
+                            .cursor_pointer()
+                            .ghost()
+                            .small()
+                            .label("Not now")
+                            .disabled(adding)
+                            .on_click(move |_, _, cx| skip.update(cx, |m, cx| m.skip_hymnal(cx))),
+                    )
+                    .child(
+                        Button::new(ids::HYMNAL_INTRO_ADD)
+                            .cursor_pointer()
+                            .primary()
+                            .small()
+                            .label("Add hymns")
+                            .loading(adding)
+                            .disabled(adding)
+                            .on_click(move |_, _, cx| add.update(cx, |m, cx| m.add_hymnal(cx))),
+                    ),
+            )
+            .focus_trap(ids::HYMNAL_INTRO, self.hymnal_focus.handle());
+        let viewport = window.viewport_size();
+        deferred(
+            anchored().position(point(px(0.), px(0.))).child(
+                div()
+                    .relative()
+                    .w(viewport.width)
+                    .h(viewport.height)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .p_4()
+                    .occlude()
+                    .child(kairo_ui_kit::motion::backdrop("lyrics-hymnal-scrim", cx))
+                    .child(kairo_ui_kit::motion::enter(
+                        dialog,
+                        "lyrics-hymnal-enter",
+                        cx,
+                    )),
+            ),
+        )
+        .with_priority(1)
+        .into_any_element()
+    }
+
     fn render_sources(&self, cx: &mut Context<Self>) -> AnyElement {
         let k = *cx.kairo();
         let m = self.model.read(cx);
@@ -929,7 +1168,7 @@ impl LyricsWorkspace {
                 div()
                     .text_size(text::MICRO.size)
                     .text_color(k.text(TextStep::T600))
-                    .child(favorites.to_string()),
+                    .child(grouped(favorites)),
             );
         v_flex()
             .flex_none()
@@ -941,6 +1180,7 @@ impl LyricsWorkspace {
             .border_b_1()
             .border_color(k.panel_border)
             .child(self.library.clone())
+            .children(self.render_hymnal(cx))
             .child(favorites_row)
             .children(self.render_playlists(cx))
             .children(rail_error.map(|e| {
@@ -962,6 +1202,8 @@ impl LyricsWorkspace {
         let count = rows::count_label(m.shown().len(), "song");
         let sort = m.sort();
         let viewing = m.viewing_setlist_id().map(str::to_owned);
+        let adding_hymnal = m.adding_hymnal();
+        let has_hymns = m.songs().iter().any(|s| rows::hymn_number(s).is_some());
         let model = self.model.clone();
         let options = Button::new(ids::OPTIONS)
             .cursor_pointer()
@@ -976,6 +1218,9 @@ impl LyricsWorkspace {
                 move |mut menu, _, _| {
                     menu = menu.label("Sort by");
                     for s in Sort::ALL {
+                        if s == Sort::Number && !has_hymns {
+                            continue;
+                        }
                         let m = model.clone();
                         menu = menu.item(
                             PopupMenuItem::new(s.label())
@@ -992,6 +1237,7 @@ impl LyricsWorkspace {
                     );
                     let list_id = viewing.clone();
                     let songs_import = model.clone();
+                    let hymnal = model.clone();
                     menu = menu
                         .separator()
                         .item(
@@ -1006,6 +1252,14 @@ impl LyricsWorkspace {
                                 .icon(Icon::new(KairoIcon::Download))
                                 .on_click(move |_, _, cx| {
                                     import.update(cx, |m, cx| m.import_kairo(cx))
+                                }),
+                        )
+                        .item(
+                            PopupMenuItem::new("Add Sacred Songs and Solos")
+                                .icon(Icon::new(KairoIcon::Plus))
+                                .disabled(adding_hymnal)
+                                .on_click(move |_, _, cx| {
+                                    hymnal.update(cx, |m, cx| m.add_hymnal(cx))
                                 }),
                         )
                         .separator()
@@ -1220,6 +1474,11 @@ impl LyricsWorkspace {
                             .child(song.title.clone()),
                     )
                     .when(!song.artist.is_empty(), |d| {
+                        // Every hymn has the same book; its number tells them apart.
+                        let byline = match rows::hymn_number(&song) {
+                            Some(number) => format!("No. {number}"),
+                            None => song.artist.clone(),
+                        };
                         d.child(
                             div()
                                 .flex_none()
@@ -1227,7 +1486,7 @@ impl LyricsWorkspace {
                                 .truncate()
                                 .text_size(text::LABEL.size)
                                 .text_color(k.text(TextStep::T500))
-                                .child(song.artist.clone()),
+                                .child(byline),
                         )
                     }),
             )
@@ -1466,6 +1725,8 @@ impl LyricsWorkspace {
             );
             count
         ]);
+        // Web results scroll beside the songs; a one-line footer only needs its line.
+        let footer_shares = count == 0 || m.footer() == ListFooter::Web;
         let footer = self.render_footer(cx);
         let selection = (in_setlist && picks > 0).then(|| {
             let weak = cx.entity().downgrade();
@@ -1512,9 +1773,13 @@ impl LyricsWorkspace {
                     .children(footer.map(|f| {
                         div()
                             .id("lyrics-list-footer")
-                            .flex_1()
-                            .min_h_0()
-                            .overflow_y_scroll()
+                            .map(|d| {
+                                if footer_shares {
+                                    d.flex_1().min_h_0().overflow_y_scroll()
+                                } else {
+                                    d.flex_none()
+                                }
+                            })
                             .child(f)
                     }))
                     .when(in_setlist, |d| {
@@ -1971,7 +2236,7 @@ impl LyricsWorkspace {
                     .items_center()
                     .justify_center()
                     .p_4()
-                    .bg(k.scrim())
+                    .child(kairo_ui_kit::motion::backdrop("lyrics-view-scrim", cx))
                     .occlude()
                     .on_mouse_down(gpui_kit::MouseButton::Left, move |_, _, cx| {
                         backdrop.update(cx, |m, cx| m.close_usage(cx))
@@ -1985,34 +2250,11 @@ impl LyricsWorkspace {
                             .w(px(512.))
                             .max_h(px(640.))
                             .overflow_hidden()
-                            .rounded(radius::xl2())
-                            .bg(k.surface_elevated)
+                            .dialog_surface(cx)
                             .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .child(
-                                h_flex()
-                                    .items_start()
-                                    .gap_3()
-                                    .px_5()
-                                    .py_4()
-                                    .child(
-                                        v_flex()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .child(
-                                                div()
-                                                    .text_size(text::SM.size)
-                                                    .font_weight(FontWeight::SEMIBOLD)
-                                                    .text_color(k.text_primary)
-                                                    .child("Song usage"),
-                                            )
-                                            .child(
-                                                div()
-                                                    .mt_0p5()
-                                                    .text_size(text::LABEL.size)
-                                                    .text_color(k.text(TextStep::T500))
-                                                    .child("Every song pushed from Kairo, counted once per service — for your CCLI report."),
-                                            ),
-                                    )
+                                div()
+                                    .modal_header("Song usage", cx)
                                     .child(
                                         Button::new(ids::USAGE_CLOSE).cursor_pointer()
                                             .ghost()
@@ -2023,6 +2265,15 @@ impl LyricsWorkspace {
                                                 close.update(cx, |m, cx| m.close_usage(cx))
                                             }),
                                     ),
+                            )
+                            .child(
+                                div()
+                                    .px_5()
+                                    .pt_4()
+                                    .pb_3()
+                                    .text_size(text::LABEL.size)
+                                    .text_color(k.text(TextStep::T500))
+                                    .child("Every song pushed from Kairo, counted once per service — for your CCLI report."),
                             )
                             .child(
                                 h_flex()
@@ -2097,6 +2348,47 @@ impl LyricsWorkspace {
             .into_any_element(),
         )
     }
+}
+
+/// The hymn book as people know it: red cloth, gilt lettering. The colours
+/// are the book's, so they do not follow the theme.
+fn hymnal_cover() -> impl IntoElement {
+    let gilt = gpui_kit::Hsla::from(rgb(0xf0d9a0));
+    div()
+        .flex_none()
+        .w_32()
+        .h(px(172.))
+        .rounded(radius::md())
+        .overflow_hidden()
+        .shadow_lg()
+        .flex()
+        .bg(rgb(0xa3182a))
+        .child(div().w_2().h_full().flex_none().bg(rgb(0x7d0f1e)))
+        .child(
+            v_flex()
+                .flex_1()
+                .m_2()
+                .p_2()
+                .rounded(radius::sm())
+                .border_1()
+                .border_color(gilt.opacity(0.55))
+                .items_center()
+                .justify_between()
+                .text_center()
+                .text_color(gilt)
+                .child(
+                    v_flex()
+                        .pt_2()
+                        .text_size(text::SM.size)
+                        .line_height(text::SM.line_height)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child("Sacred")
+                        .child("Songs")
+                        .child("and Solos"),
+                )
+                .child(Icon::new(KairoIcon::Music2).size_5())
+                .child(div().text_size(text::MICRO.size).child("1,200 hymns")),
+        )
 }
 
 /// The song row's menu (`FloatingContextMenu`).
@@ -2274,6 +2566,9 @@ impl Render for LyricsWorkspace {
         let usage_open = self.model.read(cx).usage().is_some();
         self.usage_focus.sync(usage_open, window, cx);
         let usage = self.render_usage(cx);
+        let hymnal_open = self.model.read(cx).hymnal_open();
+        self.hymnal_focus.sync(hymnal_open, window, cx);
+        let hymnal = hymnal_open.then(|| self.render_hymnal_intro(window, cx));
         h_flex()
             .size_full()
             .min_h_0()
@@ -2303,7 +2598,8 @@ impl Render for LyricsWorkspace {
                                 cx,
                             ))
                             .child(v_flex().flex_1().h_full().min_w_0().min_h_0().child(pane))
-                            .children(usage),
+                            .children(usage)
+                            .children(hymnal),
                     )
                     .children(self.media_dock.clone()),
             )

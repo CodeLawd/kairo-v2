@@ -9,6 +9,7 @@
 //! thread, through [`ScriptureBackend`].
 
 use kairo_ui_kit::ControlSize;
+use kairo_ui_kit::components::modal::OverlaySurface;
 use std::ops::Range;
 use std::sync::Arc;
 use std::time::Duration;
@@ -689,9 +690,9 @@ impl Render for SermonReview {
                     .gap_2()
                     .px_6()
                     .py_3()
-                    .bg(k.surface_elevated)
+                    .bg(k.surface_secondary)
                     .border_b_1()
-                    .border_color(k.surface_border)
+                    .border_color(k.panel_border)
                     // One row: the playlist name, then the file and scan state.
                     .child(
                         h_flex()
@@ -879,7 +880,7 @@ impl Render for SermonReview {
                                     .bg(k.accent(kairo_ui_kit::tokens::Step::S500).opacity(0.18))
                                 } else {
                                     d.border_color(gpui_kit::transparent_black())
-                                        .hover(|s| s.bg(k.surface_secondary))
+                                        .hover(|s| s.bg(k.surface_tertiary))
                                 }
                             })
                             .when(busy, |d| d.opacity(0.6).on_click(|_, _, _| {}))
@@ -937,9 +938,9 @@ impl Render for SermonReview {
             .w(px(320.))
             .flex_none()
             .min_h_0()
-            .bg(k.surface_elevated)
+            .bg(k.surface_secondary)
             .border_l_1()
-            .border_color(k.surface_border)
+            .border_color(k.panel_border)
             .child(
                 h_flex()
                     .justify_between()
@@ -1055,11 +1056,10 @@ impl Render for SermonReview {
             .flex_wrap()
             .justify_between()
             .gap_4()
-            .px_6()
-            .py_4()
-            .bg(k.surface_elevated)
+            .px_5()
+            .py_3()
             .border_t_1()
-            .border_color(k.surface_border)
+            .border_color(k.panel_border)
             .child(
                 div()
                     .text_size(text::XS.size)
@@ -1099,7 +1099,7 @@ impl Render for SermonReview {
                 .flex()
                 .items_center()
                 .justify_center()
-                .bg(k.scrim())
+                .child(kairo_ui_kit::motion::backdrop("scripture-review-scrim", cx))
                 .occlude()
                 .child(kairo_ui_kit::motion::enter(
                     v_flex()
@@ -1117,10 +1117,7 @@ impl Render for SermonReview {
                         .w(width)
                         .h(height)
                         .overflow_hidden()
-                        .rounded(radius::xl2())
-                        .border_1()
-                        .border_color(k.surface_border)
-                        .bg(k.surface)
+                        .dialog_surface(cx)
                         .text_color(k.text_primary)
                         .child(header)
                         .child(

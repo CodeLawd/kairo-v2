@@ -16,7 +16,7 @@ use gpui_kit::{
     ObjectFit, ParentElement, SpringAnimation, Styled, StyledImage, div, img, linear_color_stop,
     linear_gradient, px, relative, rems, rgba,
 };
-use kairo_ui_kit::motion::{OUT_EXPO, SPRING_SOFT};
+use kairo_ui_kit::motion::{POP_DISTANCE, SETTLE, SPRING_SOFT};
 use kairo_ui_kit::tokens::{Hue, TextStep, radius, text};
 use kairo_ui_kit::{ControlSize, KairoIcon, KairoThemeExt};
 
@@ -57,8 +57,10 @@ struct Progress {
 const OPENAI_PATH: &str = "M22.282 9.821a5.985 5.985 0 0 0-.516-4.91 6.046 6.046 0 0 0-6.51-2.9A6.065 6.065 0 0 0 4.981 4.18a5.985 5.985 0 0 0-3.998 2.9 6.046 6.046 0 0 0 .743 7.097 5.98 5.98 0 0 0 .51 4.911 6.051 6.051 0 0 0 6.515 2.9A5.985 5.985 0 0 0 13.26 24a6.056 6.056 0 0 0 5.772-4.206 5.99 5.99 0 0 0 3.997-2.9 6.056 6.056 0 0 0-.747-7.073zM13.26 22.43a4.476 4.476 0 0 1-2.876-1.04l.141-.081 4.779-2.758a.795.795 0 0 0 .392-.681v-6.737l2.02 1.168a.071.071 0 0 1 .038.052v5.583a4.504 4.504 0 0 1-4.494 4.494zM3.6 18.304a4.47 4.47 0 0 1-.535-3.014l.142.085 4.783 2.759a.771.771 0 0 0 .78 0l5.843-3.369v2.332a.08.08 0 0 1-.033.062L9.74 19.95a4.5 4.5 0 0 1-6.14-1.646zM2.34 7.896a4.485 4.485 0 0 1 2.366-1.973V11.6a.766.766 0 0 0 .388.676l5.815 3.355-2.02 1.168a.076.076 0 0 1-.071 0l-4.83-2.786A4.504 4.504 0 0 1 2.34 7.872zm16.597 3.855-5.833-3.387L15.119 7.2a.076.076 0 0 1 .071 0l4.83 2.791a4.494 4.494 0 0 1-.676 8.105v-5.678a.79.79 0 0 0-.407-.667zm2.01-3.023-.141-.085-4.774-2.782a.776.776 0 0 0-.785 0L9.409 9.23V6.897a.066.066 0 0 1 .028-.061l4.83-2.787a4.5 4.5 0 0 1 6.68 4.66zm-12.64 4.135-2.02-1.164a.08.08 0 0 1-.038-.057V6.075a4.5 4.5 0 0 1 7.375-3.453l-.142.08L8.704 5.46a.795.795 0 0 0-.393.681zm1.097-2.365 2.602-1.5 2.607 1.5v2.999l-2.597 1.5-2.607-1.5Z";
 
 /// One-shot entrance durations; once settled, idle CPU drops to zero.
-const WELCOME_ENTER_SECS: f32 = 0.55;
-const CONNECT_ENTER_SECS: f32 = 0.45;
+const ENTER_SECS: f32 = kairo_ui_kit::motion::DIALOG_IN.as_secs_f32();
+const STAGGER: f32 = 0.04;
+const WELCOME_ENTER_SECS: f32 = ENTER_SECS + 2. * STAGGER;
+const CONNECT_ENTER_SECS: f32 = ENTER_SECS;
 
 struct ShowcaseSample {
     /// What it is, under the title in the story column.
@@ -350,17 +352,17 @@ impl IntroState {
         let header_t = if reduced {
             1.0
         } else {
-            eased(elapsed, 0.0, 0.4)
+            eased(elapsed, 0.0, ENTER_SECS)
         };
         let demo_t = if reduced {
             1.0
         } else {
-            eased(elapsed, 0.12, 0.45)
+            eased(elapsed, STAGGER, ENTER_SECS)
         };
         let cta_t = if reduced {
             1.0
         } else {
-            eased(elapsed, 0.24, 0.45)
+            eased(elapsed, 2. * STAGGER, ENTER_SECS)
         };
         let logo = if k.appearance.is_dark() {
             self.logo_dark.clone()
@@ -377,7 +379,7 @@ impl IntroState {
                     .items_center()
                     .opacity(header_t)
                     .relative()
-                    .top(px((1.0 - header_t) * 10.0))
+                    .top(px((1.0 - header_t) * POP_DISTANCE))
                     .child(
                         img(logo)
                             .h(rems(LOGO_H))
@@ -412,7 +414,7 @@ impl IntroState {
                     .gap_3()
                     .opacity(demo_t)
                     .relative()
-                    .top(px((1.0 - demo_t) * 14.0))
+                    .top(px((1.0 - demo_t) * POP_DISTANCE))
                     .child(self.composer(reduced, cx))
                     .child(
                         h_flex()
@@ -789,7 +791,7 @@ impl IntroState {
         let t = if reduced {
             1.0
         } else {
-            eased(self.step_changed.elapsed().as_secs_f32(), 0.0, 0.38)
+            eased(self.step_changed.elapsed().as_secs_f32(), 0.0, ENTER_SECS)
         };
         let logo = if k.appearance.is_dark() {
             self.openai_dark.clone()
@@ -802,7 +804,7 @@ impl IntroState {
             .items_center()
             .opacity(t)
             .relative()
-            .top(px((1.0 - t) * 12.0))
+            .top(px((1.0 - t) * POP_DISTANCE))
             .child(
                 v_flex()
                     .w_full()
@@ -922,7 +924,7 @@ fn eased(elapsed: f32, delay: f32, duration: f32) -> f32 {
         return 1.0;
     }
     let t = ((elapsed - delay) / duration).clamp(0.0, 1.0);
-    OUT_EXPO.sample(t)
+    SETTLE.sample(t)
 }
 
 /// Smooth GPU linear sheen at the top edge — no concentric ring banding.

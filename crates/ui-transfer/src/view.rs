@@ -1,6 +1,8 @@
 //! The host mounted once over the operator window (`TransferHost.tsx`).
 
 use kairo_ui_kit::ControlSize;
+use kairo_ui_kit::components::modal::OverlaySurface;
+use kairo_ui_kit::components::{ModalLayout, modal_path};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -435,43 +437,18 @@ impl TransferHost {
             .frame
             .update(cx, |f, cx| f.drag_handle("kairo-import-drag", cx));
         let header = handle
-            .flex()
-            .items_start()
-            .gap_3()
-            .px_5()
-            .py_4()
+            .modal_header(modal_path("Import", preview.name.clone(), cx), cx)
             .child(
-                div()
-                    .size_9()
-                    .flex_shrink_0()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(radius::xl())
-                    .bg(k.tints.teal)
-                    .text_color(k.accent(Step::S300))
-                    .child(Icon::new(kind_icon).size_4()),
+                Icon::new(kind_icon)
+                    .size_4()
+                    .text_color(k.text(TextStep::T500)),
             )
             .child(
-                v_flex()
-                    .min_w_0()
-                    .flex_1()
-                    .child(
-                        div()
-                            .truncate()
-                            .text_size(text::SM.size)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(k.text_primary)
-                            .child(format!("Import “{}”", preview.name)),
-                    )
-                    .child(
-                        div()
-                            .mt_0p5()
-                            .truncate()
-                            .text_size(text::XS.size)
-                            .text_color(k.text(TextStep::T500))
-                            .child(exported_label(preview)),
-                    ),
+                div()
+                    .flex_none()
+                    .text_size(text::LABEL.size)
+                    .text_color(k.text(TextStep::T500))
+                    .child(exported_label(preview)),
             )
             .child(Self::close_button(
                 ids::IMPORT_CLOSE,
@@ -864,30 +841,7 @@ impl TransferHost {
             .frame
             .update(cx, |f, cx| f.drag_handle("kairo-export-drag", cx));
         let header = handle
-            .flex()
-            .items_start()
-            .gap_3()
-            .px_5()
-            .py_4()
-            .child(
-                v_flex()
-                    .min_w_0()
-                    .flex_1()
-                    .child(
-                        div()
-                            .text_size(text::SM.size)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(k.text_primary)
-                            .child("Export songs"),
-                    )
-                    .child(
-                        div()
-                            .mt_0p5()
-                            .text_size(text::XS.size)
-                            .text_color(k.text(TextStep::T500))
-                            .child("Saves a .kairo file any Kairo can import, lyrics included."),
-                    ),
-            )
+            .modal_header("Export songs", cx)
             .child(Self::close_button(
                 ids::EXPORT_CLOSE,
                 cx,
@@ -897,6 +851,12 @@ impl TransferHost {
             .gap_2()
             .px_5()
             .py_3()
+            .child(
+                div()
+                    .text_size(text::LABEL.size)
+                    .text_color(k.text(TextStep::T500))
+                    .child("Saves a .kairo file any Kairo can import, lyrics included."),
+            )
             .child(
                 Input::new(&picker.query).kairo_size().small().prefix(
                     Icon::new(KairoIcon::ScanSearch)
@@ -1073,8 +1033,7 @@ impl TransferHost {
                         .max_w_112()
                         .items_center()
                         .gap_2p5()
-                        .rounded(radius::xl())
-                        .bg(k.surface_elevated)
+                        .popup_surface(cx)
                         .px_3p5()
                         .py_2p5()
                         .text_size(text::SM.size)
@@ -1105,7 +1064,7 @@ impl TransferHost {
                                 .child(Icon::new(KairoIcon::X).size_3()),
                         ),
                 )
-                .into_any_element(),
+                .reveal_popup("transfer-notice-in", cx),
         )
     }
 }

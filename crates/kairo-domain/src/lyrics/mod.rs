@@ -55,6 +55,9 @@ string_enum!(
     }
 );
 
+/// The shipped hymnal: its library, and the start of each hymn's artist line.
+pub const HYMNAL_NAME: &str = "Sacred Songs and Solos";
+
 /// `LyricsImportSource`, tagged by `type`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]

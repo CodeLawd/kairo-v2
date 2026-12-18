@@ -508,6 +508,7 @@ impl SettingsWindow {
                     "Verse numbers",
                     Some("Include numbers on slides"),
                     widgets::toggle(
+                        cx,
                         ids::VERSE_NUMBERS,
                         "Verse numbers",
                         sc.show_verse_numbers,
@@ -658,7 +659,7 @@ impl SettingsWindow {
                     Some(
                         "Show confident verses on screen by themselves. Off, they wait as suggestions.",
                     ),
-                    widgets::toggle(ids::AUTO, "Automation", sc.auto_mode, {
+                    widgets::toggle(cx, ids::AUTO, "Automation", sc.auto_mode, {
                         let entity = entity.clone();
                         move |on, _, cx| {
                             entity.update(cx, |this, cx| {

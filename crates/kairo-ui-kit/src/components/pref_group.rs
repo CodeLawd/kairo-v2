@@ -3,11 +3,12 @@
 //! sides. Used by Settings, Screens and the operator's program panels.
 
 use crate::theme::KairoThemeExt;
-use crate::tokens::{metrics, radius};
-use gpui_kit::component::v_flex;
+use crate::tokens::{TextStep, metrics, radius, text};
+use gpui_kit::component::switch::Switch;
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::{
-    AnyElement, App, IntoElement, ParentElement, RenderOnce, Styled, Window, div,
-    prelude::FluentBuilder,
+    AnyElement, App, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce, Role,
+    SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
 };
 
 /// A settings box: rows divided by inset hairlines.
@@ -54,7 +55,7 @@ impl RenderOnce for PrefGroup {
         };
         let line = k.pref_line(self.dim);
         v_flex()
-            .rounded(radius::md())
+            .rounded(radius::xl())
             .bg(fill)
             .overflow_hidden()
             .children(self.rows.into_iter().enumerate().map(|(ix, row)| {
@@ -74,4 +75,122 @@ impl RenderOnce for PrefGroup {
                     .child(row)
             }))
     }
+}
+
+/// A titled group: the heading and description above one grouped box.
+pub fn group(
+    title: Option<&str>,
+    description: Option<&str>,
+    rows: Vec<AnyElement>,
+    cx: &App,
+) -> AnyElement {
+    let k = cx.kairo();
+    v_flex()
+        .gap_2()
+        .when_some(title, |this, title| {
+            this.child(
+                v_flex()
+                    .px_0p5()
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("pref-group-{title}")))
+                            .role(Role::Heading)
+                            .text_size(text::LABEL.size)
+                            .text_color(k.text(TextStep::T500))
+                            .child(title.to_owned()),
+                    )
+                    .when_some(description, |this, d| {
+                        this.child(
+                            div()
+                                .mt_0p5()
+                                .text_size(text::LABEL.size)
+                                .text_color(k.text(TextStep::T500))
+                                .child(d.to_owned()),
+                        )
+                    }),
+            )
+        })
+        .child(PrefGroup::new().rows(rows))
+        .into_any_element()
+}
+
+fn label_block(label: &str, hint: Option<SharedString>, cx: &App) -> AnyElement {
+    let k = cx.kairo();
+    v_flex()
+        .min_w_0()
+        .child(
+            div()
+                .text_size(text::XS.size)
+                .line_height(text::XS.line_height)
+                .text_color(k.text_primary)
+                .child(label.to_owned()),
+        )
+        .when_some(hint, |this, hint| {
+            this.child(
+                div()
+                    .mt_0p5()
+                    .text_size(text::LABEL.size)
+                    .line_height(text::XS.line_height)
+                    .text_color(k.text(TextStep::T500))
+                    .child(hint),
+            )
+        })
+        .into_any_element()
+}
+
+/// A row: label and hint on the left, the control on the right.
+pub fn row(
+    label: &str,
+    hint: Option<impl Into<SharedString>>,
+    control: impl IntoElement,
+    cx: &App,
+) -> AnyElement {
+    h_flex()
+        .min_h(px(44.))
+        .items_center()
+        .justify_between()
+        .gap_3()
+        .px(px(14.))
+        .py_2()
+        .child(
+            div()
+                .min_w_0()
+                .flex_1()
+                .child(label_block(label, hint.map(Into::into), cx)),
+        )
+        .child(div().flex_shrink_0().child(control))
+        .into_any_element()
+}
+
+/// A stacked row: label and hint, then the control under them.
+pub fn stacked(
+    label: &str,
+    hint: Option<impl Into<SharedString>>,
+    control: impl IntoElement,
+    cx: &App,
+) -> AnyElement {
+    v_flex()
+        .gap_2()
+        .px(px(14.))
+        .py(px(10.))
+        .child(label_block(label, hint.map(Into::into), cx))
+        .child(control)
+        .into_any_element()
+}
+
+/// A switch (`Toggle`).
+pub fn toggle(
+    cx: &App,
+    id: impl Into<ElementId>,
+    label: &str,
+    checked: bool,
+    on_change: impl Fn(bool, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    Switch::new(id)
+        .when(cx.kairo().appearance.is_dark(), |switch| {
+            switch.color(cx.kairo().accent(crate::tokens::Step::S300))
+        })
+        .checked(checked)
+        .accessibility_label(label.to_owned())
+        .on_change(move |value, window, cx| on_change(*value, window, cx))
 }

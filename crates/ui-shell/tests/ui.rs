@@ -624,3 +624,56 @@ fn always_quit_stops_asking_except_while_recording(cx: &mut TestAppContext) {
         .unwrap();
     assert!(allowed);
 }
+
+#[gpui_kit::test]
+fn a_finished_exit_cannot_dismiss_a_new_overlay(cx: &mut TestAppContext) {
+    setup(cx);
+    let (handle, shell) = open(cx, "1.0.0");
+    ready(cx, handle, &shell);
+    cx.update_window(handle, |_, window, cx| {
+        let old = cx.new(|_| ThemesBody);
+        let current = cx.new(|_| ThemesBody);
+        let current_id = current.entity_id();
+        shell.update(cx, |s, cx| {
+            s.set_overlay_builder(
+                Overlay::SongSearch,
+                Box::new(move |_, _, _| current.clone().into()),
+            );
+            s.open_overlay(Overlay::SongSearch, cx);
+        });
+        window.render_frame(cx);
+        assert!(window.try_find("themes-body").is_some());
+        shell.update(cx, |s, cx| {
+            s.overlay_did_close(old.entity_id(), cx);
+            assert_eq!(s.overlay(), Some(Overlay::SongSearch));
+            s.overlay_did_close(current_id, cx);
+            assert_eq!(s.overlay(), None);
+        });
+        window.render_frame(cx);
+        assert!(window.try_find("themes-body").is_none(), "no second fade");
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn reduced_motion_unmounts_closed_overlays_immediately(cx: &mut TestAppContext) {
+    setup(cx);
+    let (handle, shell) = open(cx, "1.0.0");
+    ready(cx, handle, &shell);
+    cx.update_window(handle, |_, window, cx| {
+        kairo_ui_kit::set_reduced_motion(true, cx);
+        shell.update(cx, |s, cx| {
+            s.set_overlay_builder(
+                Overlay::Screens,
+                Box::new(|_, _, cx| cx.new(|_| ThemesBody).into()),
+            );
+            s.open_overlay(Overlay::Screens, cx);
+        });
+        window.render_frame(cx);
+        assert!(window.try_find("themes-body").is_some());
+        shell.update(cx, |s, cx| s.close_overlay(cx));
+        window.render_frame(cx);
+        assert!(window.try_find("themes-body").is_none());
+    })
+    .unwrap();
+}

@@ -7,6 +7,7 @@
 //! A long verse can be split at the caret into parts that keep the verse's
 //! name; each part is its own slide. Save writes every change at once.
 
+use kairo_ui_kit::components::ModalLayout;
 use std::rc::Rc;
 
 use gpui_kit::base::TestSupportExt;
@@ -754,31 +755,8 @@ impl Render for VerseEditor {
             Some((n, of)) => format!("{} · part {n} of {of}", part.label),
             None => part.label.clone(),
         };
-        let header = h_flex()
-            .flex_none()
-            .justify_between()
-            .gap_3()
-            .px_6()
-            .py_4()
-            .border_b_1()
-            .border_color(k.surface_line)
-            .child(
-                v_flex()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .text_size(text::LG.size)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(k.text_primary)
-                            .child(format!("Edit {}", self.title)),
-                    )
-                    .child(
-                        div()
-                            .text_size(text::XS.size)
-                            .text_color(k.text(TextStep::T500))
-                            .child("Click the words or the reference on the slide to change them. This playlist only, not the Bible."),
-                    ),
-            )
+        let header = div()
+            .modal_header(format!("Edit {}", self.title), cx)
             .child(
                 h_flex()
                     .flex_none()
@@ -875,6 +853,15 @@ impl Render for VerseEditor {
             .test_support()
             .size_full()
             .child(header)
+            .child(
+                div()
+                    .flex_none()
+                    .px_5()
+                    .py_2()
+                    .text_size(text::LABEL.size)
+                    .text_color(k.text(TextStep::T500))
+                    .child("Click the words or the reference on the slide to change them. This playlist only, not the Bible."),
+            )
             .child(h_flex().flex_1().min_h_0().child(rail).child(stage));
         self.frame
             .update(cx, |frame, cx| frame.frame(content, window, cx))

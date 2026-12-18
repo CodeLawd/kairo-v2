@@ -5,6 +5,8 @@
 
 use gpui_kit::component::FocusTrapElement;
 use kairo_ui_kit::ControlSize;
+use kairo_ui_kit::components::modal::OverlaySurface;
+use kairo_ui_kit::components::{ModalLayout, PrefGroup, modal_path};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
@@ -1754,6 +1756,7 @@ fn switch_row(
         .py_2()
         .child(
             v_flex()
+                .flex_1()
                 .min_w_0()
                 .child(div().text_size(text::XS.size).child(label.to_owned()))
                 .child(
@@ -3599,7 +3602,6 @@ impl AudiencePage {
         footer: AnyElement,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let k = *cx.kairo();
         let locked = self.pending.is_some() || self.poll_saving;
         div()
             .id(ids::DIALOG)
@@ -3609,7 +3611,7 @@ impl AudiencePage {
             .flex()
             .items_center()
             .justify_center()
-            .bg(k.scrim())
+            .child(kairo_ui_kit::motion::backdrop("engage-dialog-scrim", cx))
             .occlude()
             .on_key_down(cx.listener(|t, e: &KeyDownEvent, _, cx| {
                 if e.keystroke.key == "escape" {
@@ -3628,31 +3630,18 @@ impl AudiencePage {
                     .when_some(height, |d, h| d.h(px(h)))
                     .max_h(relative(0.9))
                     .overflow_hidden()
-                    .rounded(radius::xl())
-                    .bg(k.surface_menu)
-                    .border_1()
-                    .border_color(k.surface_menu_line)
+                    .dialog_surface(cx)
                     .child(
-                        h_flex()
-                            .justify_between()
-                            .px_6()
-                            .pt_6()
-                            .child(
-                                div()
-                                    .text_size(text::LG.size)
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(title.to_owned()),
-                            )
-                            .child(
-                                Button::new(ids::DIALOG_CLOSE)
-                                    .cursor_pointer()
-                                    .ghost()
-                                    .small()
-                                    .icon(Icon::new(KairoIcon::X))
-                                    .accessibility_label("Close")
-                                    .disabled(locked)
-                                    .on_click(cx.listener(|t, _, _, cx| t.close_dialog(cx))),
-                            ),
+                        div().modal_header(title.to_owned(), cx).child(
+                            Button::new(ids::DIALOG_CLOSE)
+                                .cursor_pointer()
+                                .ghost()
+                                .small()
+                                .icon(Icon::new(KairoIcon::X))
+                                .accessibility_label("Close")
+                                .disabled(locked)
+                                .on_click(cx.listener(|t, _, _, cx| t.close_dialog(cx))),
+                        ),
                     )
                     .child(
                         div()
@@ -3662,20 +3651,10 @@ impl AudiencePage {
                             // A fixed-height dialog scrolls inside its body
                             // (its nav stays put); others scroll as a whole.
                             .when(height.is_none(), |d| d.overflow_y_scroll())
-                            .px_6()
-                            .pb_5()
-                            .pt_2()
+                            .p_5()
                             .child(body),
                     )
-                    .child(
-                        h_flex()
-                            .justify_end()
-                            .gap_2()
-                            .bg(k.surface_tertiary)
-                            .px_6()
-                            .py_4()
-                            .child(footer),
-                    )
+                    .child(div().modal_footer(cx).child(footer))
                     .focus_trap("engage-dialog-panel", self.dialog_focus.handle()),
                 "engage-enter",
                 cx,
@@ -4164,42 +4143,6 @@ impl AudiencePage {
             .filter(|m| !m.revoked)
             .collect();
         let error = self.errors.get("settings").cloned();
-        let nav = |id: &'static str,
-                   label: &'static str,
-                   icon: KairoIcon,
-                   s: SettingsSection,
-                   badge: Option<usize>,
-                   cx: &mut Context<Self>| {
-            h_flex()
-                .id(id)
-                .test_support()
-                .role(Role::Button)
-                .aria_label(label)
-                .justify_between()
-                .gap_2p5()
-                .px_2p5()
-                .py_2()
-                .rounded(radius::lg())
-                .cursor_pointer()
-                .text_size(text::SM.size)
-                .font_weight(FontWeight::MEDIUM)
-                .when(section == s, |d| d.bg(k.white.opacity(0.1)))
-                .on_click(cx.listener(move |t, _, _, cx| t.set_section(s, cx)))
-                .child(
-                    h_flex()
-                        .gap_2p5()
-                        .child(Icon::new(icon).size_4())
-                        .child(label),
-                )
-                .children(badge.filter(|n| *n > 0).map(|n| {
-                    div()
-                        .rounded_full()
-                        .bg(k.white.opacity(0.1))
-                        .px_1p5()
-                        .text_size(text::MICRO.size)
-                        .child(n.to_string())
-                }))
-        };
         let pane: AnyElement = match section {
             SettingsSection::General => {
                 let rows: Vec<AnyElement> = model::room_rows(&session.settings)
@@ -4221,7 +4164,7 @@ impl AudiencePage {
                 let url = session.url.clone();
                 v_flex()
                     .gap_5()
-                    .child(v_flex().child(div().text_size(text::XS.size).font_weight(FontWeight::MEDIUM).child("Q&A moderation")).child(small("Control how audience questions appear and whether participants can vote.", cx).mt_0p5()).child(v_flex().mt_3().rounded(radius::lg()).bg(k.surface_secondary).children(rows)))
+                    .child(v_flex().child(div().text_size(text::XS.size).font_weight(FontWeight::MEDIUM).child("Q&A moderation")).child(small("Control how audience questions appear and whether participants can vote.", cx).mt_0p5()).child(div().mt_3().child(PrefGroup::new().rows(rows))))
                     .child(
                         v_flex()
                             .child(div().text_size(text::XS.size).font_weight(FontWeight::MEDIUM).child("Join code & QR code"))
@@ -4233,7 +4176,7 @@ impl AudiencePage {
                                     .rounded(radius::xl())
                                     .bg(k.surface_secondary)
                                     .p_3p5()
-                                    .child(div().size_20().flex_none().rounded(radius::lg()).bg(k.white).p_1p5().children(qr.map(|i| img(i).size_full())))
+                                    .child(div().size_20().flex_none().rounded(radius::md()).bg(k.white).p_1p5().children(qr.map(|i| img(i).size_full())))
                                     .child(
                                         v_flex()
                                             .flex_1()
@@ -4298,7 +4241,7 @@ impl AudiencePage {
                                     .w(px(96.))
                                     .items_center()
                                     .gap_1p5()
-                                    .rounded(radius::lg())
+                                    .rounded(radius::md())
                                     .p_2()
                                     .cursor_pointer()
                                     .bg(if active {
@@ -4364,13 +4307,7 @@ impl AudiencePage {
                         )
                         .into_any_element()
                 };
-                let group = |rows: Vec<AnyElement>| {
-                    v_flex()
-                        .rounded(radius::lg())
-                        .bg(k.surface_secondary)
-                        .children(rows)
-                        .into_any_element()
-                };
+                let group = |rows: Vec<AnyElement>| PrefGroup::new().rows(rows).into_any_element();
                 let modes = SegmentedControl::new(ids::style("preview-mode"), "Preview type")
                     .options([
                         SegmentOption::new("question", "Question"),
@@ -4468,7 +4405,7 @@ impl AudiencePage {
                                             .child(
                                                 div()
                                                     .truncate()
-                                                    .text_size(text::SM.size)
+                                                    .text_size(text::XS.size)
                                                     .font_weight(FontWeight::MEDIUM)
                                                     .child(who.clone()),
                                             )
@@ -4516,7 +4453,7 @@ impl AudiencePage {
                                         .absolute()
                                         .right_0()
                                         .top_10()
-                                        .rounded(radius::lg())
+                                        .rounded(radius::md())
                                         .bg(k.surface_elevated)
                                         .p_1()
                                         .child(
@@ -4537,7 +4474,7 @@ impl AudiencePage {
                     .collect();
                 v_flex()
                     .gap_5()
-                    .child(v_flex().child(div().text_size(text::SM.size).child("Invite others to help you with managing this engagement.")).child(small("They get a sign-in link by email to moderate questions and polls from the website. No account needed.", cx).mt_0p5()))
+                    .child(v_flex().child(div().text_size(text::XS.size).child("Invite others to help you with managing this engagement.")).child(small("They get a sign-in link by email to moderate questions and polls from the website. No account needed.", cx).mt_0p5()))
                     .child(
                         h_flex()
                             .gap_2p5()
@@ -4594,13 +4531,55 @@ impl AudiencePage {
             SettingsSection::Screens => "On Screens",
             SettingsSection::Collaboration => "Collaboration",
         };
+        let mut nav = |id: &'static str,
+                       label: &'static str,
+                       icon: KairoIcon,
+                       s: SettingsSection,
+                       badge: Option<usize>,
+                       cx: &mut Context<Self>| {
+            h_flex()
+                .id(id)
+                .test_support()
+                .role(Role::Button)
+                .aria_label(label)
+                .justify_between()
+                .gap_2p5()
+                .px_2p5()
+                .h_7()
+                .rounded(radius::md())
+                .cursor_pointer()
+                .text_size(text::XS.size)
+                .font_weight(FontWeight::MEDIUM)
+                .bg(kairo_ui_kit::motion::selection(
+                    ("engage-selection", id),
+                    section == s,
+                    window,
+                    cx,
+                ))
+                .when(section != s, |d| d.hover(|style| style.bg(k.ink(0.05))))
+                .on_click(cx.listener(move |t, _, _, cx| t.set_section(s, cx)))
+                .child(
+                    h_flex()
+                        .gap_2p5()
+                        .child(Icon::new(icon).size_4())
+                        .child(label),
+                )
+                .children(badge.filter(|n| *n > 0).map(|n| {
+                    div()
+                        .rounded_full()
+                        .bg(k.white.opacity(0.1))
+                        .px_1p5()
+                        .text_size(text::MICRO.size)
+                        .child(n.to_string())
+                }))
+        };
         // The app's Settings layout: a sidebar panel with the sections, and
         // a header naming the open one over its scrolling pane.
         let sidebar = v_flex()
-            .w(px(208.))
+            .w(px(200.))
             .h_full()
             .flex_none()
-            .bg(k.glass_panel())
+            .bg(k.surface_secondary)
             .border_r_1()
             .border_color(k.panel_border)
             .px_3()
@@ -4654,21 +4633,8 @@ impl AudiencePage {
             .min_w_0()
             .h_full()
             .child(
-                h_flex()
-                    .flex_none()
-                    .h_12()
-                    .items_center()
-                    .justify_between()
-                    .px_6()
-                    .border_b_1()
-                    .border_color(k.panel_border)
-                    .child(
-                        div()
-                            .text_size(text::BASE.size)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(k.text_primary)
-                            .child(title),
-                    )
+                div()
+                    .modal_header(modal_path("Settings", title, cx), cx)
                     .child(
                         Button::new(ids::DIALOG_CLOSE)
                             .cursor_pointer()
@@ -4686,21 +4652,11 @@ impl AudiencePage {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .px_6()
+                    .px_5()
                     .py_5()
                     .child(pane),
             )
-            .child(
-                h_flex()
-                    .flex_none()
-                    .justify_end()
-                    .gap_2()
-                    .px_6()
-                    .py_3()
-                    .border_t_1()
-                    .border_color(k.panel_border)
-                    .child(footer),
-            );
+            .child(div().modal_footer(cx).child(footer));
         div()
             .id(ids::DIALOG)
             .test_support()
@@ -4709,7 +4665,7 @@ impl AudiencePage {
             .flex()
             .items_center()
             .justify_center()
-            .bg(k.scrim())
+            .child(kairo_ui_kit::motion::backdrop("engage-settings-scrim", cx))
             .occlude()
             .on_key_down(cx.listener(|t, e: &KeyDownEvent, _, cx| {
                 if e.keystroke.key == "escape" {
@@ -4722,14 +4678,12 @@ impl AudiencePage {
                     .id("engage-dialog-panel")
                     .role(Role::Dialog)
                     .aria_label("Settings")
-                    .w(px(780.))
-                    .h(px(640.))
+                    .w(px(800.))
+                    .max_w(relative(0.95))
+                    .h(px(560.))
                     .max_h(relative(0.9))
                     .overflow_hidden()
-                    .rounded(radius::xl())
-                    .bg(k.surface_menu)
-                    .border_1()
-                    .border_color(k.surface_menu_line)
+                    .dialog_surface(cx)
                     .child(sidebar)
                     .child(content)
                     .focus_trap("engage-dialog-panel", self.dialog_focus.handle()),

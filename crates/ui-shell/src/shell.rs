@@ -676,6 +676,7 @@ impl Shell {
     /// `apikeys`, `account`, `audio`, `scripture`, …
     pub fn open_settings(&mut self, section: &'static str, cx: &mut Context<Self>) {
         self.overlay_view = None;
+        self.overlay_leaving = None;
         self.overlay = Some(Overlay::Settings);
         self.settings_section = Some(section);
         cx.notify();
@@ -698,25 +699,43 @@ impl Shell {
         }
     }
 
+    /// A view with its own exit transition has finished. A late completion
+    /// must never dismiss a replacement or start a second fade.
+    pub fn overlay_did_close(&mut self, id: gpui_kit::EntityId, cx: &mut Context<Self>) {
+        if self
+            .overlay_view
+            .as_ref()
+            .is_some_and(|view| view.entity_id() == id)
+        {
+            self.overlay = None;
+            self.overlay_view = None;
+            cx.notify();
+        }
+    }
+
     /// Closes the overlay window.
     pub fn close_overlay(&mut self, cx: &mut Context<Self>) {
         self.overlay = None;
         // The window fades out rather than vanishing; it is gone for every
         // other purpose already.
-        self.overlay_leaving = self.overlay_view.take().map(|view| {
-            let done = cx.spawn(async move |this, cx| {
-                cx.background_executor()
-                    .timer(std::time::Duration::from_millis(
-                        kairo_ui_kit::motion::EXIT_MS,
-                    ))
-                    .await;
-                let _ = this.update(cx, |this, cx| {
-                    this.overlay_leaving = None;
-                    cx.notify();
+        self.overlay_leaving = self
+            .overlay_view
+            .take()
+            .filter(|_| !kairo_ui_kit::KairoThemeExt::reduced_motion(&**cx))
+            .map(|view| {
+                let done = cx.spawn(async move |this, cx| {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(
+                            kairo_ui_kit::motion::EXIT_MS,
+                        ))
+                        .await;
+                    let _ = this.update(cx, |this, cx| {
+                        this.overlay_leaving = None;
+                        cx.notify();
+                    });
                 });
+                (view, done)
             });
-            (view, done)
-        });
         cx.notify();
     }
 

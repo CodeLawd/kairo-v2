@@ -33,12 +33,12 @@ impl Tuning {
     };
     /// A page arriving.
     pub const PAGE: Tuning = Tuning {
-        response: 0.5,
+        response: kairo_ui_kit::motion::DIALOG_IN.as_secs_f32(),
         damping: 1.0,
     };
     /// The stage leaving for the booth.
     pub const LEAVE: Tuning = Tuning {
-        response: 0.3,
+        response: kairo_ui_kit::motion::EXIT_MS as f32 / 1000.,
         damping: 1.0,
     };
 

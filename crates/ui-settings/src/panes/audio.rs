@@ -412,9 +412,9 @@ impl SettingsWindow {
             )
             .child(
                 v_flex()
-                    .rounded(radius::lg())
+                    .rounded(radius::xl())
                     .overflow_hidden()
-                    .bg(k.surface_tertiary)
+                    .bg(k.surface_secondary)
                     .child(
                         h_flex()
                             .gap_3()
@@ -489,8 +489,8 @@ impl SettingsWindow {
             .child(
                 v_flex()
                     .gap_2()
-                    .rounded(radius::lg())
-                    .bg(k.surface_tertiary)
+                    .rounded(radius::xl())
+                    .bg(k.surface_secondary)
                     .p(px(14.))
                     .child(
                         div()

@@ -1,6 +1,8 @@
 //! The Live popover body and the Capture Settings window.
 
+use kairo_ui_kit::components::ModalLayout;
 use kairo_ui_kit::components::PopoverTriggerExt;
+use kairo_ui_kit::components::pref_group::{group, row};
 use std::rc::Rc;
 
 use gpui_kit::base::TestSupportExt;
@@ -10,9 +12,9 @@ use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{Icon, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    AnyElement, App, AppContext, Context, ElementId, Entity, EventEmitter, FontWeight,
-    InteractiveElement, IntoElement, ParentElement, Render, Role, SharedString,
-    StatefulInteractiveElement, Styled, Subscription, Task, Window, div, px, size,
+    AnyElement, App, AppContext, Context, ElementId, Entity, EventEmitter, InteractiveElement,
+    IntoElement, ParentElement, Render, Role, SharedString, StatefulInteractiveElement, Styled,
+    Subscription, Task, Window, div, px, size,
 };
 use kairo_domain::capture::{
     CAPTURE_BITRATES, CAPTURE_CODECS, CAPTURE_FRAME_RATES, CAPTURE_RESOLUTIONS, capture_source_for,
@@ -307,63 +309,6 @@ pub struct CaptureSettingsWindow {
 
 impl EventEmitter<CaptureWindowEvent> for CaptureSettingsWindow {}
 
-/// One `Row`: label, optional hint, control.
-fn row(label: &str, hint: Option<String>, control: AnyElement, cx: &App) -> AnyElement {
-    let k = cx.kairo();
-    h_flex()
-        .min_h(px(44.))
-        .items_center()
-        .justify_between()
-        .gap_3()
-        .px_3p5()
-        .py_2()
-        .child(
-            v_flex()
-                .min_w_0()
-                .flex_1()
-                .child(
-                    div()
-                        .text_size(text::SM.size)
-                        .text_color(k.text_primary)
-                        .child(label.to_owned()),
-                )
-                .when_some(hint, |this, hint| {
-                    this.child(
-                        div()
-                            .mt_1()
-                            .text_size(text::XS.size)
-                            .text_color(k.text(TextStep::T500))
-                            .child(hint),
-                    )
-                }),
-        )
-        .child(div().flex_shrink_0().child(control))
-        .into_any_element()
-}
-
-/// One `Group`: a title over rounded rows.
-fn group(title: &str, rows: Vec<AnyElement>, cx: &App) -> AnyElement {
-    let k = cx.kairo();
-    v_flex()
-        .gap_2()
-        .child(
-            div()
-                .px_0p5()
-                .text_size(text::SM.size)
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(k.text_primary)
-                .child(title.to_owned()),
-        )
-        .child(
-            v_flex()
-                .rounded(radius::xl())
-                .overflow_hidden()
-                .bg(k.surface_tertiary)
-                .children(rows),
-        )
-        .into_any_element()
-}
-
 /// A select (`SELECT`): the current label, a menu of options.
 fn select(
     id: &'static str,
@@ -511,7 +456,7 @@ impl Render for CaptureSettingsWindow {
             ),
             row(
                 "Size",
-                None,
+                None::<String>,
                 {
                     let save = save.clone();
                     select(
@@ -544,7 +489,7 @@ impl Render for CaptureSettingsWindow {
             ),
             row(
                 "Frame rate",
-                None,
+                None::<String>,
                 {
                     let save = save.clone();
                     select(
@@ -623,7 +568,7 @@ impl Render for CaptureSettingsWindow {
             let save = save.clone();
             file.push(row(
                 "Quality",
-                None,
+                None::<String>,
                 select(
                     "capture-quality",
                     "Quality",
@@ -744,39 +689,23 @@ impl Render for CaptureSettingsWindow {
         let handle = self
             .frame
             .update(cx, |f, cx| f.drag_handle("capture-settings-drag", cx));
-        let header = handle
-            .flex()
-            .items_center()
-            .gap_3()
-            .px_5()
-            .pb_2()
-            .pt_4()
-            .child(
-                div()
-                    .min_w_0()
-                    .flex_1()
-                    .text_size(px(15.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(k.text_primary)
-                    .child("Capture Settings"),
-            )
-            .child(
-                div()
-                    .id(ids::WINDOW_CLOSE)
-                    .test_support()
-                    .role(Role::Button)
-                    .aria_label("Close")
-                    .size_7()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded_md()
-                    .cursor_pointer()
-                    .text_color(k.text(TextStep::T400))
-                    .hover(move |s| s.bg(k.surface_tertiary).text_color(k.text_primary))
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(CaptureWindowEvent)))
-                    .child(Icon::new(KairoIcon::X).size(px(14.))),
-            );
+        let header = handle.modal_header("Capture Settings", cx).child(
+            div()
+                .id(ids::WINDOW_CLOSE)
+                .test_support()
+                .role(Role::Button)
+                .aria_label("Close")
+                .size_7()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_md()
+                .cursor_pointer()
+                .text_color(k.text(TextStep::T400))
+                .hover(move |s| s.bg(k.surface_tertiary).text_color(k.text_primary))
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(CaptureWindowEvent)))
+                .child(Icon::new(KairoIcon::X).size(px(14.))),
+        );
         let mut body = v_flex().gap_5();
         if recording {
             body = body.child(
@@ -794,9 +723,9 @@ impl Render for CaptureSettingsWindow {
             );
         }
         body = body
-            .child(group("Picture", picture, cx))
-            .child(group("File", file, cx))
-            .child(group("Sound", sound, cx));
+            .child(group(Some("Picture"), None, picture, cx))
+            .child(group(Some("File"), None, file, cx))
+            .child(group(Some("Sound"), None, sound, cx));
         if !recording && let Some(error) = &status.error {
             body = body.child(
                 div()
@@ -813,11 +742,8 @@ impl Render for CaptureSettingsWindow {
             );
         }
         let reveal = self.capture.clone();
-        let footer = h_flex()
-            .gap_2()
-            .bg(k.surface_tertiary)
-            .px_5()
-            .py_3p5()
+        let footer = div()
+            .modal_footer(cx)
             .child(
                 secondary_button(ids::WINDOW_REVEAL, "Show in Finder", cx)
                     .on_click(move |_, _, cx| reveal.read(cx).backend().reveal()),
@@ -836,9 +762,7 @@ impl Render for CaptureSettingsWindow {
                     .min_h_0()
                     .flex_1()
                     .overflow_y_scroll()
-                    .px_5()
-                    .pb_5()
-                    .pt_2()
+                    .p_5()
                     .child(body),
             )
             .child(footer);

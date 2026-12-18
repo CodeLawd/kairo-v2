@@ -206,7 +206,8 @@ pub struct Lyrics {
     shown: Vec<usize>,
     selected: Option<String>,
     filter: Filter,
-    sort: Sort,
+    /// The order the operator chose; `None` leaves it to the library.
+    sort: Option<Sort>,
     viewing_setlist: Option<String>,
     active_library: String,
     pending_open: Option<String>,
@@ -227,6 +228,11 @@ pub struct Lyrics {
     picks: Picks,
     error: Option<String>,
     rail_error: Option<String>,
+    offer_hymnal: bool,
+    greet_hymnal: bool,
+    hymnal_open: bool,
+    hymnal_covered: bool,
+    adding_hymnal: bool,
     renaming_setlist: Option<String>,
     landed_setlist: Option<String>,
     _landed: Option<Task<()>>,
@@ -271,7 +277,7 @@ impl Lyrics {
             shown: Vec::new(),
             selected: None,
             filter: Filter::All,
-            sort: Sort::Title,
+            sort: None,
             viewing_setlist: None,
             active_library: DEFAULT_LIBRARY_ID.into(),
             pending_open: None,
@@ -290,6 +296,11 @@ impl Lyrics {
             picks: Picks::default(),
             error: None,
             rail_error: None,
+            offer_hymnal: snapshot.offer_hymnal,
+            greet_hymnal: snapshot.greet_hymnal,
+            hymnal_open: false,
+            hymnal_covered: false,
+            adding_hymnal: false,
             renaming_setlist: None,
             landed_setlist: None,
             _landed: None,
@@ -399,7 +410,7 @@ impl Lyrics {
                 fts: self.fts.as_deref(),
                 setlist: self.viewing_setlist.is_some().then_some(setlist.as_slice()),
                 filter: self.filter,
-                sort: self.sort,
+                sort: self.sort(),
             },
         );
         if let Some(id) = self.pending_open.clone()
@@ -459,7 +470,9 @@ impl Lyrics {
         self.filter
     }
     pub fn sort(&self) -> Sort {
-        self.sort
+        self.sort.unwrap_or_else(|| {
+            rows::default_sort(&self.songs, &self.libraries, &self.active_library)
+        })
     }
     pub fn libraries(&self) -> &LibraryState {
         &self.libraries
@@ -529,6 +542,17 @@ impl Lyrics {
     pub fn rail_error(&self) -> Option<&str> {
         self.rail_error.as_deref()
     }
+    /// The sidebar offers the hymnal, unless its hymns are already here.
+    pub fn offer_hymnal(&self) -> bool {
+        self.offer_hymnal && !self.songs.iter().any(|s| rows::hymn_number(s).is_some())
+    }
+    /// The hymnal's dialog is showing.
+    pub fn hymnal_open(&self) -> bool {
+        self.hymnal_open && !self.hymnal_covered && self.offer_hymnal()
+    }
+    pub fn adding_hymnal(&self) -> bool {
+        self.adding_hymnal
+    }
     pub fn renaming_setlist(&self) -> Option<&str> {
         self.renaming_setlist.as_deref()
     }
@@ -587,7 +611,7 @@ impl Lyrics {
     }
 
     pub fn set_sort(&mut self, sort: Sort, cx: &mut Context<Self>) {
-        self.sort = sort;
+        self.sort = Some(sort);
         self.refresh();
         cx.notify();
     }
@@ -1282,6 +1306,85 @@ impl Lyrics {
             });
         })
         .detach();
+    }
+
+    // ─── Hymnal ─────────────────────────────────────────────────────────────
+
+    /// Introduces the hymnal the first time the page is in view. The app calls
+    /// this whenever nothing covers the page; it opens once.
+    pub fn greet_with_hymnal(&mut self, cx: &mut Context<Self>) {
+        if !self.greet_hymnal
+            || !self.offer_hymnal()
+            || self.editing.is_some()
+            || self.import_open
+            || self.usage.is_some()
+        {
+            return;
+        }
+        self.greet_hymnal = false;
+        self.hymnal_open = true;
+        cx.notify();
+    }
+
+    /// Hides the hymnal's dialog while something of the app's is in front.
+    pub fn cover_hymnal(&mut self, covered: bool, cx: &mut Context<Self>) {
+        if self.hymnal_covered != covered {
+            self.hymnal_covered = covered;
+            cx.notify();
+        }
+    }
+
+    /// Closes the dialog; the sidebar keeps the offer.
+    pub fn skip_hymnal(&mut self, cx: &mut Context<Self>) {
+        if self.adding_hymnal || !self.hymnal_open {
+            return;
+        }
+        self.hymnal_open = false;
+        self.transfer(LyricsCall::SkipHymnal, cx);
+        cx.notify();
+    }
+
+    /// Adds the shipped hymnal, then shows the library holding it.
+    pub fn add_hymnal(&mut self, cx: &mut Context<Self>) {
+        if self.adding_hymnal {
+            return;
+        }
+        self.adding_hymnal = true;
+        self.rail_error = None;
+        let call = ask(&self.backend, LyricsCall::AddHymnal);
+        cx.spawn(async move |this, cx| {
+            let answer = call.await;
+            let _ = this.update(cx, |this, cx| {
+                this.adding_hymnal = false;
+                match answer {
+                    Ok(LyricsAnswer::Hymnal {
+                        songs,
+                        libraries,
+                        library_id,
+                    }) => {
+                        this.offer_hymnal = false;
+                        this.merge_songs(songs);
+                        this.libraries = libraries;
+                        this.hymnal_open = false;
+                        this.select_library(library_id, cx);
+                        cx.emit(LyricsEvent::Notify(
+                            "Sacred Songs and Solos is in your library".into(),
+                        ));
+                    }
+                    Ok(_) => {}
+                    Err(e) => this.rail_error = Some(clean_error(&e)),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub fn dismiss_hymnal(&mut self, cx: &mut Context<Self>) {
+        self.offer_hymnal = false;
+        self.transfer(LyricsCall::DismissHymnal, cx);
+        cx.notify();
     }
 
     // ─── Transfer ───────────────────────────────────────────────────────────

@@ -1,7 +1,6 @@
 //! The Settings window (`Settings.tsx`): a movable in-app window laid out as
-//! macOS System Settings. A frosted sidebar with the traffic lights, search,
-//! the account card and the panes; a title bar with the back and forward
-//! capsule; the pane's grouped boxes below.
+//! macOS System Settings. A solid sidebar with the traffic lights, search,
+//! the account card and the panes; a title bar with a breadcrumb and history controls; the pane's grouped boxes below.
 
 use crate::backend::{BackendEvent, SettingsBackend};
 use crate::model::{History, Section, nav_items};
@@ -24,6 +23,7 @@ use kairo_domain::scripture::ScriptureTranslationOption;
 use kairo_domain::settings::AppSettings;
 use kairo_domain::status::UpdateStatus;
 use kairo_ui_kit::ControlSize;
+use kairo_ui_kit::components::{ModalLayout, modal_path};
 use kairo_ui_kit::components::{MovableDialog, MovableDialogEvent, TrafficLights};
 use kairo_ui_kit::tokens::{TextStep, radius, text};
 use kairo_ui_kit::{KairoIcon, KairoThemeExt};
@@ -33,7 +33,7 @@ use std::time::Duration;
 use ui_account::Account;
 
 /// The window's size when nothing is remembered (`SETTINGS_FRAME`).
-pub const FRAME: (f32, f32) = (760.0, 640.0);
+pub const FRAME: (f32, f32) = (800.0, 560.0);
 /// The smallest it may be (`SETTINGS_MIN`).
 pub const FRAME_MIN: (f32, f32) = (640.0, 480.0);
 /// How long "Saved" shows.
@@ -182,7 +182,7 @@ impl SettingsWindow {
         let settings = seed.unwrap_or_else(|| {
             AppSettings::defaults(kairo_domain::overlay_defaults::DEFAULT_OVERLAY_SETTINGS.clone())
         });
-        let query = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
+        let query = cx.new(|cx| InputState::new(window, cx).placeholder("Search Settings"));
         let font_size = cx.new(|_| slider(12.0, 24.0, 1.0, settings.display.font_size));
         let transcript_size =
             cx.new(|_| slider(12.0, 48.0, 1.0, settings.display.transcription_font_size));
@@ -789,7 +789,7 @@ impl SettingsWindow {
 
     // ── Layout ──────────────────────────────────────────────────────────
 
-    fn render_sidebar(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_sidebar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let k = *cx.kairo();
         let query = self.query.read(cx).value().to_string();
         let items = nav_items(&query);
@@ -823,10 +823,11 @@ impl SettingsWindow {
         let entity = cx.entity();
         handle
             .h_full()
-            .bg(k.glass_panel())
+            .bg(k.surface_secondary)
             .child(
                 v_flex()
-                    .w(px(220.))
+                    .w(px(200.))
+                    .flex_shrink_0()
                     .h_full()
                     .border_r_1()
                     .border_color(k.panel_border)
@@ -846,7 +847,7 @@ impl SettingsWindow {
                                 .gap_1p5()
                                 .items_center()
                                 .rounded(radius::lg())
-                                .bg(k.surface_secondary)
+                                .bg(k.surface_tertiary)
                                 .px_2()
                                 .child(
                                     Icon::new(KairoIcon::ScanSearch)
@@ -882,9 +883,9 @@ impl SettingsWindow {
                             .cursor_pointer()
                             .map(|this| {
                                 if current == Section::Account {
-                                    this.bg(k.white.opacity(0.1))
+                                    this.bg(k.ink(0.09))
                                 } else {
-                                    this.hover(|s| s.bg(k.white.opacity(0.05)))
+                                    this.hover(|s| s.bg(k.ink(0.05)))
                                 }
                             })
                             .child(widgets::avatar(initials, 32.0, cx))
@@ -926,8 +927,8 @@ impl SettingsWindow {
                             .flex_1()
                             .min_h_0()
                             .overflow_y_scroll()
-                            .gap_1()
-                            .px_2()
+                            .gap_0p5()
+                            .px_2p5()
                             .pb_3()
                             .when(items.is_empty(), |this| {
                                 this.child(
@@ -943,6 +944,12 @@ impl SettingsWindow {
                             })
                             .children(items.into_iter().map(|section| {
                                 let active = section == current;
+                                let selection = kairo_ui_kit::motion::selection(
+                                    ("settings-selection", section.id()),
+                                    active,
+                                    window,
+                                    cx,
+                                );
                                 let entity = entity.clone();
                                 h_flex()
                                     .id(SharedString::from(ids::nav(section.id())))
@@ -956,23 +963,19 @@ impl SettingsWindow {
                                     .aria_selected(active)
                                     .tab_index(0)
                                     .w_full()
-                                    .gap(px(10.))
+                                    .gap_2()
                                     .items_center()
-                                    .rounded(radius::lg())
+                                    .rounded(radius::md())
                                     .px(px(10.))
-                                    .py_2()
-                                    .text_size(text::SM.size)
-                                    .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                    .h_7()
+                                    .text_size(text::XS.size)
                                     .cursor_pointer()
-                                    .map(|this| {
-                                        if active {
-                                            this.bg(k.white.opacity(0.1)).text_color(k.text_primary)
-                                        } else {
-                                            this.text_color(k.text(TextStep::T400)).hover(|s| {
-                                                s.bg(k.white.opacity(0.05))
-                                                    .text_color(k.text(TextStep::T200))
-                                            })
-                                        }
+                                    .bg(selection)
+                                    .text_color(k.text_primary)
+                                    .when(!active, |this| {
+                                        this.hover(|s| {
+                                            s.bg(k.ink(0.05)).text_color(k.text(TextStep::T200))
+                                        })
                                     })
                                     .child(Icon::new(section.icon()).size(px(15.)))
                                     .child(div().min_w_0().truncate().child(section.label()))
@@ -1003,7 +1006,8 @@ impl SettingsWindow {
                 .aria_label(label)
                 .tab_index(0)
                 .h_7()
-                .w_8()
+                .w_7()
+                .rounded(radius::md())
                 .flex()
                 .items_center()
                 .justify_center()
@@ -1027,51 +1031,38 @@ impl SettingsWindow {
             dialog.drag_handle("settings-header-drag", cx)
         });
         handle
-            .bg(k.glass_panel())
+            .bg(k.surface)
             .child(
-                h_flex()
-                    .gap_3()
-                    .items_center()
-                    .border_b_1()
-                    .border_color(k.panel_border)
-                    .px_6()
-                    .py_4()
-                    .child(
-                        // Back and forward share one capsule, as in System Settings.
-                        h_flex()
-                            .h_7()
-                            .items_center()
-                            .rounded_full()
-                            .overflow_hidden()
-                            .bg(k.surface_tertiary)
-                            .child(chevron(
-                                ids::BACK,
-                                "Back",
-                                KairoIcon::ChevronLeft,
-                                can_back,
-                                -1,
-                                cx,
-                            ))
-                            .child(div().h_4().w_px().bg(k.surface_elevated))
-                            .child(chevron(
-                                ids::FORWARD,
-                                "Forward",
-                                KairoIcon::ChevronRight,
-                                can_forward,
-                                1,
-                                cx,
-                            )),
+                div()
+                    .modal_header(
+                        modal_path(
+                            "Settings",
+                            div()
+                                .id(ids::TITLE)
+                                .test_support()
+                                .role(Role::Heading)
+                                .truncate()
+                                .child(self.section().label()),
+                            cx,
+                        ),
+                        cx,
                     )
-                    .child(
-                        div()
-                            .id(ids::TITLE)
-                            .test_support()
-                            .role(Role::Heading)
-                            .text_size(px(15.))
-                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                            .text_color(k.text_primary)
-                            .child(self.section().label()),
-                    ),
+                    .child(chevron(
+                        ids::BACK,
+                        "Back",
+                        KairoIcon::ChevronLeft,
+                        can_back,
+                        -1,
+                        cx,
+                    ))
+                    .child(chevron(
+                        ids::FORWARD,
+                        "Forward",
+                        KairoIcon::ChevronRight,
+                        can_forward,
+                        1,
+                        cx,
+                    )),
             )
             .into_any_element()
     }
@@ -1144,7 +1135,7 @@ impl Focusable for SettingsWindow {
 impl Render for SettingsWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let k = *cx.kairo();
-        let sidebar = self.render_sidebar(cx);
+        let sidebar = self.render_sidebar(window, cx);
         let header = self.render_header(cx);
         let pane = self.render_pane(window, cx);
         let content = h_flex()

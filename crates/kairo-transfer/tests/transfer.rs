@@ -16,7 +16,7 @@ use kairo_orchestrator::live_plan::{LivePlanService, SermonPlanStore};
 use kairo_store::settings::{LaunchContext, SettingsStore, random_uuid};
 use kairo_transfer::{
     Clock, CommitProgress, FileDialogs, KairoOpenQueue, KairoOpened, LibrariesService,
-    PassagesService, SetlistService, SongUsageService, TransferService, delete_song,
+    PassagesService, SetlistService, SongUsageService, TransferService, add_hymnal, delete_song,
     kairo_paths_in, remove_document_from_libraries, song_usage_file_name,
 };
 use serde_json::{Value, json};
@@ -753,6 +753,54 @@ fn legacy_single_list_setlist_migrates() {
     let state = s.snapshot();
     assert_eq!(state.lists.len(), 1);
     assert_eq!(state.lists[0].song_ids, ["a", "b"]);
+}
+
+#[test]
+fn the_hymnal_lands_in_its_own_library_and_keeps_user_changes() {
+    rt().block_on(async {
+        let app = app_with(&[song(1)], &[]).await;
+        let (state, id) = add_hymnal(&app.lyrics, &app.libraries).await.unwrap();
+        assert_eq!(state.libraries.len(), 1);
+        assert_eq!(state.libraries[0].name, "Sacred Songs and Solos");
+        assert_eq!(state.assignments.len(), 1200);
+        assert!(state.assignments.values().all(|l| *l == id));
+        assert_eq!(app.lyrics.get_library().await.unwrap().len(), 1201);
+
+        // An edited hymn, one filed elsewhere and one deleted.
+        let mut edited = app.lyrics.get_song("sankey-0001").await.unwrap().unwrap();
+        edited.title = "Ours".into();
+        app.lyrics.update_song("sankey-0001", edited).await.unwrap();
+        let other = app
+            .libraries
+            .apply(LibrariesCommand::Create {
+                kind: LibraryKind::Songs,
+                name: "Sunday".into(),
+            })
+            .unwrap()
+            .songs
+            .libraries[1]
+            .id
+            .clone();
+        app.libraries
+            .apply(LibrariesCommand::Assign {
+                kind: LibraryKind::Songs,
+                item_ids: vec!["sankey-0002".into()],
+                library_id: other.clone(),
+            })
+            .unwrap();
+        delete_song(&app.lyrics, &app.setlist, &app.libraries, "sankey-0003")
+            .await
+            .unwrap();
+
+        let (state, again) = add_hymnal(&app.lyrics, &app.libraries).await.unwrap();
+        assert_eq!(again, id);
+        assert_eq!(state.libraries.len(), 2);
+        assert_eq!(state.assignments["sankey-0002"], other);
+        assert_eq!(state.assignments["sankey-0003"], id);
+        let kept = app.lyrics.get_song("sankey-0001").await.unwrap().unwrap();
+        assert_eq!(kept.title, "Ours");
+        assert_eq!(app.lyrics.get_library().await.unwrap().len(), 1201);
+    });
 }
 
 #[test]

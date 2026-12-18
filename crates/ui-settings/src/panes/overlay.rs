@@ -98,6 +98,7 @@ impl SettingsWindow {
                     "Show translation",
                     Some("John 3:16 (KJV)"),
                     widgets::toggle(
+                        cx,
                         ids::SHOW_TRANSLATION,
                         "Show translation",
                         ov.show_translation,
@@ -117,6 +118,7 @@ impl SettingsWindow {
                     "Verse numbers",
                     Some("On multi-verse pushes"),
                     widgets::toggle(
+                        cx,
                         ids::VERSE_NUMBERS,
                         "Verse numbers",
                         ov.show_verse_numbers,

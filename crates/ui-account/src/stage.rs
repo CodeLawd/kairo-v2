@@ -129,6 +129,6 @@ pub fn primary(
 fn entry<E: Styled>(el: E, progress: f32, ix: usize) -> E {
     let progress = crate::fluid::staged(progress, ix, 3);
     el.relative()
-        .top(rems(1.5 * (1. - progress)))
+        .top(rems(0.25 * (1. - progress)))
         .opacity(progress)
 }

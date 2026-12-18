@@ -18,14 +18,18 @@ static PLACEHOLDER_TITLE: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?:untitled|unknown|song|lyrics|new song|document|untitled [0-9]+|untitled copy)$")
 });
 
+/// "Refrão" becomes "Refrao".
+pub fn unaccented(value: &str) -> String {
+    value
+        .nfd()
+        .filter(|c| !('\u{0300}'..='\u{036F}').contains(c))
+        .collect()
+}
+
 /// Lower case, unaccented and punctuation-free: the form two transcriptions
 /// of one song share.
 pub fn canonical(value: &str) -> String {
-    let stripped: String = value
-        .nfd()
-        .filter(|c| !('\u{0300}'..='\u{036F}').contains(c))
-        .collect();
-    let mapped: String = stripped
+    let mapped: String = unaccented(value)
         .to_lowercase()
         .chars()
         .map(|c| {

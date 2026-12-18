@@ -3,6 +3,7 @@
 //! Discard and Review dialogs.
 
 use kairo_ui_kit::ControlSize;
+use kairo_ui_kit::components::ModalLayout;
 use kairo_ui_kit::components::PopoverTriggerExt;
 use std::time::Duration;
 
@@ -465,28 +466,20 @@ impl ServicePanel {
         let panel = cx.entity().downgrade();
         let content = v_flex()
             .size_full()
-            .p_5()
+            .child(handle.modal_header("Save service", cx))
             .child(
-                handle
-                    .child(
-                        div()
-                            .text_size(text::BASE.size)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(k.text_primary)
-                            .child("Save service"),
-                    )
-                    .child(
-                        div()
-                            .mt_1p5()
-                            .text_size(text::SM.size)
-                            .text_color(k.text(TextStep::T400))
-                            .child("Transcription stops and this message is saved. Name it now — leave the name blank and it is filed by date."),
-                    ),
+                div()
+                    .px_5()
+                    .pt_4()
+                    .text_size(text::XS.size)
+                    .text_color(k.text(TextStep::T400))
+                    .child("Transcription stops and this message is saved. Name it now — leave the name blank and it is filed by date."),
             )
             .child(
                 v_flex()
-                    .mt_5()
-                    .gap_4()
+                    .mt_4()
+                    .px_5()
+                    .gap_3()
                     .child(field(
                         "Service name",
                         Input::new(&self.title).kairo_size()
@@ -552,6 +545,7 @@ impl ServicePanel {
                     div()
                         .id(ids::ERROR)
                         .test_support()
+                        .px_5()
                         .mt_3()
                         .text_size(text::LABEL.size)
                         .text_color(k.danger_text)
@@ -559,11 +553,10 @@ impl ServicePanel {
                 )
             })
             .child(
-                h_flex()
-                    .mt_5()
-                    .items_center()
+                div()
+                    .mt_auto()
+                    .modal_footer(cx)
                     .justify_between()
-                    .gap_2()
                     .child(
                         Button::new(ids::DISCARD_LINK).cursor_pointer()
                             .ghost()

@@ -27,6 +27,10 @@ pub struct LyricsSnapshot {
     pub gloss_color: String,
     /// The main output's lyrics-theme background, drawn under each card.
     pub card_background: CardBackground,
+    /// Offer the shipped hymnal: neither added nor turned down yet.
+    pub offer_hymnal: bool,
+    /// The hymnal has not been introduced yet: greet with its dialog first.
+    pub greet_hymnal: bool,
 }
 
 /// What a lyric card draws under its lines: the projected lyrics theme's
@@ -145,6 +149,13 @@ pub enum LyricsCall {
     PickSongFiles,
     /// Reads dropped files; answers [`LyricsAnswer::Files`].
     ReadSongFiles(Vec<std::path::PathBuf>),
+    /// Adds the shipped hymnal and its library; answers
+    /// [`LyricsAnswer::Hymnal`].
+    AddHymnal,
+    /// The hymnal's dialog was skipped: the sidebar keeps the offer.
+    SkipHymnal,
+    /// The hymnal was turned down: stop offering it.
+    DismissHymnal,
     /// `window.open(url)` for a web hit whose lyrics cannot be imported.
     OpenUrl(String),
 }
@@ -166,6 +177,11 @@ pub enum LyricsAnswer {
     ImportBatch(Vec<Result<LyricsSong, String>>),
     Sections(Vec<LyricsSongSection>),
     Files(Vec<SongFile>),
+    Hymnal {
+        songs: Vec<LyricsSong>,
+        libraries: LibraryState,
+        library_id: String,
+    },
 }
 
 /// A song file read for the import queue (`File` in Electron).

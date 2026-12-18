@@ -22,13 +22,13 @@ pub use zoom_control::{ZoomChanged, ZoomControl, ZoomRange};
 pub mod dialogs;
 pub use dialogs::{ConfirmRequest, alert, confirm, messages};
 pub mod modal;
-pub use modal::{Frost, FrostedPanel, MovableDialog, MovableDialogEvent};
+pub use modal::{Frost, FrostedPanel, ModalLayout, MovableDialog, MovableDialogEvent, modal_path};
 pub mod drag;
 pub mod library_section;
 pub mod marquee;
 pub use drag::DragPill;
 pub use library_section::{
-    AddItem, LibraryDragItem, LibraryKind, LibraryRow, LibrarySection, LibrarySectionEvent,
+    AddItem, LibraryDragItem, LibraryKind, LibraryRow, LibrarySection, LibrarySectionEvent, grouped,
 };
 pub use marquee::{Marquee, MarqueeBand, MarqueeStep, PressTarget};
 pub mod rail;

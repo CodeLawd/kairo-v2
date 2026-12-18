@@ -8,6 +8,8 @@ use gpui_kit::FocusHandle;
 use gpui_kit::component::FocusTrapElement;
 use kairo_ui_kit::ControlSize;
 use kairo_ui_kit::components::PopoverTriggerExt;
+use kairo_ui_kit::components::modal::OverlaySurface;
+use kairo_ui_kit::components::{ModalLayout, modal_path};
 use std::sync::Arc;
 
 use gpui_kit::base::TestSupportExt;
@@ -1062,7 +1064,7 @@ impl Render for Inspector {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .bg(k.scrim())
+                        .child(kairo_ui_kit::motion::backdrop("media-inspector-scrim", cx))
                         .occlude()
                         .on_mouse_down(gpui_kit::MouseButton::Left, move |_, _, cx| {
                             backdrop.update(cx, |i, cx| i.cancel(cx))
@@ -1080,10 +1082,7 @@ impl Render for Inspector {
                                 .max_w(viewport.width - px(32.))
                                 .max_h((viewport.height - px(40.)).min(px(800.)))
                                 .overflow_hidden()
-                                .rounded(radius::xl())
-                                .border_1()
-                                .border_color(k.surface_border)
-                                .bg(k.surface_elevated)
+                                .dialog_surface(cx)
                                 .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| {
                                     cx.stop_propagation()
                                 })
@@ -1093,29 +1092,10 @@ impl Render for Inspector {
                                         cx.stop_propagation();
                                     }
                                 }))
-                                .child(
-                                    handle
-                                        .cursor_grab()
-                                        .flex()
-                                        .flex_col()
-                                        .px_5()
-                                        .py_4()
-                                        .border_b_1()
-                                        .border_color(k.surface_border)
-                                        .child(
-                                            div()
-                                                .text_size(text::BASE.size)
-                                                .font_weight(FontWeight::SEMIBOLD)
-                                                .child("Media Inspector"),
-                                        )
-                                        .child(
-                                            div()
-                                                .truncate()
-                                                .text_size(text::XS.size)
-                                                .text_color(k.text(TextStep::T400))
-                                                .child(self.item.name.clone()),
-                                        ),
-                                )
+                                .child(handle.cursor_grab().modal_header(
+                                    modal_path("Media Inspector", self.item.name.clone(), cx),
+                                    cx,
+                                ))
                                 .child(
                                     // Only the body scrolls; header and Save stay put.
                                     h_flex()

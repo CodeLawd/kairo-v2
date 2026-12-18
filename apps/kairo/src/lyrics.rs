@@ -15,20 +15,31 @@ use ui_lyrics::backend::{
     LyricsSnapshot, OnlineSource, Reply, SongFile,
 };
 
+use ui_operator::UiState;
+
 use crate::services::ApplicationServices;
+
+/// In `ui-state.json`: "skipped" once the shipped hymnal's dialog was closed
+/// (the sidebar still offers it), "done" once it was added or turned down.
+const HYMNAL_OFFER_KEY: &str = "kairo.lyrics.hymnalOffer";
 
 pub struct ServicesLyrics {
     services: Arc<ApplicationServices>,
+    ui_state: Arc<dyn UiState>,
     online: Arc<OnlineLyrics>,
 }
 
 impl ServicesLyrics {
-    pub fn new(services: Arc<ApplicationServices>) -> Self {
+    pub fn new(services: Arc<ApplicationServices>, ui_state: Arc<dyn UiState>) -> Self {
         let online = OnlineLyrics::new(
             Arc::new(ReqwestHttp::default()),
             Arc::new(services.licensing.clone()),
         );
-        Self { services, online }
+        Self {
+            services,
+            ui_state,
+            online,
+        }
     }
 }
 
@@ -154,8 +165,11 @@ impl LyricsBackend for ServicesLyrics {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .get_all();
+        let hymnal = self.ui_state.get(HYMNAL_OFFER_KEY);
         LyricsSnapshot {
             card_background: card_background_of(&all),
+            offer_hymnal: hymnal.as_ref().is_none_or(|v| v != "done"),
+            greet_hymnal: hymnal.is_none(),
             // The library is read off the UI thread and arrives as a feed.
             songs: Vec::new(),
             libraries: services.libraries.snapshot().songs,
@@ -244,8 +258,18 @@ impl LyricsBackend for ServicesLyrics {
     fn call(&self, call: LyricsCall, reply: Reply) {
         let services = self.services.clone();
         let online = self.online.clone();
+        let ui_state = self.ui_state.clone();
         self.services.spawn(async move {
-            reply(run(&services, &online, call).await);
+            let hymnal = match call {
+                LyricsCall::SkipHymnal => Some("skipped"),
+                LyricsCall::AddHymnal | LyricsCall::DismissHymnal => Some("done"),
+                _ => None,
+            };
+            let answer = run(&services, &online, call).await;
+            if let (Some(state), Ok(_)) = (hymnal, &answer) {
+                ui_state.set(HYMNAL_OFFER_KEY, state.into());
+            }
+            reply(answer);
         });
     }
 }
@@ -311,6 +335,17 @@ async fn run(
             .apply(command)
             .map(|state| LyricsAnswer::Libraries(state.songs))
             .map_err(|e| text(&e)),
+        LyricsCall::AddHymnal => {
+            let (libraries, library_id) = kairo_transfer::add_hymnal(lyrics, &services.libraries)
+                .await
+                .map_err(|e| text(&e))?;
+            Ok(LyricsAnswer::Hymnal {
+                songs: lyrics.get_library().await.map_err(|e| text(&e))?,
+                libraries,
+                library_id,
+            })
+        }
+        LyricsCall::SkipHymnal | LyricsCall::DismissHymnal => Ok(LyricsAnswer::Done),
         LyricsCall::UsageList { from, to } => Ok(LyricsAnswer::Usage(
             services.song_usage.list(Some(from), Some(to)),
         )),
@@ -487,6 +522,41 @@ async fn run(
     }
 }
 
+/// Introduces the shipped hymnal the first time Lyrics is in plain view:
+/// never over sign-in, setup, the tips or another window, nor while live.
+pub fn greet_with_hymnal(
+    page: &gpui_kit::Entity<ui_lyrics::LyricsWorkspace>,
+    shell: &gpui_kit::Entity<ui_shell::Shell>,
+    flow: &gpui_kit::Entity<ui_account::AccountFlow>,
+    cx: &mut gpui_kit::App,
+) {
+    let model = page.read(cx).model().clone();
+    let (seen_shell, seen_flow) = (shell.downgrade(), flow.downgrade());
+    let check = move |cx: &mut gpui_kit::App| {
+        let (Some(shell), Some(flow)) = (seen_shell.upgrade(), seen_flow.upgrade()) else {
+            return;
+        };
+        let (s, f) = (shell.read(cx), flow.read(cx));
+        let in_view = s.route() == ui_shell::Route::Lyrics
+            && s.launch().ready()
+            && !s.covered()
+            && s.whats_new().is_none()
+            && !s.quit_open()
+            && !s.state().is_live()
+            && !f.blocking()
+            && !f.coaching();
+        model.update(cx, |m, cx| {
+            m.cover_hymnal(!in_view, cx);
+            if in_view {
+                m.greet_with_hymnal(cx);
+            }
+        });
+    };
+    let on_flow = check.clone();
+    cx.observe(shell, move |_, cx| check(cx)).detach();
+    cx.observe(flow, move |_, cx| on_flow(cx)).detach();
+}
+
 /// Creates the page, shares the operator's live rail, registers the ⌘F
 /// finder and answers what the page asks of the application.
 pub fn install(
@@ -533,8 +603,8 @@ pub fn install(
                 let model = finder_model.clone();
                 let finder = cx.new(|cx| ui_lyrics::QuickOpen::new(model, window, cx));
                 let close = close.clone();
-                cx.subscribe(&finder, move |_, _: &ui_lyrics::QuickOpenEvent, cx| {
-                    let _ = close.update(cx, |s, cx| s.close_overlay(cx));
+                cx.subscribe(&finder, move |finder, _: &ui_lyrics::QuickOpenEvent, cx| {
+                    let _ = close.update(cx, |s, cx| s.overlay_did_close(finder.entity_id(), cx));
                 })
                 .detach();
                 finder.into()

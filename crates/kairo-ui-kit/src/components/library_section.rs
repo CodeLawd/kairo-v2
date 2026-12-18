@@ -210,9 +210,17 @@ impl LibrarySection {
         default_count: usize,
         cx: &mut Context<Self>,
     ) {
+        if self.libraries == libraries && self.default_count == default_count {
+            return;
+        }
         self.libraries = libraries;
         self.default_count = default_count;
         cx.notify();
+    }
+
+    /// How many items the built-in library shows.
+    pub fn default_count(&self) -> usize {
+        self.default_count
     }
 
     /// Marks the selected library.
@@ -381,7 +389,7 @@ impl LibrarySection {
                 .flex_shrink_0()
                 .text_size(text::MICRO.size)
                 .text_color(k.text(TextStep::T600))
-                .child(count.to_string())
+                .child(grouped(count))
                 .into_any_element()
         };
         let select_id = id.clone();
@@ -608,7 +616,7 @@ impl Render for LibrarySection {
                     .gap_1()
                     .map(|this| {
                         if self.banded {
-                            this.h_7().pl_3().pr_2()
+                            this.h_7().px_2()
                         } else {
                             this.px_2().pb_1()
                         }
@@ -649,6 +657,19 @@ impl Render for LibrarySection {
     }
 }
 
+/// A count with thousands separators: `1,200`.
+pub fn grouped(count: usize) -> String {
+    let digits = count.to_string();
+    let mut out = String::new();
+    for (i, digit) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(digit);
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -665,6 +686,14 @@ mod tests {
                 .count(),
             MAX_NAME_CHARS
         );
+    }
+
+    #[test]
+    fn long_counts_are_grouped() {
+        assert_eq!(grouped(0), "0");
+        assert_eq!(grouped(999), "999");
+        assert_eq!(grouped(1200), "1,200");
+        assert_eq!(grouped(1_000_050), "1,000,050");
     }
 
     #[test]

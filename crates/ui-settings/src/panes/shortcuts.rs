@@ -3,6 +3,7 @@
 //! that command's name; Escape cancels; leaving the button cancels.
 
 use crate::model::{record_shortcut, with_binding};
+use crate::widgets;
 use crate::window::SettingsWindow;
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -244,111 +245,75 @@ impl SettingsWindow {
                         }
                     };
                     let handle = pane.handle(command).cloned();
-                    h_flex()
-                        .justify_between()
+                    let control = h_flex()
+                        .gap_2()
                         .items_center()
-                        .gap_3()
-                        .px_4()
-                        .py_3()
                         .child(
                             div()
-                                .text_size(text::SM.size)
-                                .text_color(k.text(TextStep::T200))
-                                .child(c.label),
+                                .id(SharedString::from(ids::binding(command)))
+                                .test_support()
+                                .role(Role::Button)
+                                .aria_label(format!("Set shortcut for {}", c.label))
+                                .tab_index(0)
+                                .when_some(handle, |this, h| this.track_focus(&h))
+                                .w(px(176.))
+                                .truncate()
+                                .rounded(radius::md())
+                                .border_1()
+                                .border_color(if recording {
+                                    k.focus_ring()
+                                } else {
+                                    gpui_kit::transparent_black()
+                                })
+                                .bg(k.surface_tertiary)
+                                .px_3()
+                                .py_1()
+                                .text_size(text::XS.size)
+                                .text_color(k.text(TextStep::T300))
+                                .cursor_pointer()
+                                .hover(|s| s.border_color(k.focus_ring()))
+                                .focus_visible(|s| s.border_color(k.focus_ring()))
+                                .child(label)
+                                .on_click(cx.listener(
+                                    move |this, event: &gpui_kit::ClickEvent, window, cx| {
+                                        if event.is_keyboard()
+                                            && std::mem::take(&mut this.shortcuts.swallow_key_click)
+                                        {
+                                            return;
+                                        }
+                                        this.record(command, window, cx)
+                                    },
+                                ))
+                                .on_key_down(cx.listener(
+                                    move |this, event: &KeyDownEvent, window, cx| {
+                                        if this.record_key(command, event, cx) {
+                                            // The press is the binding, not a command.
+                                            cx.stop_propagation();
+                                            window.prevent_default();
+                                        }
+                                    },
+                                )),
                         )
                         .child(
-                            h_flex()
-                                .gap_2()
-                                .items_center()
-                                .child(
-                                    div()
-                                        .id(SharedString::from(ids::binding(command)))
-                                        .test_support()
-                                        .role(Role::Button)
-                                        .aria_label(format!("Set shortcut for {}", c.label))
-                                        .tab_index(0)
-                                        .when_some(handle, |this, h| this.track_focus(&h))
-                                        .min_w(px(130.))
-                                        .rounded(radius::md())
-                                        .border_1()
-                                        .border_color(if recording {
-                                            k.focus_ring()
-                                        } else {
-                                            gpui_kit::transparent_black()
-                                        })
-                                        .bg(k.surface_tertiary)
-                                        .px_3()
-                                        .py_1p5()
-                                        .text_size(text::XS.size)
-                                        .text_color(k.text(TextStep::T300))
-                                        .cursor_pointer()
-                                        .hover(|s| s.border_color(k.focus_ring()))
-                                        .focus_visible(|s| s.border_color(k.focus_ring()))
-                                        .child(label)
-                                        .on_click(cx.listener(
-                                            move |this,
-                                                  event: &gpui_kit::ClickEvent,
-                                                  window,
-                                                  cx| {
-                                                if event.is_keyboard()
-                                                    && std::mem::take(
-                                                        &mut this.shortcuts.swallow_key_click,
-                                                    )
-                                                {
-                                                    return;
-                                                }
-                                                this.record(command, window, cx)
-                                            },
-                                        ))
-                                        .on_key_down(cx.listener(
-                                            move |this, event: &KeyDownEvent, window, cx| {
-                                                if this.record_key(command, event, cx) {
-                                                    // The press is the binding, not a command.
-                                                    cx.stop_propagation();
-                                                    window.prevent_default();
-                                                }
-                                            },
-                                        )),
-                                )
-                                .child(
-                                    div()
-                                        .id(SharedString::from(ids::clear(command)))
-                                        .test_support()
-                                        .role(Role::Button)
-                                        .aria_label(format!("Clear shortcut for {}", c.label))
-                                        .tab_index(0)
-                                        .text_size(text::XS.size)
-                                        .text_color(k.text(TextStep::T500))
-                                        .cursor_pointer()
-                                        .hover(|s| s.text_color(k.text_primary))
-                                        .child("Clear")
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.clear_binding(command, cx)
-                                        })),
-                                ),
-                        )
-                        .into_any_element()
+                            div()
+                                .id(SharedString::from(ids::clear(command)))
+                                .test_support()
+                                .role(Role::Button)
+                                .aria_label(format!("Clear shortcut for {}", c.label))
+                                .tab_index(0)
+                                .text_size(text::XS.size)
+                                .text_color(k.text(TextStep::T500))
+                                .cursor_pointer()
+                                .hover(|s| s.text_color(k.text_primary))
+                                .child("Clear")
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.clear_binding(command, cx)
+                                })),
+                        );
+                    widgets::row(c.label, None::<&str>, control, cx)
                 })
                 .collect();
-            v_flex()
-                .gap_2()
-                .child(
-                    div()
-                        .id(SharedString::from(format!(
-                            "settings-shortcut-group-{group}"
-                        )))
-                        .role(Role::Heading)
-                        .text_size(text::XS.size)
-                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                        .text_color(k.text(TextStep::T400))
-                        .child(group),
-                )
-                .child(
-                    v_flex()
-                        .rounded(radius::lg())
-                        .bg(k.surface_tertiary)
-                        .children(rows),
-                )
+            widgets::group(Some(group), None, rows, cx)
         });
         let saving = pane.saving;
         let saved = pane.saved;
@@ -357,7 +322,7 @@ impl SettingsWindow {
             .gap_5()
             .child(
                 div()
-                    .text_size(text::SM.size)
+                    .text_size(text::LABEL.size)
                     .text_color(k.text(TextStep::T400))
                     .child("Shortcuts work while Kairo is focused. Click a binding and press a key combination. Live commands pause while typing or using a dialog."),
             )

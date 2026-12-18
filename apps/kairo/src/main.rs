@@ -277,8 +277,10 @@ fn open_operator_window(
         services.clone(),
         ui_state.clone(),
     ));
-    let lyrics_backend: Arc<dyn ui_lyrics::LyricsBackend> =
-        Arc::new(lyrics::ServicesLyrics::new(services.clone()));
+    let lyrics_backend: Arc<dyn ui_lyrics::LyricsBackend> = Arc::new(lyrics::ServicesLyrics::new(
+        services.clone(),
+        ui_state.clone(),
+    ));
     let scripture_backend: Arc<dyn ui_scripture::ScriptureBackend> = Arc::new(
         scripture::ServicesScripture::new(services.clone(), ui_state.clone()),
     );
@@ -385,6 +387,7 @@ fn open_operator_window(
             });
         })
         .detach();
+        let hymnal_flow = flow.clone();
         shell.update(cx, |shell, cx| shell.set_front(Some(flow.into()), cx));
         let workspace = cx
             .new(|cx| ui_operator::OperatorWorkspace::new(operator_backend, ui_state, window, cx));
@@ -414,6 +417,7 @@ fn open_operator_window(
             )
         });
         let lyrics_page = lyrics::install(lyrics_backend, &workspace, &shell, window, cx);
+        lyrics::greet_with_hymnal(&lyrics_page, &shell, &hymnal_flow, cx);
         // One media dock, drawn under whichever booth page is showing.
         let documents_media = media_backend.clone();
         let media_dock = media::install(media_backend, &shell, window, cx);
@@ -604,8 +608,9 @@ fn open_operator_window(
                             ui_lyrics::QuickOpen::new(model, window, cx).with_entries(entries, cx)
                         });
                         let close = shell_weak.clone();
-                        cx.subscribe(&finder, move |_, _: &ui_lyrics::QuickOpenEvent, cx| {
-                            let _ = close.update(cx, |s, cx| s.close_overlay(cx));
+                        cx.subscribe(&finder, move |finder, _: &ui_lyrics::QuickOpenEvent, cx| {
+                            let _ = close
+                                .update(cx, |s, cx| s.overlay_did_close(finder.entity_id(), cx));
                         })
                         .detach();
                         finder.into()

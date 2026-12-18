@@ -218,11 +218,20 @@ pub fn set_reduced_motion(reduced: bool, cx: &mut App) {
 /// mapping in `tailwind.config.js` (`primary` is the accent, `secondary` and
 /// `accent` are the tertiary surface, `popover` is the elevated surface).
 fn apply_tokens(theme: &mut Theme, k: &KairoColors) {
+    use crate::motion::{DIALOG_IN, POPUP_MS, SETTLE};
+    let short = std::time::Duration::from_millis(POPUP_MS);
+    theme.motion.duration_fast = short;
+    theme.motion.duration_normal = DIALOG_IN;
+    theme.motion.easing_enter = SETTLE.easing();
+    theme.motion.easing_exit = SETTLE.easing();
+    theme.motion.easing_move = SETTLE.easing();
+    theme.motion.spring_control = gpui_kit::base::Spring::new(short);
+    theme.motion.spring_move = gpui_kit::base::Spring::new(short).with_epsilon(0.1);
     theme.font_family = SharedString::new_static(text::FAMILY);
     theme.font_size = text::rem();
     theme.radius = radius::md();
     theme.radius_lg = radius::lg();
-    // Flat: depth comes from surface steps, never drop shadows.
+    // Keep ordinary controls flat. Floating menus supply their own shadow.
     theme.shadow = false;
 
     let c = &mut theme.colors;
@@ -235,7 +244,13 @@ fn apply_tokens(theme: &mut Theme, k: &KairoColors) {
     c.background = k.surface;
     c.foreground = fg;
     c.border = k.surface_border;
-    c.input = k.surface_border;
+    // Kit fills dark fields with 30% of this, so it must sit well above the
+    // group a field is in.
+    c.input = if k.appearance.is_dark() {
+        k.neutral(Step::S600)
+    } else {
+        k.surface_border
+    };
     c.ring = accent;
     c.caret = fg;
     c.selection = k.accent(Step::S500).opacity(0.35);
@@ -257,7 +272,7 @@ fn apply_tokens(theme: &mut Theme, k: &KairoColors) {
     c.accent = k.surface_tertiary;
     c.accent_foreground = fg;
 
-    c.popover = k.surface_elevated;
+    c.popover = k.surface_menu;
     c.popover_foreground = fg;
 
     c.button = k.surface_secondary;
