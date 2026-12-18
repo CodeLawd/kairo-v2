@@ -30,6 +30,22 @@ export type ChangelogEntry = {
 
 export const changelog: ChangelogEntry[] = [
   {
+    version: '2.3.0',
+    date: '2026-12-18',
+    title: '1,200 hymns, ready to add',
+    notes: [
+      'Add all 1,200 hymns of Sacred Songs and Solos to your lyrics library in one step. Kairo offers the book the first time you open Lyrics, and files the hymns in their own library. Skip it and you can add it later from the Lyrics sidebar.',
+      'Song search finds a title without its punctuation or accents, so “praise my soul” finds “Praise, my soul, the King of heaven”. Titles that match come first.',
+      'Panels, lists and dialogs have a new look with clearer contrast between sections.',
+      'Song, scripture and document counts in the sidebar stay up to date, and long song lists use the full height of the page.',
+    ],
+    highlights: [
+      { icon: 'lyrics', title: '1,200 hymns', body: 'Add the whole of Sacred Songs and Solos to your library in one step.' },
+      { icon: 'speed', title: 'Better song search', body: 'Find a song by the words you remember, without commas or accents.' },
+      { icon: 'theme', title: 'A clearer look', body: 'Sections, lists and dialogs are easier to tell apart.' },
+    ],
+  },
+  {
     version: '2.2.2',
     date: '2026-12-16',
     title: 'Switch screen looks from Companion',
