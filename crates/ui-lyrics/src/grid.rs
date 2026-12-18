@@ -71,6 +71,34 @@ pub fn song_grid(song: &LyricsSong, gloss: &str) -> Vec<GridItem> {
     items
 }
 
+/// The cards a search leaves: every typed word is in the slide's words or its
+/// section's name. Each card says its section, as the first may be gone.
+pub fn found(items: Vec<GridItem>, query: &str) -> Vec<GridItem> {
+    let query = crate::rows::searchable(query);
+    if query.is_empty() {
+        return items;
+    }
+    items
+        .into_iter()
+        .filter_map(|item| {
+            let GridItem::Card(mut card) = item else {
+                return None;
+            };
+            let mut words = card.label.clone();
+            for line in &card.lines {
+                words.push(' ');
+                words.push_str(&line.text);
+            }
+            let words = crate::rows::searchable(&words);
+            card.first = true;
+            query
+                .split(' ')
+                .all(|w| words.contains(w))
+                .then_some(GridItem::Card(card))
+        })
+        .collect()
+}
+
 /// How many slides a song has.
 pub fn slide_count(song: &LyricsSong) -> usize {
     let opts = SongPresentOptions::default();

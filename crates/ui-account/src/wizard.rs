@@ -33,6 +33,8 @@ use kairo_ui_kit::onboarding::{OnboardingColors, colors};
 use kairo_ui_kit::tokens::TextStep;
 use kairo_ui_kit::{KairoIcon, KairoThemeExt};
 use std::time::Instant;
+use ui_transfer::ProPresenterChooser;
+use ui_transfer::propresenter::Imported;
 
 /// Where a quick start goes (`NavRoute`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,6 +68,8 @@ pub mod ids {
     pub const DIALOG: &str = "onboarding-wizard";
     /// Continue.
     pub const CONTINUE: &str = "onboarding-continue";
+    /// Skip the import.
+    pub const SKIP_IMPORT: &str = "onboarding-skip-import";
     /// Skip Tour.
     pub const SKIP_TOUR: &str = "onboarding-skip-tour";
     /// Set Up Later.
@@ -108,6 +112,9 @@ pub struct OnboardingWizard {
     targets: Option<OutputTargets>,
     display_count: usize,
     reconcile_account: bool,
+    import: Option<Entity<ProPresenterChooser>>,
+    importing: bool,
+    imported: Option<SharedString>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -160,6 +167,9 @@ impl OnboardingWizard {
             targets: None,
             display_count: 0,
             reconcile_account: false,
+            import: None,
+            importing: false,
+            imported: None,
             _subscriptions: subscriptions,
         };
         wizard.sync_children(window, cx);
@@ -167,17 +177,63 @@ impl OnboardingWizard {
         wizard
     }
 
+    /// Offers to bring a ProPresenter library over once the screens are set.
+    pub fn set_import(&mut self, import: Entity<ProPresenterChooser>, cx: &mut Context<Self>) {
+        self._subscriptions
+            .push(cx.subscribe(&import, |this, _, Imported(summary), cx| {
+                this.imported = Some(summary.clone());
+                this.leave_import(cx);
+            }));
+        self._subscriptions
+            .push(cx.observe(&import, |_, _, cx| cx.notify()));
+        self.import = Some(import);
+        cx.notify();
+    }
+
+    fn can_import(&self, cx: &gpui_kit::App) -> bool {
+        self.import
+            .as_ref()
+            .is_some_and(|i| i.read(cx).has_something())
+    }
+
+    /// The screens are done: the import when there is one, then the welcome.
+    fn leave_screens(&mut self, cx: &mut Context<Self>) {
+        self.dir = 1.0;
+        if self.imported.is_none() && self.can_import(cx) {
+            self.importing = true;
+        } else {
+            self.welcomed = true;
+        }
+        cx.notify();
+    }
+
+    /// Skip, or the import is done.
+    fn leave_import(&mut self, cx: &mut Context<Self>) {
+        if !self.importing || self.locked(cx) {
+            return;
+        }
+        self.importing = false;
+        self.welcomed = true;
+        self.dir = 1.0;
+        cx.notify();
+    }
+
     // ── State ───────────────────────────────────────────────────────────
 
     fn setup(&self, cx: &gpui_kit::App) -> crate::setup_state::SetupState {
         let account = self.account.read(cx);
-        crate::setup_state::SetupState::derive(
+        let setup = crate::setup_state::SetupState::derive(
             account.onboarding(),
             can_enter_app(account.session()),
             needs_email_confirmation(account.session()),
             account.license().is_some_and(|l| l.activated),
             self.welcomed,
-        )
+        );
+        if self.importing {
+            setup.importing()
+        } else {
+            setup
+        }
     }
 
     fn steps() -> &'static [OnboardingStepId] {
@@ -208,8 +264,10 @@ impl OnboardingWizard {
             && (self.current(cx) == OnboardingStepId::Account || !self.account_ready(cx))
     }
 
-    fn locked(&self) -> bool {
-        self.busy || self.saving_screen
+    fn locked(&self, cx: &gpui_kit::App) -> bool {
+        self.busy
+            || self.saving_screen
+            || (self.importing && self.import.as_ref().is_some_and(|i| i.read(cx).busy()))
     }
 
     /// Whether the closing welcome is showing.
@@ -312,8 +370,7 @@ impl OnboardingWizard {
             vec![Job::Seed, Job::Write(OnboardingWrite::Finish)],
             move |this, cx| {
                 if welcome {
-                    this.dir = 1.0;
-                    this.welcomed = true;
+                    this.leave_screens(cx);
                 } else {
                     cx.emit(WizardEvent::Dismiss {
                         route: None,
@@ -339,7 +396,7 @@ impl OnboardingWizard {
 
     /// Leaves the tour: to the account, or straight to screens when ready.
     pub fn leave_tour(&mut self, cx: &mut Context<Self>) {
-        if self.locked() {
+        if self.locked(cx) {
             return;
         }
         self.dir = 1.0;
@@ -355,7 +412,7 @@ impl OnboardingWizard {
 
     /// Continue on a setup page.
     pub fn advance(&mut self, cx: &mut Context<Self>) {
-        if self.locked() || !self.account_ready(cx) {
+        if self.locked(cx) || !self.account_ready(cx) {
             return;
         }
         self.dir = 1.0;
@@ -382,9 +439,9 @@ impl OnboardingWizard {
         }
         self.apply(
             jobs,
-            move |this, _| {
+            move |this, cx| {
                 if last {
-                    this.welcomed = true;
+                    this.leave_screens(cx);
                 }
             },
             cx,
@@ -397,10 +454,18 @@ impl OnboardingWizard {
             self.go_to_slide(self.slide as isize - 1, cx);
             return;
         }
+        if self.importing {
+            if !self.locked(cx) {
+                self.importing = false;
+                self.dir = -1.0;
+                cx.notify();
+            }
+            return;
+        }
         let Some(target) = self.back_target(cx) else {
             return;
         };
-        if self.locked() {
+        if self.locked(cx) {
             return;
         }
         self.dir = -1.0;
@@ -422,13 +487,15 @@ impl OnboardingWizard {
                 route: None,
                 coach: true,
             });
+        } else if self.importing {
+            self.leave_import(cx);
         } else if self.account_ready(cx) {
             self.finish(true, cx);
         }
     }
 
     fn continue_primary(&mut self, cx: &mut Context<Self>) {
-        if self.locked() {
+        if self.locked(cx) {
             return;
         }
         if self.welcomed {
@@ -436,6 +503,12 @@ impl OnboardingWizard {
                 route: None,
                 coach: true,
             });
+        } else if self.importing {
+            match &self.import {
+                // Nothing ticked: Continue moves on.
+                Some(i) if !i.read(cx).choice().is_empty() => i.update(cx, |i, cx| i.run(cx)),
+                _ => self.leave_import(cx),
+            }
         } else if self.touring(cx) {
             if self.slide + 1 == TOUR_SLIDES.len() {
                 self.leave_tour(cx);
@@ -743,6 +816,41 @@ impl OnboardingWizard {
             .into_any_element()
     }
 
+    fn render_import(&self, ob: &OnboardingColors, cx: &mut Context<Self>) -> AnyElement {
+        let k = *cx.kairo();
+        v_flex()
+            .items_center()
+            .w_full()
+            .max_w(rems(40.))
+            .mx_auto()
+            .py(rems(2.))
+            .px(rems(2.))
+            .child(
+                div()
+                    .id(ids::TITLE)
+                    .test_support()
+                    .role(Role::Heading)
+                    .aria_label("Bring over ProPresenter")
+                    .text_size(rems(2.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(ob.text)
+                    .child("Bring over ProPresenter"),
+            )
+            .child(
+                div()
+                    .mt_2()
+                    .text_center()
+                    .text_size(rems(0.875))
+                    .text_color(k.text(TextStep::T400))
+                    .child(
+                        "Untick anything you don’t want. You can also do this later from File, \
+                         Import.",
+                    ),
+            )
+            .child(div().mt_8().w_full().children(self.import.clone()))
+            .into_any_element()
+    }
+
     fn render_welcome(
         &mut self,
         clock: Clock,
@@ -818,7 +926,12 @@ impl OnboardingWizard {
                     .text_center()
                     .text_size(rems(1.0625))
                     .text_color(k.text(TextStep::T400))
-                    .child(ready_line),
+                    .child(ready_line)
+                    .children(
+                        self.imported
+                            .clone()
+                            .map(|summary| div().mt_2().text_size(rems(0.875)).child(summary)),
+                    ),
                 0,
                 entrance,
             ))
@@ -1033,10 +1146,21 @@ impl Render for OnboardingWizard {
         // The account page and the closing welcome centre their own content, which
         // needs a settled height below them to centre within.
         // Configure Screens sits in the middle of the window too (owner).
-        let centred = on_account || self.welcomed || setup.page == crate::setup_state::Page::Output;
+        let on_import = setup.page == crate::setup_state::Page::Import;
+        let centred = on_account
+            || on_import
+            || self.welcomed
+            || setup.page == crate::setup_state::Page::Output;
         let actions = setup.actions(self.slide, self.error.is_some());
-        let locked = self.locked();
-        let index = setup.index;
+        let locked = self.locked(cx);
+        let index = setup.index + usize::from(on_import);
+        let steps = Self::steps().len() + usize::from(self.can_import(cx));
+        // Nothing ticked leaves nothing to import.
+        let import_now = on_import
+            && self
+                .import
+                .as_ref()
+                .is_some_and(|i| !i.read(cx).choice().is_empty());
         if self.page_key != Some(setup.page) {
             self.page_key = Some(setup.page);
             self.page_at = now;
@@ -1054,6 +1178,8 @@ impl Render for OnboardingWizard {
                 .into_any_element()
         } else if on_account {
             div().children(self.account_page.clone()).into_any_element()
+        } else if on_import {
+            self.render_import(&ob, cx)
         } else {
             self.render_output(Clock::still(), &ob, window, cx)
         };
@@ -1075,7 +1201,7 @@ impl Render for OnboardingWizard {
                     }),
             )
             .child(h_flex().gap_2().when(!self.welcomed, |el| {
-                el.children(Self::steps().iter().enumerate().map(|(i, _)| {
+                el.children((0..steps).map(|i| {
                     div()
                         .h(rems(0.1875))
                         .w(rems(1.75))
@@ -1092,7 +1218,12 @@ impl Render for OnboardingWizard {
                         cx.stop_propagation()
                     })
                     .map(|el| {
-                        if actions.skip {
+                        if on_import {
+                            el.child(
+                                crate::stage::quiet(ids::SKIP_IMPORT, "Skip", locked)
+                                    .on_click(cx.listener(|this, _, _, cx| this.leave_import(cx))),
+                            )
+                        } else if actions.skip {
                             el.child(
                                 crate::stage::quiet(ids::SKIP_TOUR, "Skip tour", locked)
                                     .on_click(cx.listener(|this, _, _, cx| this.leave_tour(cx))),
@@ -1167,6 +1298,8 @@ impl Render for OnboardingWizard {
                             ids::CONTINUE,
                             if actions.retry {
                                 "Try again"
+                            } else if import_now {
+                                "Import"
                             } else {
                                 "Continue"
                             },
@@ -1174,7 +1307,7 @@ impl Render for OnboardingWizard {
                             &ob,
                             cx,
                         )
-                        .loading(self.busy)
+                        .loading(self.busy || (on_import && locked))
                         .on_click(cx.listener(|this, _, _, cx| this.continue_primary(cx))),
                     ),
                 )

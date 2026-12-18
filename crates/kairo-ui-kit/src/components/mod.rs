@@ -35,5 +35,7 @@ pub mod rail;
 pub use rail::RailItem;
 pub mod popover_trigger;
 pub use popover_trigger::{PopoverButtonTriggerExt, PopoverTriggerExt};
+pub mod playlist_picker;
+pub use playlist_picker::{PlaylistPick, playlist_picker};
 pub mod modal_focus;
 pub use modal_focus::ModalFocus;

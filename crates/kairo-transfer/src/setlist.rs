@@ -168,6 +168,37 @@ impl SetlistService {
         Ok(created)
     }
 
+    /// Adds imported songs to the end of a list, or to a new one called
+    /// `name` when `list_id` is `None`. Songs already there keep their place,
+    /// and a full list takes no more.
+    pub fn add_songs(
+        &self,
+        list_id: Option<&str>,
+        name: &str,
+        song_ids: &[String],
+    ) -> Result<SetlistState> {
+        let Some(list_id) = list_id else {
+            self.import_list(name, song_ids)?;
+            return Ok(self.snapshot());
+        };
+        let mut inner = lock(&self.inner);
+        let now = (self.clock)();
+        let state = Self::read(&inner, now);
+        if !state.lists.iter().any(|l| l.id == list_id) {
+            return Err(Error::User("That playlist is no longer there."));
+        }
+        let next = Self::edit_list(state, Some(list_id), now, |ids| {
+            song_ids.iter().fold(ids.to_vec(), |ids, id| {
+                if ids.contains(id) {
+                    ids
+                } else {
+                    with_song(&ids, id, None)
+                }
+            })
+        })?;
+        Ok(Self::write(&mut inner, next))
+    }
+
     /// Drops a song the library no longer has.
     pub fn forget_song(&self, song_id: &str) {
         let mut inner = lock(&self.inner);

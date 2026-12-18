@@ -53,7 +53,7 @@ pub async fn pick(services: &ApplicationServices) {
 }
 
 pub struct ServicesTransfer {
-    services: Arc<ApplicationServices>,
+    pub(crate) services: Arc<ApplicationServices>,
 }
 
 impl ServicesTransfer {
@@ -123,10 +123,13 @@ impl ui_transfer::TransferBackend for ServicesTransfer {
         tasks.push(runtime.spawn({
             let mut requests = services.core.watch::<ImportRequested>();
             let services = services.clone();
+            let sink = sink.clone();
             async move {
                 while let Some(request) = requests.next().await {
-                    if request.0 == ImportKind::Kairo {
-                        pick(&services).await;
+                    match request.0 {
+                        ImportKind::Kairo => pick(&services).await,
+                        ImportKind::ProPresenter => sink(TransferFeed::ProPresenter),
+                        _ => {}
                     }
                 }
             }

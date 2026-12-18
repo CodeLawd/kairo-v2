@@ -40,6 +40,7 @@ kairo-audio = { path = "../../crates/kairo-audio" }
 kairo-cloud = { path = "../../crates/kairo-cloud" }
 kairo-orchestrator = { path = "../../crates/kairo-orchestrator" }
 kairo-lyrics = { path = "../../crates/kairo-lyrics" }
+kairo-propresenter = { path = "../../crates/kairo-propresenter" }
 kairo-media = { path = "../../crates/kairo-media" }
 kairo-scripture = { path = "../../crates/kairo-scripture" }
 kairo-stt = { path = "../../crates/kairo-stt" }

@@ -777,6 +777,61 @@ fn the_online_tab_searches_after_a_pause_and_imports(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn imported_songs_also_join_the_chosen_playlist(cx: &mut TestAppContext) {
+    use kairo_domain::collections::{SetlistState, SongSetlist};
+    use kairo_ui_kit::components::PlaylistPick;
+    let core = Core::new(base());
+    // A playlist with room for one song only.
+    core.script(|call| match call {
+        LyricsCall::AddToSetlist { list_id, song_ids } => {
+            Some(Ok(LyricsAnswer::Setlists(SetlistState {
+                lists: vec![SongSetlist {
+                    id: list_id.clone().unwrap_or("new".into()),
+                    name: "Sunday".into(),
+                    song_ids: song_ids[..1].to_vec(),
+                    created_at: 1.0,
+                    updated_at: 1.0,
+                    extra: Default::default(),
+                }],
+                ..Default::default()
+            })))
+        }
+        _ => None,
+    });
+    let o = open(cx, core.clone());
+    let sent = |core: &Core| {
+        let calls = core.calls();
+        calls.into_iter().rev().find_map(|c| match c {
+            LyricsCall::AddToSetlist { list_id, song_ids } => Some((list_id, song_ids)),
+            _ => None,
+        })
+    };
+    let import = |cx: &mut TestAppContext, pick: PlaylistPick| {
+        act(cx, &o, |m, cx| m.open_import(cx));
+        dlg_do(cx, &o, |d, _, cx| {
+            let files = [("One.txt", "First line\n"), ("Two.txt", "Other line\n")];
+            d.read_files(files.map(|(n, t)| file(n, t)).into(), cx)
+        });
+        dlg_do(cx, &o, move |d, _, cx| d.set_playlist(pick, cx));
+        assert!(exists(cx, &o, import::ids::PLAYLIST));
+        click(cx, &o, import::ids::CONFIRM);
+        assert!(!read(cx, &o, |m| m.import_open()));
+    };
+    import(cx, PlaylistPick::None);
+    assert_eq!(sent(&core), None, "no playlist unless asked");
+    import(cx, PlaylistPick::List("s1".into()));
+    let (list, songs) = sent(&core).unwrap();
+    assert_eq!((list.as_deref(), songs.len()), (Some("s1"), 2));
+    import(cx, PlaylistPick::New);
+    assert_eq!(sent(&core).unwrap().0, None);
+    assert_eq!(
+        read(cx, &o, |m| m.renaming_setlist().map(str::to_owned)),
+        Some("new".into()),
+        "a new playlist asks for its name"
+    );
+}
+
+#[gpui_kit::test]
 fn files_queue_with_duplicates_and_only_add_saves(cx: &mut TestAppContext) {
     let core = Core::new(base());
     let o = open(cx, core.clone());

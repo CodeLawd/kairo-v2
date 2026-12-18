@@ -122,6 +122,14 @@ impl crate::dialogs::NativeDialogs for UiBridge {
     }
 }
 
+fn is_live(program: &ProgramService, stt: &SttService) -> bool {
+    let program = program.state();
+    program.current.is_some()
+        || program.camera.is_some()
+        || program.web.is_some()
+        || stt.is_active()
+}
+
 /// All runtime services have real implementations. The API is deliberately
 /// public for subsequent workspace views to issue typed calls directly.
 #[non_exhaustive]
@@ -1195,13 +1203,7 @@ async fn compose(state: &StartupState) -> Result<Arc<ApplicationServices>, Strin
     services.updater.set_live_output({
         let program = services.program.clone();
         let stt = services.stt.clone();
-        move || {
-            let program = program.state();
-            program.current.is_some()
-                || program.camera.is_some()
-                || program.web.is_some()
-                || stt.is_active()
-        }
+        move || is_live(&program, &stt)
     });
     services.updater.set_before_install({
         let engine = services.engine.clone();
@@ -1464,6 +1466,10 @@ fn wire_events(
 }
 
 impl ApplicationServices {
+    /// Something is on the screens, or Kairo is listening to a service.
+    pub fn is_live(&self) -> bool {
+        is_live(&self.program, &self.stt)
+    }
     pub fn spawn(&self, future: impl std::future::Future<Output = ()> + Send + 'static) {
         self.runtime.spawn(future);
     }

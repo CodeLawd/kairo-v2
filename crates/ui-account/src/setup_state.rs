@@ -9,6 +9,8 @@ pub enum Page {
     Verify,
     Activate,
     Output,
+    /// Offered only when this computer has a ProPresenter library.
+    Import,
     Welcome,
 }
 
@@ -68,6 +70,17 @@ impl SetupState {
             ready,
         }
     }
+    /// The import page, which follows the screens and is not saved progress.
+    pub fn importing(self) -> Self {
+        match self.page {
+            Page::Output => Self {
+                page: Page::Import,
+                back: Some(OnboardingStepId::Output),
+                ..self
+            },
+            _ => self,
+        }
+    }
     pub fn actions(self, slide: usize, error: bool) -> Actions {
         let retry = self.account() && self.ready && error;
         Actions {
@@ -77,9 +90,9 @@ impl SetupState {
                 } else {
                     self.back.is_some()
                 },
-            skip: self.page == Page::Tour,
+            skip: matches!(self.page, Page::Tour | Page::Import),
             later: self.page == Page::Output && self.ready,
-            primary: matches!(self.page, Page::Tour | Page::Output) || retry,
+            primary: matches!(self.page, Page::Tour | Page::Output | Page::Import) || retry,
             retry,
         }
     }

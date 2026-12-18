@@ -195,7 +195,15 @@ fn enum_value_lists_match() {
         (
             "import-menu.IMPORT_OPTIONS",
             Some("kind"),
-            strings(ImportKind::ALL, ImportKind::as_str),
+            // The ProPresenter library is native only.
+            strings(
+                &ImportKind::ALL
+                    .iter()
+                    .copied()
+                    .filter(|kind| *kind != ImportKind::ProPresenter)
+                    .collect::<Vec<_>>(),
+                ImportKind::as_str,
+            ),
         ),
         (
             "capture.CAPTURE_FRAME_RATES",

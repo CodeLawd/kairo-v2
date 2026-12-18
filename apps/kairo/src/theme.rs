@@ -33,7 +33,7 @@ impl ServicesTheme {
                 let s = worker.clone();
                 let result = worker
                     .core
-                    .blocking(move || persist(&s, &op))
+                    .blocking(move || persist(&s, &[op]))
                     .await
                     .map_err(|e| e.to_string())
                     .and_then(|r| r);
@@ -47,16 +47,18 @@ impl ServicesTheme {
     }
 }
 
-/// Applies `op` to the latest stored settings and writes the sections it
+/// Applies `ops` to the latest stored settings and writes the sections they
 /// changed.
-fn persist(services: &ApplicationServices, op: &Op) -> Result<(), String> {
+pub(crate) fn persist(services: &ApplicationServices, ops: &[Op]) -> Result<(), String> {
     let mut wiring = services
         .settings_wiring
         .lock()
         .unwrap_or_else(|e| e.into_inner());
     let mut settings = parse(wiring.get_all())?;
     let before = serde_json::to_value(&settings).map_err(|e| e.to_string())?;
-    apply(&mut settings, op)?;
+    for op in ops {
+        apply(&mut settings, op)?;
+    }
     let after = serde_json::to_value(&settings).map_err(|e| e.to_string())?;
     let mut changed = false;
     for key in ["themeLibrary", "themeDefaults", "overlay"] {
@@ -256,13 +258,13 @@ pub fn install(
 }
 
 /// Where theme images and videos are kept, inside the profile folder.
-const THEME_MEDIA_DIR: &str = "theme-media";
+pub(crate) const THEME_MEDIA_DIR: &str = "theme-media";
 
 /// Copies a picked theme file into `folder` so the theme keeps working if the
 /// original is moved or deleted. The name keeps the original's and adds its
 /// size, so picking the same file again reuses the copy. On APFS the copy
 /// is a clone and takes no space until either file changes.
-fn keep_copy(
+pub(crate) fn keep_copy(
     folder: &std::path::Path,
     source: &std::path::Path,
 ) -> Result<std::path::PathBuf, String> {

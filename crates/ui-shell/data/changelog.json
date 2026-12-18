@@ -1,6 +1,34 @@
 [
   {
     "date": "2026-12-18",
+    "highlights": [
+      {
+        "body": "Bring over songs, playlists, themes, media, timers and messages, and choose what to leave out.",
+        "icon": "documents",
+        "title": "Import from ProPresenter"
+      },
+      {
+        "body": "Find a slide by its words while the song or playlist is open.",
+        "icon": "lyrics",
+        "title": "Search inside a song"
+      },
+      {
+        "body": "Your last song and your Slido event come back when Kairo opens.",
+        "icon": "speed",
+        "title": "Pick up where you left off"
+      }
+    ],
+    "notes": [
+      "Import from ProPresenter 22 on the same computer: songs, playlists, themes, backgrounds and videos, timers and messages. Choose what to bring over with File → Import, or during first-time setup. ProPresenter’s own files are never changed.",
+      "Add songs to a playlist while you import them, from a file, pasted lyrics, online search or ProPresenter.",
+      "Search the slides of an open song or playlist by any words, or by section, such as “chorus”.",
+      "Kairo reopens the song and playlist you last had open, and reconnects your Slido event, after a restart."
+    ],
+    "title": "Bring your ProPresenter library",
+    "version": "2.3.2"
+  },
+  {
+    "date": "2026-12-18",
     "notes": [
       "Kairo now reads every live question from your Slido event. Before, it stopped at the first 20.",
       "Search your questions in Engage by any words in the question, or by who asked it.",

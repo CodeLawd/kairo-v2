@@ -28,6 +28,7 @@ use crate::model::{
     DuplicateChoice, EXPORT_NAME_MAX, ExportPicker, ImportReview, Notice, PLAYLIST_CHOICES,
     describe_commit, export_notice, exported_label,
 };
+use crate::propresenter::{Imported, ProPresenterBackend, ProPresenterChooser};
 use crate::{FeedSink, Listening, TransferBackend, TransferFeed};
 
 /// `NOTICE_MS`.
@@ -48,6 +49,9 @@ pub mod ids {
     pub const EXPORT_CANCEL: &str = "transfer-export-cancel";
     pub const EXPORT_CLOSE: &str = "transfer-export-close";
     pub const EXPORT_SELECT: &str = "transfer-export-select";
+    pub const PROPRESENTER: &str = "transfer-propresenter";
+    pub const PROPRESENTER_CANCEL: &str = "transfer-propresenter-cancel";
+    pub const PROPRESENTER_CLOSE: &str = "transfer-propresenter-close";
 }
 
 struct Review {
@@ -63,11 +67,19 @@ struct Picker {
     name: Entity<InputState>,
 }
 
-/// The review screen, the song export picker and the result notice.
+struct ProPresenter {
+    chooser: Entity<ProPresenterChooser>,
+    frame: Entity<MovableDialog>,
+    _subscriptions: [Subscription; 3],
+}
+
+/// The review screen, the song export picker, the ProPresenter import and the
+/// result notice.
 pub struct TransferHost {
     backend: Arc<dyn TransferBackend>,
     review: Option<Review>,
     picker: Option<Picker>,
+    propresenter: Option<ProPresenter>,
     notice: Option<Notice>,
     notice_task: Option<Task<()>>,
     _listening: Listening,
@@ -108,6 +120,7 @@ impl TransferHost {
             backend,
             review: None,
             picker: None,
+            propresenter: None,
             notice: None,
             notice_task: None,
             _listening: listening,
@@ -117,7 +130,7 @@ impl TransferHost {
     }
 
     pub fn is_open(&self) -> bool {
-        self.review.is_some() || self.picker.is_some()
+        self.review.is_some() || self.picker.is_some() || self.propresenter.is_some()
     }
 
     pub fn review(&self) -> Option<&ImportReview> {
@@ -137,6 +150,7 @@ impl TransferHost {
             TransferFeed::Opened(preview) => self.open_review(*preview, window, cx),
             TransferFeed::Notice(notice) => self.notify(Some(notice), cx),
             TransferFeed::PickSongs(preselect) => self.open_picker(preselect, window, cx),
+            TransferFeed::ProPresenter => self.open_propresenter(window, cx),
             TransferFeed::Songs(songs) => {
                 if let Some(picker) = &mut self.picker {
                     picker.state.set_songs(songs);
@@ -391,6 +405,116 @@ impl TransferHost {
         })
         .detach();
         cx.notify();
+    }
+
+    // ── ProPresenter ───────────────────────────────────────────────────
+
+    pub fn open_propresenter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.propresenter.is_some() {
+            return;
+        }
+        let backend: Arc<dyn ProPresenterBackend> = self.backend.clone();
+        let chooser = cx.new(|cx| ProPresenterChooser::new(backend, cx));
+        let frame = cx.new(|cx| {
+            MovableDialog::new(
+                "propresenter-import",
+                "Import from ProPresenter",
+                dialog_size(window, 512., 640.),
+                window,
+                cx,
+            )
+        });
+        let subscriptions = [
+            cx.subscribe(&frame, |this, _, event: &MovableDialogEvent, cx| {
+                if matches!(event, MovableDialogEvent::Dismiss) {
+                    this.close_propresenter(cx);
+                }
+            }),
+            cx.subscribe(&chooser, |this, _, Imported(summary), cx| {
+                this.propresenter = None;
+                this.notify(Some(Notice::ok(summary.to_string())), cx);
+            }),
+            // The footer follows the ticks.
+            cx.observe(&chooser, |_, _, cx| cx.notify()),
+        ];
+        self.propresenter = Some(ProPresenter {
+            chooser,
+            frame,
+            _subscriptions: subscriptions,
+        });
+        cx.notify();
+    }
+
+    /// Escape, Close and Cancel: refused while importing.
+    pub fn close_propresenter(&mut self, cx: &mut Context<Self>) {
+        if self
+            .propresenter
+            .as_ref()
+            .is_some_and(|p| p.chooser.read(cx).busy())
+        {
+            return;
+        }
+        self.propresenter = None;
+        cx.notify();
+    }
+
+    fn render_propresenter(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let open = self.propresenter.as_ref()?;
+        let (chooser, frame) = (open.chooser.clone(), open.frame.clone());
+        let (some, busy, nothing) = {
+            let c = chooser.read(cx);
+            (c.has_something(), c.busy(), c.choice().is_empty())
+        };
+        let handle = frame.update(cx, |f, cx| f.drag_handle("propresenter-import-drag", cx));
+        let header = handle
+            .modal_header("Import from ProPresenter", cx)
+            .child(Self::close_button(
+                ids::PROPRESENTER_CLOSE,
+                cx,
+                Self::close_propresenter,
+            ));
+        let footer = h_flex()
+            .justify_end()
+            .gap_2()
+            .px_5()
+            .py_3()
+            .child(
+                secondary_button(
+                    ids::PROPRESENTER_CANCEL,
+                    if some { "Cancel" } else { "Close" },
+                    cx,
+                )
+                .disabled(busy)
+                .on_click(cx.listener(|this, _, _, cx| this.close_propresenter(cx))),
+            )
+            .when(some, |footer| {
+                let chooser = chooser.clone();
+                footer.child(
+                    primary_button(ids::PROPRESENTER, "Import", cx)
+                        .loading(busy)
+                        .disabled(busy || nothing)
+                        .on_click(move |_, _, cx| chooser.update(cx, |c, cx| c.run(cx))),
+                )
+            });
+        let content = v_flex()
+            .size_full()
+            .child(header)
+            .child(
+                div()
+                    .id("transfer-propresenter-body")
+                    .min_h_0()
+                    .flex_1()
+                    .overflow_y_scroll()
+                    .px_5()
+                    .py_4()
+                    .child(chooser),
+            )
+            .child(footer);
+        Some(frame.update(cx, |f, cx| f.frame(content, window, cx)))
     }
 
     // ── Rendering ──────────────────────────────────────────────────────
@@ -1113,5 +1237,6 @@ impl Render for TransferHost {
             .children(self.render_notice(cx))
             .children(self.render_review(window, cx))
             .children(self.render_picker(window, cx))
+            .children(self.render_propresenter(window, cx))
     }
 }

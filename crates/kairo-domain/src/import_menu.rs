@@ -12,6 +12,7 @@ string_enum!(
         Sermon = "sermon",
         Lyrics = "lyrics",
         Kairo = "kairo",
+        ProPresenter = "propresenter",
     }
 );
 
@@ -28,6 +29,7 @@ pub const IMPORT_OPTIONS: &[(ImportKind, &str, Option<&str>)] = &[
     (ImportKind::Sermon, "Sermon notes…", Some("scripture")),
     (ImportKind::Lyrics, "Lyrics file…", Some("lyrics")),
     (ImportKind::Kairo, "Kairo file (.kairo)…", None),
+    (ImportKind::ProPresenter, "ProPresenter library…", None),
 ];
 
 pub fn is_import_kind(value: &str) -> bool {

@@ -317,7 +317,6 @@ pub fn parse_propresenter(bytes: &[u8]) -> Result<ProPresenterSong, String> {
     let mut pres_name = String::new();
     let mut cue_groups = Vec::new();
     let mut cues_in_order: Vec<(String, String)> = Vec::new();
-    let mut cues_by_id: HashMap<String, String> = HashMap::new();
     let mut ccli = Ccli::default();
     let mut arrangements = Vec::new();
     let mut selected_arrangement = String::new();
@@ -330,9 +329,6 @@ pub fn parse_propresenter(bytes: &[u8]) -> Result<ProPresenterSong, String> {
             (13, WireValue::Bytes(c)) => {
                 let (uuid, slide) = read_cue(c)?;
                 if let Some(text) = slide {
-                    if !uuid.is_empty() {
-                        cues_by_id.insert(uuid.clone(), text.clone());
-                    }
                     cues_in_order.push((uuid, text));
                 }
             }
@@ -343,36 +339,76 @@ pub fn parse_propresenter(bytes: &[u8]) -> Result<ProPresenterSong, String> {
         }
     }
 
-    let ordered_groups: Vec<&CueGroup> = if !selected_arrangement.is_empty() {
-        let by_id: HashMap<&str, &CueGroup> =
-            cue_groups.iter().map(|g| (g.uuid.as_str(), g)).collect();
-        arrangements
-            .iter()
-            .find(|a| a.uuid == selected_arrangement && !a.group_ids.is_empty())
-            .map(|a| {
-                a.group_ids
-                    .iter()
-                    .filter_map(|id| by_id.get(id.as_str()).copied())
-                    .collect::<Vec<_>>()
-            })
-            .filter(|groups| !groups.is_empty())
-            .unwrap_or_else(|| cue_groups.iter().collect())
+    let order = arrangements
+        .into_iter()
+        .find(|a| !selected_arrangement.is_empty() && a.uuid == selected_arrangement)
+        .map(|a| a.group_ids)
+        .unwrap_or_default();
+    build_song(SongParts {
+        name: pres_name,
+        groups: cue_groups
+            .into_iter()
+            .map(|g| (g.uuid, g.name, g.cue_ids))
+            .collect(),
+        order,
+        cues: cues_in_order,
+        author: ccli.author,
+        copyright_year: ccli.copyright_year,
+        song_title: ccli.song_title,
+        publisher: ccli.publisher,
+        song_number: ccli.song_number,
+    })
+}
+
+/// A presentation's lyrics before they are put in order, from either the
+/// `.pro` file or ProPresenter 22's database.
+#[derive(Clone, Debug, Default)]
+pub struct SongParts {
+    pub name: String,
+    /// Each group's id, name and cue ids.
+    pub groups: Vec<(String, String, Vec<String>)>,
+    /// Group ids of the chosen arrangement; empty plays every group once.
+    pub order: Vec<String>,
+    /// Each cue's id and words, for cues that have words.
+    pub cues: Vec<(String, String)>,
+    pub author: String,
+    pub copyright_year: u64,
+    pub song_title: String,
+    pub publisher: String,
+    pub song_number: u64,
+}
+
+/// Puts the slides in the arrangement's order under their section names.
+pub fn build_song(parts: SongParts) -> Result<ProPresenterSong, String> {
+    let cues_by_id: HashMap<&str, &str> = parts
+        .cues
+        .iter()
+        .filter(|(id, _)| !id.is_empty())
+        .map(|(id, words)| (id.as_str(), words.as_str()))
+        .collect();
+    let arranged: Vec<_> = parts
+        .order
+        .iter()
+        .filter_map(|id| parts.groups.iter().find(|g| g.0 == *id))
+        .collect();
+    let ordered_groups = if arranged.is_empty() {
+        parts.groups.iter().collect()
     } else {
-        cue_groups.iter().collect()
+        arranged
     };
 
     let mut sections: Vec<String> = Vec::new();
     let mut unnamed_count = 0usize;
     for group in ordered_groups {
         let slides: Vec<&str> = group
-            .cue_ids
+            .2
             .iter()
-            .filter_map(|id| cues_by_id.get(id).map(String::as_str))
+            .filter_map(|id| cues_by_id.get(id.as_str()).copied())
             .collect();
         if slides.is_empty() {
             continue;
         }
-        let label = sanitize_label(&group.name);
+        let label = sanitize_label(&group.1);
         let label = if label.is_empty() {
             unnamed_count += 1;
             format!("Verse {unnamed_count}")
@@ -382,8 +418,8 @@ pub fn parse_propresenter(bytes: &[u8]) -> Result<ProPresenterSong, String> {
         sections.push(format!("[{label}]\n{}", slides.join("\n\n")));
     }
 
-    if sections.is_empty() && !cues_in_order.is_empty() {
-        let slides: Vec<&str> = cues_in_order.iter().map(|(_, t)| t.as_str()).collect();
+    if sections.is_empty() && !parts.cues.is_empty() {
+        let slides: Vec<&str> = parts.cues.iter().map(|(_, t)| t.as_str()).collect();
         sections.push(format!("[Verse 1]\n{}", slides.join("\n\n")));
     }
 
@@ -391,22 +427,22 @@ pub fn parse_propresenter(bytes: &[u8]) -> Result<ProPresenterSong, String> {
         return Err("That ProPresenter file has no readable lyrics.".into());
     }
 
-    let title = if !ccli.song_title.is_empty() {
-        ccli.song_title
+    let title = if !parts.song_title.is_empty() {
+        parts.song_title
     } else {
-        pres_name
+        parts.name
     };
-    let copyright = match (ccli.copyright_year > 0, !ccli.publisher.is_empty()) {
-        (true, true) => Some(format!("© {} {}", ccli.copyright_year, ccli.publisher)),
-        (true, false) => Some(format!("© {}", ccli.copyright_year)),
-        (false, true) => Some(ccli.publisher),
+    let copyright = match (parts.copyright_year > 0, !parts.publisher.is_empty()) {
+        (true, true) => Some(format!("© {} {}", parts.copyright_year, parts.publisher)),
+        (true, false) => Some(format!("© {}", parts.copyright_year)),
+        (false, true) => Some(parts.publisher),
         (false, false) => None,
     };
-    let ccli_number = (ccli.song_number > 0).then(|| ccli.song_number.to_string());
+    let ccli_number = (parts.song_number > 0).then(|| parts.song_number.to_string());
 
     Ok(ProPresenterSong {
         title,
-        artist: ccli.author,
+        artist: parts.author,
         copyright,
         ccli_number,
         text: sections.join("\n\n"),

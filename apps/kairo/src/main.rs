@@ -42,6 +42,7 @@ mod motion;
 mod navigation;
 mod operator;
 mod power;
+mod propresenter;
 mod quote_detector;
 mod remote;
 mod screens;
@@ -290,9 +291,11 @@ fn open_operator_window(
     let documents_backend: Arc<dyn ui_documents::DocumentsBackend> = Arc::new(
         documents::ServicesDocuments::new(services.clone(), ui_state.clone()),
     );
-    let audience_backend: Arc<dyn ui_audience::AudienceBackend> = Arc::new(
-        audience::ServicesAudience::new(services.clone(), ui_state.clone()),
-    );
+    let audience_backend = Arc::new(audience::ServicesAudience::new(
+        services.clone(),
+        ui_state.clone(),
+    ));
+    let lyrics_ui_state = ui_state.clone();
     let sidebar_state = ui_state.clone();
     let web_backend: Arc<dyn ui_web::WebBackend> =
         Arc::new(web::ServicesWeb::new(services.clone()));
@@ -334,6 +337,12 @@ fn open_operator_window(
             shell.update(cx, |s, cx| s.set_migration_notes(notes, cx));
         }
         let flow = cx.new(|cx| ui_account::AccountFlow::new(account.clone(), window, cx));
+        flow.update(cx, |flow, cx| {
+            flow.set_import(
+                Arc::new(transfer::ServicesTransfer::new(transfer_services.clone())),
+                cx,
+            )
+        });
         {
             // The Account popover's Show tips again and Sign out.
             let (flow, account) = (flow.downgrade(), account.clone());
@@ -416,7 +425,14 @@ fn open_operator_window(
                 cx,
             )
         });
-        let lyrics_page = lyrics::install(lyrics_backend, &workspace, &shell, window, cx);
+        let lyrics_page = lyrics::install(
+            lyrics_backend,
+            lyrics_ui_state,
+            &workspace,
+            &shell,
+            window,
+            cx,
+        );
         lyrics::greet_with_hymnal(&lyrics_page, &shell, &hymnal_flow, cx);
         // One media dock, drawn under whichever booth page is showing.
         let documents_media = media_backend.clone();

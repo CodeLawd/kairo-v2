@@ -1126,3 +1126,134 @@ fn gate_waits_for_initial_session_before_opening(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(flow.read_with(cx, |f, _| f.gate_open()));
 }
+
+mod propresenter {
+    use super::*;
+    use kairo_ui_kit::components::PlaylistPick;
+    use ui_transfer::propresenter::{Choice, Found, Group, GroupKind, Item, ids};
+    use ui_transfer::{ProPresenterBackend, Reply};
+
+    struct Library {
+        found: Option<Found>,
+        asked: Mutex<Vec<Choice>>,
+        playlist: Mutex<PlaylistPick>,
+        /// What an import answers, in order.
+        answers: Mutex<Vec<Result<String, String>>>,
+    }
+
+    impl ProPresenterBackend for Library {
+        fn find(&self, reply: Reply<Option<Found>>) {
+            reply(Ok(self.found.clone()));
+        }
+        fn import(&self, choice: Choice, playlist: PlaylistPick, reply: Reply<String>) {
+            self.asked.lock().unwrap().push(choice);
+            *self.playlist.lock().unwrap() = playlist;
+            reply(self.answers.lock().unwrap().remove(0));
+        }
+    }
+
+    fn group(kind: GroupKind, names: &[&str]) -> Group {
+        let items = names.iter().map(|n| Item {
+            id: (*n).into(),
+            title: (*n).into(),
+        });
+        Group {
+            kind,
+            items: items.collect(),
+        }
+    }
+
+    /// Setup on the screens page, signed in, with this library behind it.
+    fn at_screens(cx: &mut TestAppContext, groups: Option<Vec<Group>>) -> (Opened, Arc<Library>) {
+        let output = OnboardingState {
+            current_step: kairo_domain::settings::OnboardingStepId::Output,
+            ..Default::default()
+        };
+        let opened = open(cx, output, session(true));
+        activate(cx, &opened);
+        let library = Arc::new(Library {
+            found: groups.map(|groups| Found {
+                groups,
+                ..Default::default()
+            }),
+            asked: Mutex::default(),
+            playlist: Mutex::default(),
+            answers: Mutex::new(vec![
+                Err("Disk full.".into()),
+                Ok("Imported 1 song.".into()),
+            ]),
+        });
+        let backend = library.clone();
+        opened
+            .flow
+            .update(cx, |flow, cx| flow.set_import(backend, cx));
+        settle(cx, &opened);
+        (opened, library)
+    }
+
+    fn press(cx: &mut TestAppContext, opened: &Opened, id: &'static str, index: u64) {
+        cx.update_window(opened.handle, |_, window, cx| {
+            window.click(gpui_kit::ElementId::NamedInteger(id.into(), index), cx)
+        })
+        .unwrap();
+        draw(cx, opened);
+    }
+
+    #[gpui_kit::test]
+    fn setup_imports_only_what_stays_ticked_and_survives_a_failure(cx: &mut TestAppContext) {
+        let (opened, library) = at_screens(
+            cx,
+            Some(vec![
+                group(GroupKind::Songs, &["Grace", "Mercy"]),
+                group(GroupKind::Themes, &["Black", "White"]),
+            ]),
+        );
+        click(cx, &opened, wizard_ids::CONTINUE);
+        assert!(shows(cx, &opened, wizard_ids::SKIP_IMPORT));
+        // One song left out, then a whole group.
+        press(cx, &opened, ids::OPEN, 0);
+        press(cx, &opened, ids::ITEM, 1);
+        press(cx, &opened, ids::GROUP, 1);
+        click(cx, &opened, wizard_ids::CONTINUE);
+        let wanted: Choice = [(GroupKind::Songs, "Grace".to_owned())].into();
+        assert_eq!(
+            *library.asked.lock().unwrap(),
+            std::slice::from_ref(&wanted)
+        );
+        assert!(shows(cx, &opened, ids::ERROR), "a failure keeps the page");
+        click(cx, &opened, wizard_ids::CONTINUE);
+        assert_eq!(library.asked.lock().unwrap()[1], wanted);
+        assert!(shows(cx, &opened, wizard_ids::START));
+    }
+
+    #[gpui_kit::test]
+    fn the_import_can_be_left_by_back_and_by_skip(cx: &mut TestAppContext) {
+        let (opened, library) = at_screens(cx, Some(vec![group(GroupKind::Songs, &["Grace"])]));
+        click(cx, &opened, wizard_ids::CONTINUE);
+        click(cx, &opened, wizard_ids::BACK);
+        assert!(shows(cx, &opened, wizard_ids::LATER), "back on the screens");
+        click(cx, &opened, wizard_ids::CONTINUE);
+        click(cx, &opened, wizard_ids::SKIP_IMPORT);
+        assert!(shows(cx, &opened, wizard_ids::START));
+        assert!(library.asked.lock().unwrap().is_empty());
+    }
+
+    #[gpui_kit::test]
+    fn unticking_everything_moves_on_without_importing(cx: &mut TestAppContext) {
+        let (opened, library) = at_screens(cx, Some(vec![group(GroupKind::Look, &["look"])]));
+        click(cx, &opened, wizard_ids::CONTINUE);
+        press(cx, &opened, ids::GROUP, 0);
+        click(cx, &opened, wizard_ids::CONTINUE);
+        assert!(shows(cx, &opened, wizard_ids::START));
+        assert!(library.asked.lock().unwrap().is_empty());
+    }
+
+    #[gpui_kit::test]
+    fn setup_has_no_import_page_without_a_library(cx: &mut TestAppContext) {
+        for groups in [None, Some(Vec::new())] {
+            let (opened, _) = at_screens(cx, groups);
+            click(cx, &opened, wizard_ids::CONTINUE);
+            assert!(shows(cx, &opened, wizard_ids::START));
+        }
+    }
+}

@@ -1,0 +1,16 @@
+[package]
+name = "kairo-propresenter"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+dirs = "5"
+kairo-domain = { path = "../kairo-domain" }
+# ProPresenter 22 stores each document as a Loro snapshot.
+loro = "1"
+rusqlite = { version = "0.41", features = ["bundled"] }
+serde_json = "1"
+tempfile = "3"
+thiserror = "2"
+tracing = "0.1"

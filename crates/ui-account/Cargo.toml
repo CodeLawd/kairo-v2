@@ -9,6 +9,7 @@ gpui-kit.workspace = true
 kairo-domain = { path = "../kairo-domain" }
 kairo-ui-kit = { path = "../kairo-ui-kit" }
 tracing = "0.1"
+ui-transfer = { path = "../ui-transfer" }
 
 [dev-dependencies]
 kairo-ui-kit = { path = "../kairo-ui-kit", features = ["test-support"] }

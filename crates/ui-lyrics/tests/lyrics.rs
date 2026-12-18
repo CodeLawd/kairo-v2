@@ -1879,3 +1879,95 @@ fn the_hymnal_greets_once_and_skipping_leaves_the_sidebar_offer(cx: &mut TestApp
     act(cx, &o, |m, cx| m.greet_with_hymnal(cx));
     assert!(!exists(cx, &o, ids::HYMNAL_INTRO) && !exists(cx, &o, ids::HYMNAL));
 }
+
+#[gpui_kit::test]
+fn the_open_song_and_playlist_come_back_on_the_next_start(cx: &mut TestAppContext) {
+    let first = open(cx, Core::new(setlist_snapshot()));
+    act(cx, &first, |m, cx| {
+        m.select_setlist("s1".into(), cx);
+        m.select_song("b".into(), cx);
+    });
+    let last = read(cx, &first, |m| m.last_view());
+    assert_eq!(last.song.as_deref(), Some("b"));
+
+    // The library is read after the page opens.
+    let mut empty = setlist_snapshot();
+    let songs = std::mem::take(&mut empty.songs);
+    let core = Core::new(empty);
+    let next = open(cx, core.clone());
+    let saved = last.clone();
+    act(cx, &next, move |m, cx| m.restore_view(saved, cx));
+    assert_eq!(
+        read(cx, &next, |m| m.last_view()),
+        last,
+        "not forgotten while it loads"
+    );
+    core.push(LyricsFeed::Songs(songs));
+    cx.run_until_parked();
+    assert_eq!(
+        read(cx, &next, |m| m.selected_id().map(str::to_owned)).as_deref(),
+        Some("b")
+    );
+    assert_eq!(
+        read(cx, &next, |m| m.viewing_setlist_id().map(str::to_owned)).as_deref(),
+        Some("s1")
+    );
+}
+
+#[gpui_kit::test]
+fn searching_an_open_song_leaves_the_slides_that_match(cx: &mut TestAppContext) {
+    let core = grid_core();
+    let opened = open_song(cx, core.clone(), "x");
+    let shown = |cx: &mut TestAppContext| -> Vec<usize> {
+        (0..4)
+            .filter(|i| exists(cx, &opened, &song_ids::slide(*i)))
+            .collect()
+    };
+    let search = |cx: &mut TestAppContext, typed: &str| {
+        let typed = typed.to_owned();
+        act(cx, &opened, |m, cx| m.set_slide_query(typed, cx));
+    };
+    search(cx, "Four, thr");
+    assert_eq!(shown(cx), [1]);
+    search(cx, "verse");
+    assert_eq!(shown(cx), [0, 1], "a section's name finds its slides");
+    search(cx, "hallelujah");
+    assert!(shown(cx).is_empty());
+    assert!(exists(cx, &opened, song_ids::NO_MATCH));
+
+    // A range never picks up slides the search hides.
+    search(cx, "one");
+    act(cx, &opened, |m, cx| {
+        m.pick_slide(0, PickGesture::Toggle, cx)
+    });
+    search(cx, "i");
+    assert_eq!(shown(cx), [2, 3]);
+    act(cx, &opened, |m, cx| m.pick_slide(3, PickGesture::Range, cx));
+    assert!(!read(cx, &opened, |m| m.slide_picks().contains(&1)));
+    act(cx, &opened, |m, cx| m.clear_slide_picks(cx));
+
+    // Letters go to the search, not to the section hotkeys.
+    search(cx, "");
+    click(cx, &opened, song_ids::SEARCH);
+    press(cx, &opened, "c");
+    assert!(pushes(&core).is_empty(), "typing sends nothing live");
+    search(cx, "bridge");
+    click(cx, &opened, &song_ids::slide(3));
+    assert_eq!(pushes(&core), [("x".to_string(), 3)]);
+    press(cx, &opened, "left");
+    assert_eq!(pushes(&core).last(), Some(&("x".to_string(), 2)));
+    assert_eq!(shown(cx), [0, 1, 2, 3], "stepping on shows every slide");
+
+    click(cx, &opened, song_ids::SEARCH);
+    search(cx, "sing");
+    press(cx, &opened, "escape");
+    assert_eq!(shown(cx), [0, 1, 2, 3]);
+
+    // In a playlist, songs without a match step aside.
+    act(cx, &opened, |m, cx| m.select_setlist("p".into(), cx));
+    search(cx, "nothing like this");
+    assert!(!exists(cx, &opened, &song_ids::divider("y")));
+    search(cx, "sing");
+    assert!(exists(cx, &opened, &song_ids::other_slide("y", 2)));
+    assert!(!exists(cx, &opened, &song_ids::other_slide("y", 0)));
+}

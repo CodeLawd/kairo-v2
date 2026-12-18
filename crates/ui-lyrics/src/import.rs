@@ -6,8 +6,8 @@
 use gpui_kit::FocusHandle;
 use gpui_kit::component::FocusTrapElement;
 use kairo_ui_kit::ControlSize;
-use kairo_ui_kit::components::ModalLayout;
 use kairo_ui_kit::components::modal::OverlaySurface;
+use kairo_ui_kit::components::{ModalLayout, PlaylistPick, playlist_picker};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
@@ -52,6 +52,7 @@ pub mod ids {
     pub const CLOSE: &str = "lyrics-import-close";
     pub const DROP: &str = "lyrics-import-drop";
     pub const CONFIRM: &str = "lyrics-import-confirm";
+    pub const PLAYLIST: &str = "lyrics-import-playlist";
     pub const ERROR: &str = "lyrics-import-error";
     pub const CLIPBOARD: &str = "lyrics-import-clipboard";
     pub const NOTE: &str = "lyrics-import-note";
@@ -279,7 +280,9 @@ pub struct ImportDialog {
     /// The modal's focus scope; the workspace that opens the dialog sets it
     /// with [`Self::set_modal_focus`] and gives focus back on close.
     modal_focus: FocusHandle,
-    _model: Entity<Lyrics>,
+    model: Entity<Lyrics>,
+    /// The playlist the songs also go on.
+    playlist: PlaylistPick,
     backend: Arc<dyn LyricsBackend>,
     tab: Tab,
     busy: bool,
@@ -371,7 +374,8 @@ impl ImportDialog {
         );
         Self {
             modal_focus: cx.focus_handle(),
-            _model: model,
+            model,
+            playlist: PlaylistPick::None,
             backend,
             tab: Tab::File,
             busy: false,
@@ -397,6 +401,13 @@ impl ImportDialog {
         }
     }
 
+    pub fn playlist(&self) -> &PlaylistPick {
+        &self.playlist
+    }
+    pub fn set_playlist(&mut self, pick: PlaylistPick, cx: &mut Context<Self>) {
+        self.playlist = pick;
+        cx.notify();
+    }
     pub fn tab(&self) -> Tab {
         self.tab
     }
@@ -910,7 +921,13 @@ impl ImportDialog {
         self.progress = Some((0, chosen.len()));
         let backend = self.backend.clone();
         cx.spawn(async move |this, cx| {
-            let mut saved = Vec::with_capacity(chosen.len());
+            // Songs go on a playlist in the order of the queue.
+            let order: HashMap<String, usize> = chosen
+                .iter()
+                .enumerate()
+                .map(|(i, q)| (q.key.clone(), i))
+                .collect();
+            let mut saved: Vec<(usize, LyricsSong)> = Vec::with_capacity(chosen.len());
             let mut failures = Vec::new();
             let (batchable, individual): (Vec<Queued>, Vec<Queued>) = chosen
                 .into_iter()
@@ -930,7 +947,7 @@ impl ImportDialog {
                     Ok(LyricsAnswer::ImportBatch(results)) => {
                         for (entry, res) in chunk.into_iter().zip(results) {
                             match res {
-                                Ok(s) => saved.push(s),
+                                Ok(s) => saved.push((order[&entry.key], s)),
                                 Err(e) => failures.push((entry.file_name, clean_error(&e))),
                             }
                         }
@@ -1012,7 +1029,7 @@ impl ImportDialog {
                     }
                 };
                 match result {
-                    Ok(s) => saved.push(s),
+                    Ok(s) => saved.push((order[&entry.key], s)),
                     Err(m) => failures.push((entry.file_name.clone(), m)),
                 }
                 let _ = this.update(cx, |this, cx| {
@@ -1029,6 +1046,8 @@ impl ImportDialog {
                     this.file_errors = failures;
                     this.error = Some("None of those songs could be added.".into());
                 } else {
+                    saved.sort_by_key(|(i, _)| *i);
+                    let saved = saved.into_iter().map(|(_, s)| s).collect();
                     cx.emit(ImportEvent::Imported(saved));
                 }
                 cx.notify();
@@ -2138,6 +2157,19 @@ impl Render for ImportDialog {
                 )
             }
         };
+        let pick = entity.clone();
+        let lists = self.model.read(cx).setlists().lists.iter();
+        let lists = lists
+            .map(|l| (l.id.clone(), l.name.clone().into()))
+            .collect();
+        let playlist = playlist_picker(
+            ids::PLAYLIST,
+            lists,
+            &self.playlist,
+            self.busy || self.online.importing.is_some(),
+            move |to, cx| pick.update(cx, |this, cx| this.set_playlist(to, cx)),
+            cx,
+        );
         let (close, cancel, backdrop) = (entity.clone(), entity.clone(), entity);
         div()
             .absolute()
@@ -2183,6 +2215,8 @@ impl Render for ImportDialog {
                     .child(
                         div()
                             .modal_footer(cx)
+                            .child(playlist)
+                            .child(div().flex_1())
                             .child(
                                 Button::new("lyrics-import-cancel")
                                     .cursor_pointer()

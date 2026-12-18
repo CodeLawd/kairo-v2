@@ -379,6 +379,8 @@ mod tests {
                 "Lyrics file…",
                 "-",
                 "Kairo file (.kairo)…",
+                "-",
+                "ProPresenter library…",
             ]
         );
     }

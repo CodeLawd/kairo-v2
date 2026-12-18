@@ -21,6 +21,8 @@ use crate::services::ApplicationServices;
 
 /// In `ui-state.json`: "skipped" once the shipped hymnal's dialog was closed
 /// (the sidebar still offers it), "done" once it was added or turned down.
+/// The song and list to reopen on the next start.
+const LAST_VIEW_KEY: &str = "kairo.lyrics.last";
 const HYMNAL_OFFER_KEY: &str = "kairo.lyrics.hymnalOffer";
 
 pub struct ServicesLyrics {
@@ -330,6 +332,15 @@ async fn run(
             .apply(command)
             .map(LyricsAnswer::Setlists)
             .map_err(|e| text(&e)),
+        LyricsCall::AddToSetlist { list_id, song_ids } => services
+            .setlist
+            .add_songs(
+                list_id.as_deref(),
+                kairo_domain::collections::DEFAULT_SETLIST_NAME,
+                &song_ids,
+            )
+            .map(LyricsAnswer::Setlists)
+            .map_err(|e| text(&e)),
         LyricsCall::Libraries(command) => services
             .libraries
             .apply(command)
@@ -561,6 +572,7 @@ pub fn greet_with_hymnal(
 /// finder and answers what the page asks of the application.
 pub fn install(
     backend: Arc<dyn LyricsBackend>,
+    ui_state: Arc<dyn UiState>,
     operator: &gpui_kit::Entity<ui_operator::OperatorWorkspace>,
     shell: &gpui_kit::Entity<ui_shell::Shell>,
     window: &mut gpui_kit::Window,
@@ -573,6 +585,21 @@ pub fn install(
     let rail = operator.read(cx).rail().clone();
     page.update(cx, |p, cx| p.set_rail(Some(rail.into()), cx));
     let model = page.read(cx).model().clone();
+    if let Some(last) = ui_state
+        .get(LAST_VIEW_KEY)
+        .and_then(|v| serde_json::from_value(v).ok())
+    {
+        model.update(cx, |m, cx| m.restore_view(last, cx));
+    }
+    let mut saved = model.read(cx).last_view();
+    cx.observe(&model, move |model, cx| {
+        let last = model.read(cx).last_view();
+        if last != saved {
+            ui_state.set(LAST_VIEW_KEY, serde_json::json!(last));
+            saved = last;
+        }
+    })
+    .detach();
     let target = shell.downgrade();
     let handle = window.window_handle();
     cx.subscribe(&model, move |_, event: &LyricsEvent, cx| {

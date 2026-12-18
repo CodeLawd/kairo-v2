@@ -108,6 +108,12 @@ pub enum LyricsCall {
     Delete(String),
     /// `setlist.command`; answers [`LyricsAnswer::Setlists`].
     Setlist(SetlistCommand),
+    /// Imported songs onto a playlist, a new one when `list_id` is `None`;
+    /// answers [`LyricsAnswer::Setlists`], a new list first.
+    AddToSetlist {
+        list_id: Option<String>,
+        song_ids: Vec<String>,
+    },
     /// `libraries.command` for songs; answers [`LyricsAnswer::Libraries`].
     Libraries(LibrariesCommand),
     /// `songUsage.list(from, to)`; answers [`LyricsAnswer::Usage`].

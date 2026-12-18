@@ -2,8 +2,10 @@
 //! `AudienceService` and `EngageFlows` (046, 047), the Kairo account,
 //! `presentation.question` and per-viewer storage.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use kairo_domain::audience::{AudienceSourceOptions, SlidoEvent, parse_slido_event};
 use kairo_domain::cloud::{CloudSessionState, SessionSnapshot};
 use kairo_domain::program::{PresentationSettings, normalize_presentation_settings};
 use serde_json::Value;
@@ -13,6 +15,43 @@ use ui_audience::backend::{
 };
 
 use crate::services::{ApplicationServices, SettingsChanged};
+
+/// The Slido events in use, by source id: connected again on the next start.
+const SLIDO_KEY: &str = "kairo.engage.slido";
+
+type SlidoEvents = BTreeMap<String, AudienceSourceOptions>;
+
+fn slido_events(ui_state: &dyn ui_operator::UiState) -> SlidoEvents {
+    ui_state
+        .get(SLIDO_KEY)
+        .and_then(|v| serde_json::from_value(v).ok())
+        .unwrap_or_default()
+}
+
+/// The id the source of this code or link has.
+fn slido_id(options: &AudienceSourceOptions) -> Option<String> {
+    let key = match parse_slido_event(options.code.as_deref()?)? {
+        SlidoEvent::Code { code } => code,
+        SlidoEvent::Event { event_id } => event_id,
+    };
+    Some(format!("slido:{}", key.to_ascii_lowercase()))
+}
+
+/// Keeps the saved events in step with a call that went through.
+fn remember_slido(ui_state: &dyn ui_operator::UiState, call: &AudienceCall) {
+    let mut events = slido_events(ui_state);
+    match call {
+        AudienceCall::Start { kind, options } if kind == "slido" => {
+            let Some(id) = slido_id(options) else { return };
+            events.insert(id, options.clone());
+        }
+        AudienceCall::Stop(id) if events.contains_key(id) => {
+            events.remove(id);
+        }
+        _ => return,
+    }
+    ui_state.set(SLIDO_KEY, serde_json::json!(events));
+}
 
 pub struct ServicesAudience {
     services: Arc<ApplicationServices>,
@@ -113,7 +152,9 @@ impl ui_audience::AudienceBackend for ServicesAudience {
 
     fn call(&self, call: AudienceCall, reply: Reply<AudienceAnswer>) {
         let services = self.services.clone();
+        let ui_state = self.ui_state.clone();
         self.services.spawn(async move {
+            let asked = call.clone();
             let a = &services.audience;
             let e = &services.engage;
             let done =
@@ -147,6 +188,9 @@ impl ui_audience::AudienceBackend for ServicesAudience {
                     .map(AudienceAnswer::Url)
                     .map_err(|e| e.0),
             };
+            if result.is_ok() {
+                remember_slido(&*ui_state, &asked);
+            }
             reply(result);
         });
     }
@@ -207,14 +251,68 @@ impl ui_audience::AudienceBackend for ServicesAudience {
 
 /// Puts the Engage page on its route with the live rail.
 pub fn install(
-    backend: Arc<dyn ui_audience::AudienceBackend>,
+    backend: Arc<ServicesAudience>,
     operator: &gpui_kit::Entity<ui_operator::OperatorWorkspace>,
     window: &mut gpui_kit::Window,
     cx: &mut gpui_kit::App,
 ) -> gpui_kit::Entity<ui_audience::AudiencePage> {
     use gpui_kit::AppContext;
+    use ui_audience::AudienceBackend;
+    let events = slido_events(&*backend.ui_state);
+    let calls = backend.clone();
     let page = cx.new(|cx| ui_audience::AudiencePage::new(backend, window, cx));
+    for options in events.into_values() {
+        let start = AudienceCall::Start {
+            kind: "slido".into(),
+            options,
+        };
+        calls.call(
+            start,
+            Box::new(|result| {
+                if let Err(error) = result {
+                    tracing::warn!(%error, "[Audience] Slido did not reconnect");
+                }
+            }),
+        );
+    }
     let rail = operator.read(cx).rail().clone();
     page.update(cx, |p, cx| p.set_rail(Some(rail.into()), cx));
     page
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Default)]
+    struct Saved(std::sync::Mutex<std::collections::HashMap<String, Value>>);
+    impl ui_operator::UiState for Saved {
+        fn get(&self, key: &str) -> Option<Value> {
+            self.0.lock().unwrap().get(key).cloned()
+        }
+        fn set(&self, key: &str, value: Value) {
+            self.0.lock().unwrap().insert(key.into(), value);
+        }
+    }
+
+    #[test]
+    fn a_slido_event_is_kept_until_it_is_ended() {
+        let saved = Saved::default();
+        let start = |code: &str, skip| AudienceCall::Start {
+            kind: "slido".into(),
+            options: AudienceSourceOptions {
+                code: Some(code.into()),
+                skip_review: Some(skip),
+                ..Default::default()
+            },
+        };
+        remember_slido(&saved, &start("#1234567", false));
+        remember_slido(&saved, &start("1234567", true));
+        remember_slido(&saved, &AudienceCall::Stop("kairo".into()));
+        let events = slido_events(&saved);
+        assert_eq!(events.len(), 1, "one event, with its newest choices");
+        assert_eq!(events["slido:1234567"].skip_review, Some(true));
+        remember_slido(&saved, &AudienceCall::Stop("slido:1234567".into()));
+        assert!(slido_events(&saved).is_empty());
+    }
 }

@@ -11,7 +11,7 @@ use gpui_kit::Focusable;
 use gpui_kit::StyledImage;
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
+use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::menu::{ContextMenuExt, DropdownMenu, PopupMenu, PopupMenuItem};
 use gpui_kit::component::{Icon, Sizable, h_flex, v_flex};
 use gpui_kit::{
@@ -22,6 +22,7 @@ use gpui_kit::{
 };
 use kairo_domain::lyrics::LyricsSong;
 use kairo_domain::lyrics::reorder::Side;
+use kairo_ui_kit::ControlSize;
 use kairo_ui_kit::components::{ConfirmRequest, ZoomChanged, ZoomControl, ZoomRange, confirm};
 use kairo_ui_kit::tokens::{Hue, Step, TextStep, radius, section_color, section_text, text};
 use kairo_ui_kit::{KairoIcon, KairoThemeExt};
@@ -35,6 +36,8 @@ use crate::rows;
 pub mod ids {
     pub const VIEW: &str = super::super::ids::SONG;
     pub const GRID: &str = "lyrics-slide-grid";
+    pub const SEARCH: &str = "lyrics-slide-search";
+    pub const NO_MATCH: &str = "lyrics-slide-no-match";
     pub const HINT: &str = "lyrics-slide-hint";
     pub const DONE: &str = "lyrics-select-done";
     pub const ACTIONS: &str = "lyrics-song-actions";
@@ -74,6 +77,7 @@ impl gpui_kit::Render for SlideDrag {
 /// measured width.
 pub(super) struct SongControls {
     zoom: Entity<ZoomControl>,
+    search: Entity<InputState>,
     quick: Entity<TextareaState>,
     quick_for: Option<usize>,
     width: Rc<std::cell::Cell<f32>>,
@@ -108,7 +112,31 @@ impl SongControls {
             )
         });
         let quick = cx.new(|cx| TextareaState::new(window, cx));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search slides"));
         let mut subs = Vec::new();
+        let m = model.clone();
+        subs.push(
+            cx.subscribe(&search, move |_, search, event: &InputEvent, cx| {
+                if let InputEvent::Change = event {
+                    let query = search.read(cx).value().to_string();
+                    m.update(cx, |m, cx| m.set_slide_query(query, cx));
+                }
+            }),
+        );
+        // Esc shows every slide again and gives the keys back to the song.
+        let weak = cx.entity().downgrade();
+        let focus = search.read(cx).focus_handle(cx);
+        let m = model.clone();
+        subs.push(cx.intercept_keystrokes(move |event, window, cx| {
+            if event.keystroke.key == "escape" && focus.is_focused(window) {
+                m.update(cx, |m, cx| m.set_slide_query(String::new(), cx));
+                if let Some(this) = weak.upgrade() {
+                    let song = this.read(cx).song_focus.clone();
+                    song.focus(window, cx);
+                }
+                cx.stop_propagation();
+            }
+        }));
         let m = model.clone();
         subs.push(
             cx.subscribe(&zoom, move |_, _, ZoomChanged(v): &ZoomChanged, cx| {
@@ -148,10 +176,19 @@ impl SongControls {
         }));
         Self {
             zoom,
+            search,
             quick,
             quick_for: None,
             width: Rc::new(std::cell::Cell::new(720.)),
             _subscriptions: subs,
+        }
+    }
+
+    pub(super) fn sync_search(&self, model: &Entity<Lyrics>, window: &mut Window, cx: &mut App) {
+        let query = model.read(cx).slide_query().to_owned();
+        if self.search.read(cx).value().as_ref() != query {
+            self.search
+                .update(cx, |s, cx| s.set_value(query, window, cx));
         }
     }
 
@@ -177,9 +214,14 @@ impl LyricsWorkspace {
     pub(super) fn song_key(
         &mut self,
         event: &KeyDownEvent,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // Letters typed in the search are not hotkeys.
+        let search = self.song.search.read(cx).focus_handle(cx);
+        if search.is_focused(window) {
+            return;
+        }
         let k = &event.keystroke;
         let m = &k.modifiers;
         if m.alt || m.control || m.platform || event.is_held {
@@ -193,6 +235,9 @@ impl LyricsWorkspace {
             _ => false,
         });
         if handled {
+            // What went live may not match the search: show every slide.
+            self.model
+                .update(cx, |m, cx| m.set_slide_query(String::new(), cx));
             cx.stop_propagation();
         }
     }
@@ -309,6 +354,8 @@ impl LyricsWorkspace {
         };
         let click = model.clone();
         let click_song = song_id.clone();
+        let search = self.song.search.read(cx).focus_handle(cx);
+        let song_focus = self.song_focus.clone();
         let label = card.label.clone();
         let mut el = v_flex()
             .id(id)
@@ -331,7 +378,11 @@ impl LyricsWorkspace {
             })
             .when(pushing, |d| d.opacity(0.7))
             .cursor_pointer()
-            .on_click(move |event, _, cx| {
+            .on_click(move |event, window, cx| {
+                // The arrows step on from a slide found by searching.
+                if search.is_focused(window) {
+                    song_focus.focus(window, cx);
+                }
                 let mods = event.modifiers();
                 let gesture = if mods.shift {
                     Some(PickGesture::Range)
@@ -578,7 +629,7 @@ impl LyricsWorkspace {
         let m = self.model.read(cx);
         let (columns, card_w) = grid::layout(self.song.width.get(), m.zoom());
         let card_w = card_w.floor().max(1.);
-        let items = grid::song_grid(song, m.gloss());
+        let items = grid::found(grid::song_grid(song, m.gloss()), m.slide_query());
         let editing = (!passive).then(|| m.quick_edit().map(|(i, _)| i)).flatten();
         let passive_song = passive.then_some(song.id.as_str());
         let mut children: Vec<AnyElement> = items
@@ -893,16 +944,41 @@ impl LyricsWorkspace {
                 .label("Done")
                 .on_click(move |_, _, cx| model.update(cx, |m, cx| m.clear_slide_picks(cx)))
         });
+        let query = m.slide_query().trim().to_owned();
+        let gloss = m.gloss().to_owned();
+        let has_slides = |s: &LyricsSong| {
+            query.is_empty() || !grid::found(grid::song_grid(s, &gloss), &query).is_empty()
+        };
+        let no_match = if playlist.is_empty() {
+            !has_slides(&song)
+        } else {
+            !playlist.iter().any(has_slides)
+        };
+        let no_match = no_match.then(|| {
+            let words = format!("No slides match “{query}”.");
+            div()
+                .id(ids::NO_MATCH)
+                .test_support()
+                .role(Role::Status)
+                .aria_label(SharedString::from(words.clone()))
+                .py_6()
+                .text_center()
+                .text_size(text::SM.size)
+                .text_color(k.text(TextStep::T400))
+                .child(words)
+        });
         let blocks: Vec<AnyElement> = if playlist.is_empty() {
             vec![self.render_grid(&song, false, cx)]
         } else {
             playlist
                 .iter()
                 .enumerate()
-                .map(|(i, s)| {
+                .filter(|(_, s)| has_slides(s))
+                .enumerate()
+                .map(|(shown, (i, s))| {
                     let current = s.id == song.id;
                     v_flex()
-                        .when(i > 0, |d| d.pt_6())
+                        .when(shown > 0, |d| d.pt_6())
                         .child(self.render_song_band(s, i + 1, current, cx))
                         .child(div().pt_3().child(self.render_grid(s, !current, cx)))
                         .into_any_element()
@@ -944,6 +1020,15 @@ impl LyricsWorkspace {
                             .flex_none()
                             .gap_2()
                             .children(done)
+                            .child(
+                                div().id(ids::SEARCH).test_support().w_48().child(
+                                    Input::new(&self.song.search)
+                                        .kairo_size()
+                                        .small()
+                                        .cleanable(true)
+                                        .prefix(Icon::new(KairoIcon::Search).size_3()),
+                                ),
+                            )
                             .child(self.song.zoom.clone())
                             .child(self.render_actions(&song, cx))
                             .child({
@@ -1015,6 +1100,7 @@ impl LyricsWorkspace {
                                 .absolute()
                                 .size_full(),
                             )
+                            .children(no_match)
                             .children(blocks)
                             .child(
                                 div()

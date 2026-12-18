@@ -417,13 +417,18 @@ impl LyricsWorkspace {
                 }
                 dialog
             });
-            let sub = cx.subscribe(&dialog, |this, _, event: &ImportEvent, cx| match event {
-                ImportEvent::Imported(songs) => {
-                    let songs = songs.clone();
-                    this.model.update(cx, |m, cx| m.import_finished(songs, cx));
-                }
-                ImportEvent::Close => this.model.update(cx, |m, cx| m.close_import(cx)),
-            });
+            let sub = cx.subscribe(
+                &dialog,
+                |this, dialog, event: &ImportEvent, cx| match event {
+                    ImportEvent::Imported(songs) => {
+                        let songs = songs.clone();
+                        let playlist = dialog.read(cx).playlist().clone();
+                        this.model
+                            .update(cx, |m, cx| m.import_finished(songs, playlist, cx));
+                    }
+                    ImportEvent::Close => this.model.update(cx, |m, cx| m.close_import(cx)),
+                },
+            );
             self.import = Some((dialog, sub));
         } else if !import {
             self.import = None;
@@ -522,6 +527,7 @@ impl LyricsWorkspace {
                 .map(|l| l.name.clone())
         });
         let usage = m.usage().map(|u| (u.from.clone(), u.to.clone()));
+        self.song.sync_search(&self.model, window, cx);
         if self.query.read(cx).value().as_ref() != query {
             self.scroll.scroll_to_item(0, ScrollStrategy::Top);
             self.query

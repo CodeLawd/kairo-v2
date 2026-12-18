@@ -3,6 +3,7 @@
 //! `ImportReviewModal.tsx`, `ExportSongsModal.tsx`, `useTransfer.ts`).
 
 pub mod model;
+pub mod propresenter;
 mod view;
 
 use std::sync::Arc;
@@ -13,6 +14,7 @@ use kairo_domain::kairo_bundle::{
 };
 
 pub use model::{ExportPicker, ImportReview, Notice, SongRow};
+pub use propresenter::{ProPresenterBackend, ProPresenterChooser};
 pub use view::{TransferHost, ids};
 
 /// What the application pushes to the host.
@@ -27,6 +29,8 @@ pub enum TransferFeed {
     PickSongs(Vec<String>),
     /// The song library changed while the picker is open.
     Songs(Vec<SongRow>),
+    /// File → Import → ProPresenter.
+    ProPresenter,
 }
 
 pub type FeedSink = Arc<dyn Fn(TransferFeed) + Send + Sync>;
@@ -35,7 +39,7 @@ pub type Listening = Box<dyn Send>;
 pub type Reply<T> = Box<dyn FnOnce(Result<T, String>) + Send>;
 
 /// `window.api.transfer.*` and the song library.
-pub trait TransferBackend: Send + Sync + 'static {
+pub trait TransferBackend: ProPresenterBackend {
     fn listen(&self, sink: FeedSink) -> Listening;
     /// The song library, for the picker.
     fn songs(&self, reply: Reply<Vec<SongRow>>);

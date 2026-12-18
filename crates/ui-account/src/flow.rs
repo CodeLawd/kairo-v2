@@ -18,6 +18,8 @@ use gpui_kit::{
 use kairo_domain::cloud::should_offer_account_gate;
 use kairo_domain::cloud::should_offer_onboarding;
 use kairo_ui_kit::KairoThemeExt;
+use std::sync::Arc;
+use ui_transfer::{ProPresenterBackend, ProPresenterChooser};
 
 /// What the flow asks of the shell.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,6 +41,7 @@ pub struct AccountFlow {
     gate: Option<Entity<AccountGate>>,
     coach: Option<(Entity<CoachTour>, Subscription)>,
     closing: Option<(gpui_kit::AnyView, Flick)>,
+    import: Option<Arc<dyn ProPresenterBackend>>,
     _account: Subscription,
 }
 
@@ -66,10 +69,19 @@ impl AccountFlow {
             gate: None,
             coach: None,
             closing: None,
+            import: None,
             _account: subscription,
         };
         flow.sync(window, cx);
         flow
+    }
+
+    /// Lets setup offer a ProPresenter library found on this computer.
+    pub fn set_import(&mut self, backend: Arc<dyn ProPresenterBackend>, cx: &mut Context<Self>) {
+        if let Some((wizard, _)) = &self.wizard {
+            offer_import(wizard, &backend, cx);
+        }
+        self.import = Some(backend);
     }
 
     /// Setup is showing.
@@ -120,6 +132,9 @@ impl AccountFlow {
             let wizard = cx.new(|cx| OnboardingWizard::new(account, window, cx));
             let subscription = cx.subscribe_in(&wizard, window, Self::on_wizard);
             wizard.read(cx).focus_handle(cx).focus(window, cx);
+            if let Some(backend) = &self.import {
+                offer_import(&wizard, backend, cx);
+            }
             self.wizard = Some((wizard, subscription));
         } else if !wizard_open && let Some((wizard, _)) = self.wizard.take() {
             self.close_stage(wizard.into(), cx);
@@ -178,6 +193,16 @@ impl AccountFlow {
         self.coach = Some((tour, subscription));
         cx.notify();
     }
+}
+
+/// The library is read now, so the page is ready when setup reaches it.
+fn offer_import(
+    wizard: &Entity<OnboardingWizard>,
+    backend: &Arc<dyn ProPresenterBackend>,
+    cx: &mut Context<AccountFlow>,
+) {
+    let chooser = cx.new(|cx| ProPresenterChooser::new(backend.clone(), cx));
+    wizard.update(cx, |wizard, cx| wizard.set_import(chooser, cx));
 }
 
 /// `coachTourFor`: the tour for where setup sent the operator.

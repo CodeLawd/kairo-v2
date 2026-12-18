@@ -14,12 +14,13 @@ use std::time::Duration;
 
 use gpui_kit::{Context, EventEmitter, Task};
 use kairo_domain::collections::{
-    DEFAULT_LIBRARY_ID, DEFAULT_SETLIST_NAME, LibrariesCommand, LibraryState, SetlistCommand,
-    SetlistState, SongSetlist, library_counts,
+    DEFAULT_LIBRARY_ID, DEFAULT_SETLIST_NAME, LibrariesCommand, LibraryState, SETLIST_MAX,
+    SetlistCommand, SetlistState, SongSetlist, library_counts,
 };
 use kairo_domain::lyrics::online_error::format_online_lyrics_error;
 use kairo_domain::lyrics::{LyricsOnlinePreview, LyricsOnlineResult, LyricsSong};
 use kairo_domain::usage::{SongUsageEntry, SongUsageSummaryRow, summarize_song_usage};
+use kairo_ui_kit::components::PlaylistPick;
 
 use crate::backend::{
     FeedSink, KairoExport, Listening, LyricsAnswer, LyricsBackend, LyricsCall, LyricsFeed,
@@ -245,6 +246,8 @@ pub struct Lyrics {
     push_seq: u64,
     zoom: f32,
     slide_picks: Picks<usize>,
+    /// Leaves only the open song’s matching slides.
+    slide_query: String,
     selecting: bool,
     /// `None`: paint off; `Some(None)`: clear a line's colour; `Some(c)`: apply.
     paint: Option<Option<String>>,
@@ -264,6 +267,15 @@ pub struct Lyrics {
 }
 
 impl EventEmitter<LyricsEvent> for Lyrics {}
+
+/// The open song and the list it was opened from, by id.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct LastView {
+    pub song: Option<String>,
+    pub playlist: Option<String>,
+    pub library: String,
+}
 
 impl Lyrics {
     pub fn new(backend: Arc<dyn LyricsBackend>, cx: &mut Context<Self>) -> Self {
@@ -312,6 +324,7 @@ impl Lyrics {
             push_seq: 0,
             zoom: crate::grid::ZOOM_DEFAULT,
             slide_picks: Picks::default(),
+            slide_query: String::new(),
             selecting: false,
             paint: None,
             busy: false,
@@ -597,6 +610,9 @@ impl Lyrics {
         let Some(list) = self.setlists.lists.iter().find(|l| l.id == id).cloned() else {
             return;
         };
+        if self.viewing_setlist.as_ref() != Some(&id) {
+            self.slide_query.clear();
+        }
         self.viewing_setlist = Some(id);
         self.picks.clear();
         let keep = self
@@ -618,6 +634,33 @@ impl Lyrics {
 
     // ─── Selection ──────────────────────────────────────────────────────────
 
+    /// What to reopen on the next start.
+    pub fn last_view(&self) -> LastView {
+        LastView {
+            song: self.pending_open.clone().or(self.selected.clone()),
+            playlist: self.viewing_setlist.clone(),
+            library: self.active_library.clone(),
+        }
+    }
+
+    /// Reopens what was open; the song once the library has been read.
+    pub fn restore_view(&mut self, last: LastView, cx: &mut Context<Self>) {
+        if self
+            .libraries
+            .libraries
+            .iter()
+            .any(|l| l.id == last.library)
+        {
+            self.active_library = last.library;
+        }
+        self.viewing_setlist = last
+            .playlist
+            .filter(|id| self.setlists.lists.iter().any(|l| &l.id == id));
+        self.pending_open = last.song;
+        self.refresh();
+        cx.notify();
+    }
+
     /// `handleSelect`.
     pub fn select_song(&mut self, id: String, cx: &mut Context<Self>) {
         if self.editing.is_some() && !self.leave_editor(Leave::Select(id.clone()), cx) {
@@ -629,7 +672,13 @@ impl Lyrics {
             self.selecting = false;
             self.quick_edit = None;
         }
+        let other = self.selected.as_deref() != Some(id.as_str());
         self.selected = Some(id);
+        // A playlist is searched as a whole; any other song starts in full.
+        if other && self.playlist_songs().is_empty() {
+            self.slide_query.clear();
+        }
+        self.pending_open = None;
         self.web_preview = None;
         self.error = None;
         cx.notify();
@@ -961,8 +1010,17 @@ impl Lyrics {
         cx: &mut Context<Self>,
         then: impl FnOnce(&mut Self, &SetlistState, &mut Context<Self>) + 'static,
     ) {
+        self.change_setlists(LyricsCall::Setlist(command), cx, then);
+    }
+
+    fn change_setlists(
+        &mut self,
+        call: LyricsCall,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, &SetlistState, &mut Context<Self>) + 'static,
+    ) {
         self.rail_error = None;
-        let call = ask(&self.backend, LyricsCall::Setlist(command));
+        let call = ask(&self.backend, call);
         cx.spawn(async move |this, cx| {
             let answer = call.await;
             let _ = this.update(cx, |this, cx| {
@@ -1574,6 +1632,15 @@ impl Lyrics {
     pub fn slide_picks(&self) -> &Picks<usize> {
         &self.slide_picks
     }
+    pub fn slide_query(&self) -> &str {
+        &self.slide_query
+    }
+    pub fn set_slide_query(&mut self, query: String, cx: &mut Context<Self>) {
+        if self.slide_query != query {
+            self.slide_query = query;
+            cx.notify();
+        }
+    }
     pub fn selecting(&self) -> bool {
         self.selecting
     }
@@ -1675,7 +1742,15 @@ impl Lyrics {
         let Some(song) = self.selected_song() else {
             return;
         };
-        let order: Vec<usize> = (0..crate::grid::slide_count(song)).collect();
+        // A range takes only the slides on show, never ones a search hides.
+        let order: Vec<usize> =
+            crate::grid::found(crate::grid::song_grid(song, &self.gloss), &self.slide_query)
+                .into_iter()
+                .filter_map(|item| match item {
+                    crate::grid::GridItem::Card(card) => Some(card.index),
+                    _ => None,
+                })
+                .collect();
         self.slide_picks.pick(index, gesture, &order);
         cx.notify();
     }
@@ -2321,13 +2396,65 @@ impl Lyrics {
         cx.notify();
     }
 
-    /// Songs the import dialog saved; the last opens.
-    pub fn import_finished(&mut self, songs: Vec<LyricsSong>, cx: &mut Context<Self>) {
+    /// Songs the import dialog saved, and the playlist they also go on; the
+    /// last opens.
+    pub fn import_finished(
+        &mut self,
+        songs: Vec<LyricsSong>,
+        playlist: PlaylistPick,
+        cx: &mut Context<Self>,
+    ) {
         self.import_open = false;
+        let ids: Vec<String> = songs.iter().map(|s| s.id.clone()).collect();
         for song in songs {
             self.imported(song, cx);
         }
+        let list_id = match playlist {
+            PlaylistPick::None => None,
+            PlaylistPick::New => Some(None),
+            PlaylistPick::List(id) => Some(Some(id)),
+        };
+        if let Some(list_id) = list_id.filter(|_| !ids.is_empty()) {
+            self.add_imported(list_id, ids, cx);
+        }
         cx.notify();
+    }
+
+    fn add_imported(
+        &mut self,
+        list_id: Option<String>,
+        song_ids: Vec<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let call = LyricsCall::AddToSetlist {
+            list_id: list_id.clone(),
+            song_ids: song_ids.clone(),
+        };
+        self.change_setlists(call, cx, move |this, state, cx| {
+            let list = match &list_id {
+                Some(id) => state.lists.iter().find(|l| &l.id == id),
+                None => state.lists.first(),
+            };
+            let Some(list) = list else { return };
+            let on = song_ids
+                .iter()
+                .filter(|id| list.song_ids.contains(id))
+                .count();
+            let songs = |n: usize| format!("{n} song{}", if n == 1 { "" } else { "s" });
+            let mut line = format!("Added {} to {}.", songs(on), list.name);
+            if on < song_ids.len() {
+                line += &format!(
+                    " {} didn’t fit: a playlist holds {SETLIST_MAX}.",
+                    songs(song_ids.len() - on)
+                );
+            }
+            this.mark_landed(list.id.clone(), cx);
+            // A new playlist asks for its name, as ＋ does.
+            if list_id.is_none() {
+                this.renaming_setlist = Some(list.id.clone());
+            }
+            cx.emit(LyricsEvent::Notify(line));
+        });
     }
 
     // ─── Translate ──────────────────────────────────────────────────────────

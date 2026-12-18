@@ -742,6 +742,30 @@ fn setlist_commands_match_electron_rules() {
 }
 
 #[test]
+fn imported_songs_join_a_playlist_without_moving_what_is_there() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = SetlistService::open(dir.path(), clock());
+    let ids = |ids: &[&str]| ids.iter().map(|i| i.to_string()).collect::<Vec<_>>();
+    let sunday = s.import_list("Sunday", &ids(&["a", "b"])).unwrap().id;
+    let state = s.add_songs(None, "New", &ids(&["c"])).unwrap();
+    assert_eq!(
+        (state.lists[0].name.as_str(), &state.lists[0].song_ids),
+        ("New", &ids(&["c"]))
+    );
+    let state = s
+        .add_songs(Some(&sunday), "", &ids(&["d", "a", "e"]))
+        .unwrap();
+    let list = state.lists.iter().find(|l| l.id == sunday).unwrap();
+    assert_eq!(list.song_ids, ["a", "b", "d", "e"]);
+    // Full at 100: the rest stays out.
+    let many: Vec<String> = (0..120).map(|i| format!("s{i}")).collect();
+    let state = s.add_songs(Some(&sunday), "", &many).unwrap();
+    let list = state.lists.iter().find(|l| l.id == sunday).unwrap();
+    assert_eq!(list.song_ids.len(), 100);
+    assert!(s.add_songs(Some("gone"), "", &many).is_err());
+}
+
+#[test]
 fn legacy_single_list_setlist_migrates() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(

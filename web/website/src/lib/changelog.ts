@@ -30,6 +30,22 @@ export type ChangelogEntry = {
 
 export const changelog: ChangelogEntry[] = [
   {
+    version: '2.3.2',
+    date: '2026-12-18',
+    title: 'Bring your ProPresenter library',
+    notes: [
+      'Import from ProPresenter 22 on the same computer: songs, playlists, themes, backgrounds and videos, timers and messages. Choose what to bring over with File → Import, or during first-time setup. ProPresenter’s own files are never changed.',
+      'Add songs to a playlist while you import them, from a file, pasted lyrics, online search or ProPresenter.',
+      'Search the slides of an open song or playlist by any words, or by section, such as “chorus”.',
+      'Kairo reopens the song and playlist you last had open, and reconnects your Slido event, after a restart.',
+    ],
+    highlights: [
+      { icon: 'documents', title: 'Import from ProPresenter', body: 'Bring over songs, playlists, themes, media, timers and messages, and choose what to leave out.' },
+      { icon: 'lyrics', title: 'Search inside a song', body: 'Find a slide by its words while the song or playlist is open.' },
+      { icon: 'speed', title: 'Pick up where you left off', body: 'Your last song and your Slido event come back when Kairo opens.' },
+    ],
+  },
+  {
     version: '2.3.1',
     date: '2026-12-18',
     title: 'Every Slido question, and search',
