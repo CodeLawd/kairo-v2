@@ -3,7 +3,10 @@ use kairo_domain::{
         KairoBundleKind, bundle_file_name, merge_kairo_bundles, parse_kairo_bundle, setlist_bundle,
         songs_bundle,
     },
-    keyboard_shortcuts::{ShortcutKeyEvent, command_for_shortcut, shortcut_from_event},
+    keyboard_shortcuts::{
+        ShortcutKeyEvent, browser_key, command_for_shortcut, shortcut_from_event,
+        uses_function_keys,
+    },
     settings::{ShortcutBindings, ShortcutCommand},
 };
 use serde_json::json;
@@ -39,6 +42,19 @@ fn combine_song_exports_once_but_keep_ordered_playlists_separate() {
     );
     assert!(merge_kairo_bundles(Vec::new()).is_err());
     assert_eq!(bundle_file_name("Ọ̀pẹ́ / Sunday"), "Ope-Sunday.kairo");
+}
+
+#[test]
+fn function_keys_are_named_as_stored() {
+    assert_eq!(browser_key("f2"), "F2");
+    assert_eq!(browser_key("f12"), "F12");
+    assert_eq!(browser_key("f"), "f");
+    assert_eq!(browser_key("pagedown"), "PageDown");
+
+    let mut bindings = ShortcutBindings::default();
+    assert!(!uses_function_keys(&bindings), "⌘F is not a function key");
+    bindings.clear = Some(vec!["Shift+F2".into()]);
+    assert!(uses_function_keys(&bindings));
 }
 
 #[test]

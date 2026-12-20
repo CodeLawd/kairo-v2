@@ -418,19 +418,26 @@ impl ScriptureTraceStore {
 
     /// Records that a stage happened at `at`; the first observation wins.
     /// Ignored once the trace ended, except a late on-screen paint of a
-    /// presented trace, which closes an independent stage.
+    /// presented trace, which closes an independent stage, and the output
+    /// frame, which comes after the screens accepted the verse.
     pub fn mark(&mut self, correlation_id: &str, stage: ScriptureTraceStage, at: f64) {
         let Some(trace) = self.traces.get_mut(correlation_id) else {
             return;
         };
-        let late_paint = stage == ScriptureTraceStage::SuggestionRenderedAt
-            && trace.status == TraceStatus::Presented;
+        let late_paint = matches!(
+            stage,
+            ScriptureTraceStage::SuggestionRenderedAt
+                | ScriptureTraceStage::PresenterStateConfirmedAt
+        ) && trace.status == TraceStatus::Presented;
         if is_terminal(trace.status) && !late_paint {
             return;
         }
         let field = stage.field(trace);
         if field.is_none() {
             *field = Some(at);
+            if stage == ScriptureTraceStage::PresenterStateConfirmedAt && late_paint {
+                trace.confirmation = Some(ConfirmationLevel::VisibleState);
+            }
         }
     }
 

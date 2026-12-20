@@ -216,27 +216,30 @@ impl QueueSearch {
         let window_handle = window.window_handle();
         self.booth.update(cx, |booth, cx| {
             booth.call(BoothCall::Search { query: q, translation }, cx, move |_, result, cx| {
-                let _ = window_handle.update(cx, |_, window, cx| {
-                    let _ = search.update(cx, |this, cx| {
-                        this.loading = false;
-                        match result {
-                            Ok(BoothAnswer::Results(results)) if results.is_empty() => {
-                                this.error = Some(
-                                    "No match — try \u{201c}John 3:16\u{201d} or a short phrase.".into(),
-                                );
-                                this.open = false;
+                // The booth is still being updated here; staging updates it again.
+                cx.defer(move |cx| {
+                    let _ = window_handle.update(cx, |_, window, cx| {
+                        let _ = search.update(cx, |this, cx| {
+                            this.loading = false;
+                            match result {
+                                Ok(BoothAnswer::Results(results)) if results.is_empty() => {
+                                    this.error = Some(
+                                        "No match — try \u{201c}John 3:16\u{201d} or a short phrase.".into(),
+                                    );
+                                    this.open = false;
+                                }
+                                Ok(BoothAnswer::Results(results)) => this.stage(results, window, cx),
+                                Ok(_) => this.error = Some("Search failed".into()),
+                                Err(error) => {
+                                    this.error = Some(if error.is_empty() {
+                                        "Search failed".into()
+                                    } else {
+                                        error
+                                    })
+                                }
                             }
-                            Ok(BoothAnswer::Results(results)) => this.stage(results, window, cx),
-                            Ok(_) => this.error = Some("Search failed".into()),
-                            Err(error) => {
-                                this.error = Some(if error.is_empty() {
-                                    "Search failed".into()
-                                } else {
-                                    error
-                                })
-                            }
-                        }
-                        cx.notify();
+                            cx.notify();
+                        });
                     });
                 });
             });

@@ -83,10 +83,10 @@ impl MediaBackend for ServicesMedia {
             })
         };
         let imports = {
-            let mut requests = services.core.watch::<crate::services::ImportRequested>();
+            let mut requests = services.core.stream::<crate::services::ImportRequested>();
             services.runtime().spawn(async move {
                 use kairo_domain::import_menu::ImportKind as Menu;
-                while let Some(request) = requests.next().await {
+                while let Some(request) = requests.event().await {
                     match request.0 {
                         Menu::Image => sink(MediaFeed::Import(ImportKind::Image)),
                         Menu::Video => sink(MediaFeed::Import(ImportKind::Video)),

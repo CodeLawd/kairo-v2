@@ -851,6 +851,16 @@ fn a_setlist_shows_its_order_and_lands_on_its_first_song(cx: &mut TestAppContext
 }
 
 #[gpui_kit::test]
+fn opening_a_playlist_drops_a_library_filter_so_every_song_shows(cx: &mut TestAppContext) {
+    let opened = open(cx, Core::new(setlist_snapshot()));
+    query(cx, &opened, "grace");
+    assert_eq!(titles(cx, &opened), ["Amazing Grace"]);
+    click(cx, &opened, &ids::playlist("s1"));
+    assert_eq!(titles(cx, &opened), ["Cornerstone", "Amazing Grace"]);
+    assert_eq!(read(cx, &opened, |m| m.query().to_owned()), "");
+}
+
+#[gpui_kit::test]
 fn new_playlist_creates_shows_and_renames_it(cx: &mut TestAppContext) {
     let core = Core::new(base());
     let opened = open(cx, core.clone());
@@ -1915,7 +1925,7 @@ fn the_open_song_and_playlist_come_back_on_the_next_start(cx: &mut TestAppContex
 }
 
 #[gpui_kit::test]
-fn searching_an_open_song_leaves_the_slides_that_match(cx: &mut TestAppContext) {
+fn searching_an_open_song_marks_its_matches_and_hides_nothing(cx: &mut TestAppContext) {
     let core = grid_core();
     let opened = open_song(cx, core.clone(), "x");
     let shown = |cx: &mut TestAppContext| -> Vec<usize> {
@@ -1923,28 +1933,46 @@ fn searching_an_open_song_leaves_the_slides_that_match(cx: &mut TestAppContext) 
             .filter(|i| exists(cx, &opened, &song_ids::slide(*i)))
             .collect()
     };
+    let found = |cx: &mut TestAppContext| -> (Vec<usize>, Option<usize>) {
+        let card = |i: usize| song_ids::slide(i);
+        let all = (0..4)
+            .filter(|i| {
+                exists(cx, &opened, &song_ids::found(&card(*i), false))
+                    || exists(cx, &opened, &song_ids::found(&card(*i), true))
+            })
+            .collect();
+        let current = (0..4).find(|i| exists(cx, &opened, &song_ids::found(&card(*i), true)));
+        (all, current)
+    };
     let search = |cx: &mut TestAppContext, typed: &str| {
         let typed = typed.to_owned();
         act(cx, &opened, |m, cx| m.set_slide_query(typed, cx));
     };
     search(cx, "Four, thr");
-    assert_eq!(shown(cx), [1]);
+    assert_eq!(shown(cx), [0, 1, 2, 3], "no slide is hidden");
+    assert_eq!(found(cx), (vec![1], Some(1)));
     search(cx, "verse");
-    assert_eq!(shown(cx), [0, 1], "a section's name finds its slides");
-    search(cx, "hallelujah");
-    assert!(shown(cx).is_empty());
-    assert!(exists(cx, &opened, song_ids::NO_MATCH));
+    assert_eq!(
+        found(cx),
+        (vec![0, 1], Some(0)),
+        "a section's name finds its slides"
+    );
+    assert!(exists(cx, &opened, song_ids::FOUND_COUNT));
 
-    // A range never picks up slides the search hides.
-    search(cx, "one");
-    act(cx, &opened, |m, cx| {
-        m.pick_slide(0, PickGesture::Toggle, cx)
-    });
-    search(cx, "i");
-    assert_eq!(shown(cx), [2, 3]);
-    act(cx, &opened, |m, cx| m.pick_slide(3, PickGesture::Range, cx));
-    assert!(!read(cx, &opened, |m| m.slide_picks().contains(&1)));
-    act(cx, &opened, |m, cx| m.clear_slide_picks(cx));
+    // Return shows the next match, and wraps round.
+    click(cx, &opened, song_ids::SEARCH);
+    press(cx, &opened, "enter");
+    assert_eq!(found(cx).1, Some(1));
+    press(cx, &opened, "enter");
+    assert_eq!(found(cx).1, Some(0));
+    press(cx, &opened, "shift-enter");
+    assert_eq!(found(cx).1, Some(1));
+
+    search(cx, "hallelujah");
+    assert_eq!(found(cx), (vec![], None));
+    assert_eq!(shown(cx), [0, 1, 2, 3]);
+    assert!(exists(cx, &opened, song_ids::NO_MATCH));
+    assert!(!exists(cx, &opened, song_ids::FOUND_COUNT));
 
     // Letters go to the search, not to the section hotkeys.
     search(cx, "");
@@ -1956,18 +1984,22 @@ fn searching_an_open_song_leaves_the_slides_that_match(cx: &mut TestAppContext) 
     assert_eq!(pushes(&core), [("x".to_string(), 3)]);
     press(cx, &opened, "left");
     assert_eq!(pushes(&core).last(), Some(&("x".to_string(), 2)));
-    assert_eq!(shown(cx), [0, 1, 2, 3], "stepping on shows every slide");
 
     click(cx, &opened, song_ids::SEARCH);
     search(cx, "sing");
     press(cx, &opened, "escape");
-    assert_eq!(shown(cx), [0, 1, 2, 3]);
+    assert_eq!(found(cx), (vec![], None));
 
-    // In a playlist, songs without a match step aside.
+    // In a playlist every song stays, and matches in other songs are marked.
     act(cx, &opened, |m, cx| m.select_setlist("p".into(), cx));
     search(cx, "nothing like this");
-    assert!(!exists(cx, &opened, &song_ids::divider("y")));
+    assert!(exists(cx, &opened, &song_ids::divider("y")));
     search(cx, "sing");
-    assert!(exists(cx, &opened, &song_ids::other_slide("y", 2)));
-    assert!(!exists(cx, &opened, &song_ids::other_slide("y", 0)));
+    let other = song_ids::other_slide("y", 2);
+    assert!(exists(cx, &opened, &other));
+    assert!(exists(cx, &opened, &song_ids::other_slide("y", 0)));
+    assert!(
+        exists(cx, &opened, &song_ids::found(&other, false))
+            || exists(cx, &opened, &song_ids::found(&other, true))
+    );
 }

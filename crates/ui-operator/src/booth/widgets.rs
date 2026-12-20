@@ -46,6 +46,33 @@ pub fn icon_button(
         .tooltip(label)
 }
 
+/// A row's own action, shown on hover over a busy row: brighter and a
+/// size up from [`icon_button`] so it reads against the row's hover fill.
+pub fn row_action_button(
+    id: impl Into<ElementId>,
+    icon: KairoIcon,
+    label: impl Into<SharedString>,
+    cx: &App,
+) -> Button {
+    let k = cx.kairo();
+    let label = label.into();
+    Button::new(id)
+        .cursor_pointer()
+        .custom(
+            ButtonCustomVariant::new(cx)
+                .color(k.surface)
+                .foreground(k.text(TextStep::T200))
+                // Tinted from the text colour: the row's own hover fill is
+                // `surface_elevated`, so that would not show.
+                .hover(k.text_primary.opacity(0.16))
+                .active(k.text_primary.opacity(0.26)),
+        )
+        .small()
+        .icon(Icon::new(icon).size_3p5())
+        .accessibility_label(label.clone())
+        .tooltip(label)
+}
+
 /// The teal primary button (`btn-primary`).
 pub fn primary_button(
     id: impl Into<ElementId>,

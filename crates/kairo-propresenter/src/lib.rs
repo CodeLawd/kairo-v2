@@ -98,7 +98,11 @@ pub fn find_workspace() -> Option<PathBuf> {
     workspace_in(&dirs::config_dir()?.join("RenewedVision/ProPresenter/Workspaces"))
 }
 
-fn workspace_in(folder: &Path) -> Option<PathBuf> {
+/// The workspace `folder` is, or the newest one inside it.
+pub fn workspace_in(folder: &Path) -> Option<PathBuf> {
+    if folder.join(DATABASE).is_file() {
+        return Some(folder.to_path_buf());
+    }
     std::fs::read_dir(folder)
         .ok()?
         .flatten()

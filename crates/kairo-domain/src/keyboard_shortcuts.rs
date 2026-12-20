@@ -54,6 +54,47 @@ pub const SHORTCUT_COMMANDS: [ShortcutDefinition; 7] = [
     },
 ];
 
+/// The browser `KeyboardEvent.key` for a GPUI key name, so presses match the
+/// strings stored in `display.shortcuts`.
+pub fn browser_key(key: &str) -> String {
+    match key {
+        "left" => "ArrowLeft".into(),
+        "right" => "ArrowRight".into(),
+        "up" => "ArrowUp".into(),
+        "down" => "ArrowDown".into(),
+        "pageup" => "PageUp".into(),
+        "pagedown" => "PageDown".into(),
+        "space" => " ".into(),
+        "enter" => "Enter".into(),
+        "escape" => "Escape".into(),
+        "backspace" => "Backspace".into(),
+        "delete" => "Delete".into(),
+        "tab" => "Tab".into(),
+        "home" => "Home".into(),
+        "end" => "End".into(),
+        key if is_function_key(key, 'f') => key.to_uppercase(),
+        key => key.into(),
+    }
+}
+
+fn is_function_key(key: &str, prefix: char) -> bool {
+    key.strip_prefix(prefix)
+        .is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+}
+
+/// Whether any command is bound to F1, F2 and so on.
+pub fn uses_function_keys(bindings: &ShortcutBindings) -> bool {
+    SHORTCUT_COMMANDS
+        .iter()
+        .flat_map(|command| bindings_for(command.id, bindings))
+        .any(|shortcut| {
+            shortcut
+                .rsplit('+')
+                .next()
+                .is_some_and(|key| is_function_key(key, 'F'))
+        })
+}
+
 pub struct ShortcutKeyEvent<'a> {
     pub key: &'a str,
     pub meta_key: bool,

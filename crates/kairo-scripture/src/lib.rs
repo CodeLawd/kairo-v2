@@ -15,6 +15,7 @@
 pub mod api;
 pub mod api_bible;
 pub mod bible_db;
+mod book_recovery;
 pub mod citation;
 pub mod installer;
 mod like_index;
@@ -28,6 +29,7 @@ pub mod reference;
 pub mod scripture_signal;
 pub mod sermon_notes;
 pub mod service;
+pub mod speech_intent;
 pub mod verse_bounds;
 pub mod versification;
 

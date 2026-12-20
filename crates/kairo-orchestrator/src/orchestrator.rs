@@ -11,13 +11,15 @@ use crate::clients::{
     SessionGate, SettingsClient, ShowKind, SttClient, TranscriptEvent, UsageClient, chapter_verses,
 };
 use crate::detector::{
-    Detector, DetectorEvent, ReadingPassage, ScriptureReference, can_auto_present,
+    Detector, DetectorEvent, PausedReading, ReadingIntent, ReadingPassage, ScriptureReference,
+    can_auto_present, is_confirmed,
 };
 use crate::dispatch::dispatch_to_outputs;
 use crate::live_plan::LivePlanService;
+use crate::reading_activity::{self, Activity, Listening};
 use crate::voice::{
-    BoxFuture, LiveScriptureContext, VoiceDeps, VoiceNavigation, follow_up_context, is_on_screen,
-    pick_command_context, reading_translation,
+    BoxFuture, LiveScriptureContext, VoiceCommand, VoiceDeps, VoiceNavigation, follow_up_context,
+    is_on_screen, pick_command_context, reading_translation,
 };
 use kairo_core::scripture_traces::ScriptureTraces;
 use kairo_domain::documents::DocumentSlide;
@@ -31,10 +33,11 @@ use kairo_domain::overlay::{
 use kairo_domain::overlay_content::format_overlay_verse_text;
 use kairo_domain::overlay_outputs::output_theme_for;
 use kairo_domain::program::ProgramSlideInfo;
-use kairo_domain::scripture::live_progress::verse_list_reference;
 use kairo_domain::scripture::live_progress::{
-    PassageFollowState, passage_read_through, tokenize, update_passage_follow_strict,
+    PassageEnding, PassageFollowState, passage_ending, read_on_progress, tokenize,
+    update_passage_follow_strict,
 };
+use kairo_domain::scripture::live_progress::{ReadingOffer, verse_list_reference};
 use kairo_domain::scripture::plan::{PlanReference, match_plan_reference};
 use kairo_domain::scripture::small::single_verse_suggestion;
 use kairo_domain::scripture::trace::{
@@ -42,7 +45,7 @@ use kairo_domain::scripture::trace::{
     TraceFailureReason, TraceStartInput, TraceStatus, TranscriptSource,
 };
 use kairo_domain::scripture::{PendingAutoPresent, ScriptureSuggestion, ScriptureVerse};
-use kairo_domain::settings::ScriptureAutomation;
+use kairo_domain::settings::{ContextSpeech, ScriptureAutomation};
 use kairo_domain::status::{
     HealthStatus, OrchestratorConfig, OrchestratorStatus, ServiceHealth, ServiceName, SessionStats,
     SttProvider,
@@ -50,10 +53,10 @@ use kairo_domain::status::{
 use kairo_scripture::model_detector::DetectionType;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, watch};
 use tokio::task::JoinHandle;
 
 /// Managed services credential marker (`MANAGED` in `cloud/managed.ts`).
@@ -122,7 +125,11 @@ struct State {
     /// Insertion order is kept for recovery snapshots.
     pending: Vec<ScriptureSuggestion>,
     /// The verse behind each card, so dismissing it releases the dedup.
-    suggestion_refs: HashMap<String, (String, f64, f64)>,
+    suggestion_refs: HashMap<String, CardSource>,
+    /// Requests taken back while their lookup was still out, newest last.
+    withdrawn: VecDeque<u64>,
+    /// No screen took the last verse: asking for it again is a retry.
+    unshown: bool,
     session: Option<Session>,
     detector: Option<Arc<dyn Detector>>,
     pumps: Vec<JoinHandle<()>>,
@@ -138,10 +145,58 @@ struct State {
     /// Chapters of recent readings, newest first, fetched when each began,
     /// so going back to a reading after an aside needs no lookup.
     chapters: Vec<ChapterText>,
+    warming: Option<ChapterWarmup>,
+}
+
+struct CardSource {
+    intent: ReadingIntent,
+    partial: bool,
+    book: String,
+    chapter: f64,
+    verse: f64,
+    request: u64,
+}
+
+/// Withdrawn requests remembered; lookups take seconds at most.
+const WITHDRAWN_KEPT: usize = 64;
+
+/// What must still hold for automation to change the screen, checked again
+/// at the last moment: lookups, countdowns and other pushes take time.
+#[derive(Clone, Debug)]
+enum Gate {
+    /// A verse heard, during that turn of the detector.
+    Heard { request: u64, turn: u64 },
+    /// A spoken step or translation, from that program revision.
+    Command { revision: i64, generation: u64 },
+    /// Follow-along, before any later operator action.
+    Follow { takeovers: u64 },
 }
 
 /// Chapters kept, one per recent reading.
 const CHAPTERS_KEPT: usize = 4;
+
+struct ChapterWarmup {
+    book: String,
+    chapter: f64,
+    translation: String,
+    ready: watch::Receiver<bool>,
+}
+
+impl ChapterWarmup {
+    fn matches(&self, book: &str, chapter: f64, translation: &str) -> bool {
+        self.book.eq_ignore_ascii_case(book)
+            && self.chapter == chapter
+            && self.translation == translation
+            && self.ready.has_changed().is_ok()
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct PendingLookup {
+    pub label: String,
+    seq: u64,
+    request: u64,
+}
 
 struct ChapterText {
     book: String,
@@ -169,20 +224,48 @@ impl ChapterText {
     }
 }
 
-/// The verse's opening words were heard in order, so the reader went on
-/// into it: all of its first four content words, and at least three.
-fn opening_heard(verse: &str, text: &str) -> bool {
-    let mut lead = tokenize(verse);
-    lead.truncate(4);
-    let heard = tokenize(text);
-    let mut words = heard.iter();
-    lead.len() >= 3 && lead.iter().all(|word| words.any(|h| h == word))
+/// What was just heard reads on in `next` rather than `current`: at least
+/// four of its content words in order, two thirds of them, and twice what
+/// `current` has. Recognition can garble the end of a verse, and the reading
+/// must not stay behind for it. Returns how far into `next` it got.
+fn reads_next(current: &str, next: &str, phrase: &str) -> Option<(usize, usize)> {
+    let heard = tokenize(phrase);
+    let matched = |verse: &str| {
+        let verse = tokenize(verse);
+        let (mut reached, mut hits) = (0, 0);
+        for word in &heard {
+            if let Some(at) = verse[reached..].iter().position(|w| w == word) {
+                reached += at + 1;
+                hits += 1;
+            }
+        }
+        (reached, hits)
+    };
+    let (reached, hits) = matched(next);
+    (hits >= 4 && hits * 3 >= heard.len() * 2 && hits >= matched(current).1 * 2)
+        .then_some((reached, hits))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ReadingMode {
+    Bounded,
+    Evidence,
+    Ask,
+    Approved,
+    Stay,
 }
 
 /// A passage being read aloud and its cards, one per verse.
 struct Following {
+    listening: Listening,
+    mode: ReadingMode,
+    preview: Option<ScriptureSuggestion>,
     state: PassageFollowState,
     cards: Vec<ScriptureSuggestion>,
+    /// Words of the utterance being spoken that earlier verses used up.
+    used: usize,
+    /// The finished phrase before this one, heard on the same verse.
+    phrase: String,
     /// When the passage went up: verses announced just after it ("and then
     /// 9 and 10") join it.
     since: std::time::Instant,
@@ -210,6 +293,25 @@ impl State {
 
     fn pending(&self, id: &str) -> Option<&ScriptureSuggestion> {
         self.pending.iter().find(|s| s.id == id)
+    }
+
+    /// The passage an added verse would wait behind, with its cards: the one
+    /// about to go up, or else the one being read.
+    fn passage_ahead(&self) -> Option<(String, Vec<ScriptureSuggestion>)> {
+        let due = self.auto_timers.keys().find_map(|id| self.pending(id));
+        if let Some(passage) = due.and_then(|card| card.passage_id.clone()) {
+            let cards = self
+                .pending
+                .iter()
+                .filter(|c| c.passage_id.as_ref() == Some(&passage))
+                .cloned()
+                .collect();
+            return Some((passage, cards));
+        }
+        self.follow
+            .as_ref()
+            .filter(|f| f.since.elapsed() < JOIN_WINDOW)
+            .map(|f| (f.state.passage_id.clone(), f.cards.clone()))
     }
 
     fn take_pending(&mut self, id: &str) -> Option<ScriptureSuggestion> {
@@ -263,6 +365,8 @@ struct Inner {
     quick: Mutex<Quick>,
     status: broadcast::Sender<OrchestratorStatus>,
     pending_auto: broadcast::Sender<PendingAutoPresent>,
+    reading: watch::Sender<Option<ReadingOffer>>,
+    lookup: watch::Sender<Option<PendingLookup>>,
     follow_progress: broadcast::Sender<Option<PassageFollowState>>,
     voice: std::sync::OnceLock<VoiceNavigation>,
     /// Bounds concurrent detection lookups so a slow one never stalls the
@@ -274,16 +378,15 @@ struct Inner {
     next_detection: std::sync::atomic::AtomicU64,
     /// When follow-along last moved the screen, so a spoken "next verse" that
     /// arrives right after does not step twice.
-    scripture_live_at: Mutex<Option<std::time::Instant>>,
+    scripture_live_at: Mutex<Option<tokio::time::Instant>>,
+    /// Operator actions on the program so far. Anything automatic that
+    /// began before the newest one gives way to it.
+    takeovers: std::sync::atomic::AtomicU64,
 }
 
 /// A spoken "next verse" this soon after a verse went live asks for the verse
 /// already showing.
 const NEXT_ALREADY_SHOWN: Duration = Duration::from_secs(4);
-/// How long follow-along waits, once a verse has been read, before the next
-/// verse goes up: the congregation finishes reading, and a reader who goes
-/// back over the last words does not see the screen jump.
-const FOLLOW_STEP_HOLD: Duration = Duration::from_millis(1500);
 
 /// Detection lookups in flight at once.
 const DETECTION_LOOKUPS: usize = 2;
@@ -348,7 +451,7 @@ impl VoiceDeps for VoiceHost {
         })
     }
 
-    fn paused_reading(&self) -> BoxFuture<'_, Option<(String, f64, f64)>> {
+    fn paused_reading(&self) -> BoxFuture<'_, Option<PausedReading>> {
         Box::pin(async move {
             let inner = self.0.upgrade()?;
             let detector = inner.state.lock().await.detector.clone()?;
@@ -356,11 +459,17 @@ impl VoiceDeps for VoiceHost {
         })
     }
 
-    fn present(&self, suggestion: ScriptureSuggestion) -> BoxFuture<'_, ()> {
+    fn present(&self, suggestion: ScriptureSuggestion, revision: i64) -> BoxFuture<'_, ()> {
         Box::pin(async move {
             if let Some(inner) = self.0.upgrade() {
                 let orchestrator = Orchestrator { inner };
-                orchestrator.present_scripture(suggestion, None).await;
+                let gate = Gate::Command {
+                    revision,
+                    generation: orchestrator.voice().generation(),
+                };
+                orchestrator
+                    .present_scripture(suggestion, None, Some(gate))
+                    .await;
             }
         })
     }
@@ -482,6 +591,8 @@ impl Orchestrator {
                 auto_timers: HashMap::new(),
                 pending: Vec::new(),
                 suggestion_refs: HashMap::new(),
+                withdrawn: VecDeque::new(),
+                unshown: false,
                 session: None,
                 detector: None,
                 pumps: Vec::new(),
@@ -490,18 +601,22 @@ impl Orchestrator {
                 follow: None,
                 auto_clear: None,
                 chapters: Vec::new(),
+                warming: None,
             }),
             present: tokio::sync::Mutex::new(()),
             shown_kinds: Mutex::default(),
             quick: Mutex::new(Quick::default()),
             status,
             pending_auto,
+            reading: watch::channel(None).0,
+            lookup: watch::channel(None).0,
             follow_progress,
             voice: std::sync::OnceLock::new(),
             lookups: Arc::new(tokio::sync::Semaphore::new(DETECTION_LOOKUPS)),
             latest_auto: Default::default(),
             next_detection: Default::default(),
             scripture_live_at: Mutex::new(None),
+            takeovers: Default::default(),
         });
         let voice = VoiceNavigation::new(Arc::new(VoiceHost(Arc::downgrade(&inner))));
         let _ = inner.voice.set(voice);
@@ -531,6 +646,34 @@ impl Orchestrator {
     /// nothing is followed.
     pub fn subscribe_follow_progress(&self) -> broadcast::Receiver<Option<PassageFollowState>> {
         self.inner.follow_progress.subscribe()
+    }
+
+    pub fn subscribe_reading(&self) -> watch::Receiver<Option<ReadingOffer>> {
+        self.inner.reading.subscribe()
+    }
+
+    /// Consent belongs to the displayed reading, never to the next service.
+    pub async fn choose_reading(&self, passage: &str, follow: bool) {
+        let mut state = self.inner.state.lock().await;
+        if !state.cfg.as_ref().is_some_and(|cfg| cfg.follow_along) {
+            return;
+        }
+        let Some(f) = &mut state.follow else { return };
+        if f.state.passage_id != passage
+            || !matches!(f.mode, ReadingMode::Ask | ReadingMode::Approved)
+        {
+            return;
+        }
+        f.mode = if follow {
+            ReadingMode::Approved
+        } else {
+            ReadingMode::Stay
+        };
+        Self::prepare_reading(&self.inner, &mut state);
+    }
+
+    pub fn subscribe_lookup(&self) -> watch::Receiver<Option<PendingLookup>> {
+        self.inner.lookup.subscribe()
     }
 
     fn status_of(state: &State) -> OrchestratorStatus {
@@ -712,6 +855,8 @@ impl Orchestrator {
             return;
         }
         tracing::info!("orchestrator stopping");
+        self.inner.lookup.send_replace(None);
+        state.warming = None;
         state.running = false;
         state.start_generation += 1;
         {
@@ -725,6 +870,7 @@ impl Orchestrator {
         }
         state.pending.clear();
         state.suggestion_refs.clear();
+        state.unshown = false;
         self.end_follow(state);
         self.inner.services.stt.detach_audio();
         self.inner.services.stt.stop();
@@ -758,7 +904,9 @@ impl Orchestrator {
             old.destroy();
         }
         state.suggestion_refs.clear();
+        state.withdrawn.clear();
         let detector = (self.inner.services.detector)(config);
+        detector.set_context(config.context_speech, config.context_requests);
         state.detector = Some(detector.clone());
 
         let weak = Arc::downgrade(&self.inner);
@@ -808,18 +956,31 @@ impl Orchestrator {
                 let Some(detector) = detector else { continue };
                 match event {
                     TranscriptEvent::Final(result) => {
-                        if orchestrator.next_already_shown(&result.text) {
-                            tracing::info!("\"next verse\" already on screen; not stepping again");
+                        // Each final has one owner: a command is not also
+                        // a reading, and "don't go to…" is not a command.
+                        if !detector.instruction_open()
+                            && orchestrator.takes_command(&result.text).await
+                            && orchestrator
+                                .voice()
+                                .claim(&result, orchestrator.just_stepped())
+                        {
+                            orchestrator.end_utterance().await;
                             continue;
                         }
-                        if !orchestrator.voice().claim(&result) {
-                            detector.on_final(&result);
+                        detector.on_final(&result);
+                        if detector.handled_instruction() {
+                            orchestrator.end_utterance().await;
+                        } else {
+                            orchestrator.advance_follow(&result.text, true).await;
                         }
-                        orchestrator.advance_follow(&result.text, true).await;
                     }
                     TranscriptEvent::Interim(result) => {
                         detector.on_interim(&result);
-                        orchestrator.advance_follow(&result.text, false).await;
+                        if !detector.handled_instruction()
+                            && crate::voice::parse_voice_commands(&result.text).is_empty()
+                        {
+                            orchestrator.advance_follow(&result.text, false).await;
+                        }
                     }
                 }
             }
@@ -829,6 +990,17 @@ impl Orchestrator {
     async fn on_detector_event(&self, event: DetectorEvent) {
         match event {
             DetectorEvent::Detection(refs) => self.spawn_detection(refs),
+            DetectorEvent::ChapterNamed(book, chapter) => {
+                let mut state = self.inner.state.lock().await;
+                if state.running
+                    && let Some(cfg) = &state.cfg
+                {
+                    let translation =
+                        reading_translation(self.command_context().as_ref(), book, chapter)
+                            .unwrap_or_else(|| cfg.scripture_translation.clone());
+                    self.prefetch_chapter(&mut state, book.to_owned(), chapter, translation);
+                }
+            }
             DetectorEvent::QuoteRetracted(evidence) => {
                 let mut state = self.inner.state.lock().await;
                 let retracted: Vec<_> = state
@@ -846,6 +1018,15 @@ impl Orchestrator {
                     withdrawn.retracted = Some(true);
                     self.inner.services.scripture.receive_suggestion(withdrawn);
                 }
+            }
+            DetectorEvent::Withdrawn(requests) => {
+                let mut state = self.inner.state.lock().await;
+                self.withdraw(&mut state, &requests);
+            }
+            DetectorEvent::StandDown => {
+                self.voice().cancel();
+                let mut state = self.inner.state.lock().await;
+                Self::cancel_autos(&mut state);
             }
             DetectorEvent::PlanProgress { reference, item_id } => {
                 self.inner
@@ -882,6 +1063,91 @@ impl Orchestrator {
                 {
                     tracing::warn!(%error, "could not report detector success");
                 }
+            }
+        }
+    }
+
+    /// Takes back the cards of requests the preacher corrected. What already
+    /// went up stays: its card is no longer pending.
+    fn withdraw(&self, state: &mut State, requests: &[u64]) {
+        self.inner.lookup.send_if_modified(|slot| {
+            if slot.as_ref().is_some_and(|p| requests.contains(&p.request)) {
+                *slot = None;
+                true
+            } else {
+                false
+            }
+        });
+        state.withdrawn.extend(requests);
+        let excess = state.withdrawn.len().saturating_sub(WITHDRAWN_KEPT);
+        state.withdrawn.drain(..excess);
+        let cards: Vec<_> = state
+            .pending
+            .iter()
+            .filter(|s| {
+                state
+                    .suggestion_refs
+                    .get(&s.id)
+                    .is_some_and(|source| requests.contains(&source.request))
+            })
+            .cloned()
+            .collect();
+        for card in cards {
+            // The detector has settled its dedup already: nothing to release.
+            state.suggestion_refs.remove(&card.id);
+            self.dismiss_locked(state, &card.id);
+            let mut withdrawn = card;
+            withdrawn.retracted = Some(true);
+            self.inner.services.scripture.receive_suggestion(withdrawn);
+        }
+    }
+
+    /// The operator is changing the program: countdowns, lookups, spoken
+    /// steps and model answers still on their way no longer may.
+    async fn operator_took_over(&self) {
+        self.inner
+            .takeovers
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.voice().cancel();
+        let mut state = self.inner.state.lock().await;
+        Self::cancel_autos(&mut state);
+        if let Some(detector) = &state.detector {
+            detector.operator_took_over();
+        }
+    }
+
+    fn takeovers(&self) -> u64 {
+        self.inner
+            .takeovers
+            .load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    fn may_present(&self, state: &State, gate: &Gate, suggestion: &ScriptureSuggestion) -> bool {
+        let Some(cfg) = state.cfg.as_ref().filter(|_| state.running) else {
+            return false;
+        };
+        match gate {
+            Gate::Heard { request, turn } => {
+                cfg.auto_mode
+                    && state.detector.as_ref().is_some_and(|d| d.turn() == *turn)
+                    && (*request == 0 || !state.withdrawn.contains(request))
+            }
+            Gate::Command {
+                revision,
+                generation,
+            } => {
+                cfg.auto_mode
+                    && self.voice().generation() == *generation
+                    && self.command_context().map(|c| c.revision) == Some(*revision)
+            }
+            Gate::Follow { takeovers } => {
+                cfg.follow_along
+                    && self.takeovers() == *takeovers
+                    && state.follow.as_ref().is_some_and(|f| {
+                        !matches!(f.mode, ReadingMode::Ask | ReadingMode::Stay)
+                            && Some(f.state.passage_id.as_str()) == suggestion.passage_id.as_deref()
+                            && Some(f.state.current_index) == suggestion.passage_index
+                    })
             }
         }
     }
@@ -951,20 +1217,21 @@ impl Orchestrator {
     }
 
     pub async fn approve_suggestion(&self, id: &str) {
+        self.operator_took_over().await;
         let mut state = self.inner.state.lock().await;
         if let Some(suggestion) = state.pending(id).cloned() {
             Self::cancel_auto(&mut state, id);
             state.take_pending(id);
             drop(state);
             self.inner.services.usage.track("scripture_manual");
-            self.present_scripture(suggestion, None).await;
+            self.present_scripture(suggestion, None, None).await;
             return;
         }
         drop(state);
         // A manual search card from the scripture service.
         if let Some(manual) = self.inner.services.scripture.pending_suggestion(id) {
             self.inner.services.usage.track("scripture_manual");
-            self.present_scripture(manual, None).await;
+            self.present_scripture(manual, None, None).await;
         }
     }
 
@@ -1006,12 +1273,15 @@ impl Orchestrator {
         state.take_pending(id);
         if let Some(following) = state.follow.as_mut() {
             following.cards.retain(|c| c.id != id);
+            if following.current().is_none() {
+                self.end_follow(state);
+            }
         }
         // The next time the preacher says this verse it must come back.
-        if let Some((book, chapter, verse)) = state.suggestion_refs.remove(id)
+        if let Some(source) = state.suggestion_refs.remove(id)
             && let Some(detector) = &state.detector
         {
-            detector.release(&book, chapter, verse);
+            detector.release(&source.book, source.chapter, source.verse);
         }
         self.inner.services.scripture.dismiss_suggestion(id);
     }
@@ -1026,6 +1296,10 @@ impl Orchestrator {
         if let Some(cfg) = state.cfg.as_mut() {
             cfg.auto_mode = enabled;
             self.quick().auto_mode = enabled;
+        }
+        if !enabled {
+            self.voice().cancel();
+            Self::cancel_autos(&mut state);
         }
     }
 
@@ -1043,9 +1317,21 @@ impl Orchestrator {
             cfg.auto_present_passages = automation.auto_present_passages;
             cfg.auto_present_delay_sec = f64::from(automation.auto_present_delay_sec.value());
             cfg.follow_along = automation.follow_along;
+            cfg.follow_words_left = automation.follow_words_left.max(0.0);
             cfg.auto_clear = automation.auto_clear;
             cfg.auto_clear_delay_sec = automation.auto_clear_delay_sec.max(0.0);
+            let context = (automation.context_speech, automation.context_requests);
+            if (cfg.context_speech, cfg.context_requests) != context {
+                (cfg.context_speech, cfg.context_requests) = context;
+                // What the old rules had on its way goes no further.
+                self.voice().cancel();
+                Self::cancel_autos(&mut state);
+                if let Some(detector) = &state.detector {
+                    detector.set_context(automation.context_speech, automation.context_requests);
+                }
+            }
         }
+        Self::prepare_reading(&self.inner, &mut state);
         if !automation.auto_clear {
             Self::cancel_auto_clear(&mut state);
         }
@@ -1053,7 +1339,17 @@ impl Orchestrator {
 
     /// Auto-clear: takes scripture off the screens, but only while this verse
     /// is still what they show. Lyrics or a newer verse are left alone.
-    async fn clear_scripture_if_live(&self, book: &str, chapter: f64, verse: f64) -> bool {
+    async fn clear_scripture_if_live(
+        &self,
+        book: &str,
+        chapter: f64,
+        verse: f64,
+        takeovers: u64,
+    ) -> bool {
+        let _present = self.inner.present.lock().await;
+        if self.takeovers() != takeovers {
+            return false;
+        }
         let live = self.inner.services.program.scripture().map(|(c, _)| c);
         let showing = live.is_some_and(|c| {
             c.book.eq_ignore_ascii_case(book)
@@ -1065,7 +1361,7 @@ impl Orchestrator {
             return false;
         }
         tracing::info!(book, chapter, verse, "auto-clear: passage read through");
-        self.clear_text().await
+        self.clear_text_locked().await
     }
 
     pub async fn set_scripture_translation(&self, translation: &str) {
@@ -1080,6 +1376,12 @@ impl Orchestrator {
         }
     }
 
+    fn cancel_autos(state: &mut State) {
+        for (_, timer) in state.auto_timers.drain() {
+            timer.abort();
+        }
+    }
+
     /// Hands a detection to a bounded lookup task and returns at once, so a
     /// slow lookup cannot delay newer detections or retractions behind it.
     fn spawn_detection(&self, refs: Vec<ScriptureReference>) {
@@ -1087,6 +1389,9 @@ impl Orchestrator {
         let seq = self.inner.next_detection.fetch_add(1, Ordering::SeqCst) + 1;
         if refs.iter().any(can_auto_present) {
             self.inner.latest_auto.store(seq, Ordering::SeqCst);
+            self.inner
+                .lookup
+                .send_if_modified(|slot| slot.take().is_some());
         }
         let this = self.clone();
         let lookups = self.inner.lookups.clone();
@@ -1121,6 +1426,10 @@ impl Orchestrator {
             })
             .collect();
         for (reference, requested) in requests {
+            if state.withdrawn.contains(&reference.request) {
+                continue;
+            }
+            let confirmed = is_confirmed(&reference);
             let plan_ref = PlanReference {
                 book: reference.book.clone(),
                 chapter: reference.chapter,
@@ -1140,7 +1449,7 @@ impl Orchestrator {
                         .next()
                 })
             });
-            if let Some(entry) = &progress {
+            if let Some(entry) = progress.as_ref().filter(|_| confirmed) {
                 live_plan.observe(&entry.reference, Some(&entry.plan_item_id));
             }
             let reading = reading_translation(
@@ -1172,6 +1481,30 @@ impl Orchestrator {
                 verses = found;
             }
             if verses.is_empty() {
+                let warming = state
+                    .warming
+                    .as_ref()
+                    .filter(|w| w.matches(&reference.book, reference.chapter, &translation))
+                    .map(|w| w.ready.clone());
+                if confirmed
+                    && self
+                        .inner
+                        .latest_auto
+                        .load(std::sync::atomic::Ordering::SeqCst)
+                        == seq
+                {
+                    let name = crate::voice::reference_text(
+                        &reference.book,
+                        reference.chapter,
+                        reference.verse_start,
+                        reference.verse_end.unwrap_or(reference.verse_start),
+                    );
+                    self.inner.lookup.send_replace(Some(PendingLookup {
+                        seq,
+                        request: reference.request,
+                        label: format!("{name}  ·  {translation}"),
+                    }));
+                }
                 // Lookups go to the network: never hold the state across them.
                 drop(state);
                 traces.mark(trace.as_deref(), Stage::BibleLookupStartedAt);
@@ -1185,6 +1518,7 @@ impl Orchestrator {
                         |candidate: String| {
                             let scripture = scripture.clone();
                             let r = lookup_ref.clone();
+                            let ready = warming.clone().filter(|_| candidate == translation);
                             async move {
                                 let end = r
                                     .verse_end
@@ -1196,7 +1530,24 @@ impl Orchestrator {
                                     number_to_string(r.chapter),
                                     number_to_string(r.verse_start)
                                 );
-                                Ok::<_, String>(match scripture.search(query, candidate).await {
+                                // Never wait for a speculative chapter. Take the first
+                                // successful result if the verse overlaps its download.
+                                let search = scripture.search(query, candidate.clone());
+                                tokio::pin!(search);
+                                let response = if let Some(mut ready) = ready {
+                                    tokio::select! {
+                                        result = &mut search => result,
+                                        result = ready.changed() => {
+                                            if result.is_ok() && let Some(verses) = self.inner.state.lock().await
+                                                .chapter(&r.book, r.chapter, &candidate)
+                                                .and_then(|c| c.range(r.verse_start, r.verse_end.unwrap_or(r.verse_start))) {
+                                                return Ok(verses);
+                                            }
+                                            search.await
+                                        }
+                                    }
+                                } else { search.await };
+                                Ok::<_, String>(match response {
                                     Ok(results) => {
                                         results.into_iter().flat_map(|x| x.verses).collect()
                                     }
@@ -1212,6 +1563,14 @@ impl Orchestrator {
                         &cfg.scripture_translation,
                     )
                     .await;
+                self.inner.lookup.send_if_modified(|slot| {
+                    if slot.as_ref().is_some_and(|p| p.seq == seq) {
+                        *slot = None;
+                        true
+                    } else {
+                        false
+                    }
+                });
                 traces.mark(trace.as_deref(), Stage::BibleLookupCompletedAt);
                 state = self.inner.state.lock().await;
                 if let Ok(found) = found {
@@ -1225,6 +1584,10 @@ impl Orchestrator {
             {
                 traces.complete(trace.as_deref(), TraceStatus::Cancelled.into());
                 return;
+            }
+            if state.withdrawn.contains(&reference.request) {
+                traces.complete(trace.as_deref(), TraceStatus::Superseded.into());
+                continue;
             }
             let detector = state.detector.clone();
             if reference.suggestion_only
@@ -1240,6 +1603,7 @@ impl Orchestrator {
             // word for word (another card would only repeat it): let the next
             // mention try again.
             let on_screen = verses.len() == 1
+                && !state.unshown
                 && is_on_screen(
                     live.as_ref(),
                     &reference.book,
@@ -1268,39 +1632,40 @@ impl Orchestrator {
             let ranged = reference
                 .verse_end
                 .is_some_and(|e| e > reference.verse_start);
-            // "Verses 3 to 5, and then 9": a later verse of the passage being
-            // read joins it after its verses and waits its turn, instead of
-            // jumping the screen ahead.
-            let joined = state.follow.as_ref().and_then(|following| {
-                let held: Vec<&ScriptureVerse> = following
-                    .cards
-                    .iter()
-                    .filter(|c| c.translation == translation)
-                    .filter_map(|c| c.verses.first())
-                    .collect();
-                let same_place = following.since.elapsed() < JOIN_WINDOW
-                    && !held.is_empty()
-                    && held.len() == following.cards.len()
-                    && held
+            // "Verses 3 to 5, and then 9": a verse added to a list joins the
+            // passage it follows and waits its turn, instead of jumping the
+            // screen ahead.
+            let joined = (confirmed && reference.joins)
+                .then(|| state.passage_ahead())
+                .flatten()
+                .and_then(|(passage, cards)| {
+                    let held: Vec<&ScriptureVerse> = cards
                         .iter()
-                        .all(|v| v.book == reference.book && v.chapter == reference.chapter);
-                let after = held.iter().all(|v| v.verse < reference.verse_start);
-                (same_place && after).then(|| {
-                    let mut numbers: Vec<f64> = held.iter().map(|v| v.verse).collect();
-                    numbers.extend(verses.iter().map(|v| v.verse));
-                    let next = following
-                        .cards
-                        .iter()
-                        .map(|c| c.passage_index.unwrap_or(0.0))
-                        .fold(f64::NEG_INFINITY, f64::max)
-                        + 1.0;
-                    (
-                        following.state.passage_id.clone(),
-                        next,
-                        verse_list_reference(&reference.book, reference.chapter, &numbers),
-                    )
-                })
-            });
+                        .filter(|c| c.translation == translation)
+                        .filter_map(|c| c.verses.first())
+                        .collect();
+                    let follows = !held.is_empty()
+                        && held.len() == cards.len()
+                        && held.iter().all(|v| {
+                            v.book == reference.book
+                                && v.chapter == reference.chapter
+                                && v.verse < reference.verse_start
+                        });
+                    follows.then(|| {
+                        let mut numbers: Vec<f64> = held.iter().map(|v| v.verse).collect();
+                        numbers.extend(verses.iter().map(|v| v.verse));
+                        let next = cards
+                            .iter()
+                            .map(|c| c.passage_index.unwrap_or(0.0))
+                            .fold(f64::NEG_INFINITY, f64::max)
+                            + 1.0;
+                        (
+                            passage,
+                            next,
+                            verse_list_reference(&reference.book, reference.chapter, &numbers),
+                        )
+                    })
+                });
             let passage_id = format!(
                 "{}-{}-{}-{}-{}-{}",
                 reference
@@ -1364,16 +1729,47 @@ impl Orchestrator {
                     unreachable!()
                 };
                 let suggestion = crate::suggestion::from_fields(fields);
+                // A chapter-only fallback may have arrived during the pause.
+                // Retire it before the confirmed card claims the same verse.
+                if confirmed
+                    && let Some(mut prior) = state
+                        .pending
+                        .iter()
+                        .find(|s| {
+                            s.reference == suggestion.reference
+                                && s.translation == suggestion.translation
+                                && state.suggestion_refs.get(&s.id).is_some_and(|r| r.partial)
+                        })
+                        .cloned()
+                {
+                    state.suggestion_refs.remove(&prior.id);
+                    self.dismiss_locked(&mut state, &prior.id);
+                    prior.retracted = Some(true);
+                    self.inner.services.scripture.receive_suggestion(prior);
+                }
                 state.put_pending(suggestion.clone());
                 if joined.is_some()
-                    && let Some(following) = state.follow.as_mut()
+                    && let Some(following) = state
+                        .follow
+                        .as_mut()
+                        .filter(|f| suggestion.passage_id.as_ref() == Some(&f.state.passage_id))
                 {
                     following.cards.push(suggestion.clone());
+                    // A newly specified list supplies its own stopping point.
+                    following.mode = ReadingMode::Bounded;
+                    Self::prepare_reading(&self.inner, &mut state);
                     Self::cancel_auto_clear(&mut state);
                 }
                 state.suggestion_refs.insert(
                     suggestion.id.clone(),
-                    (reference.book.clone(), reference.chapter, verse.verse),
+                    CardSource {
+                        intent: reference.intent,
+                        partial: reference.detection_type == DetectionType::Partial,
+                        book: reference.book.clone(),
+                        chapter: reference.chapter,
+                        verse: verse.verse,
+                        request: reference.request,
+                    },
                 );
                 if let Some(session) = state.session.as_mut() {
                     session.total_detections += 1.0;
@@ -1386,8 +1782,18 @@ impl Orchestrator {
                     traces.mark(trace.as_deref(), Stage::SuggestionPublishedAt);
                 }
                 // Each card moves the follow-up on, so "next verse" continues after it.
-                self.note_follow_up(&suggestion);
-                if cfg.auto_mode
+                if confirmed {
+                    self.note_follow_up(&suggestion);
+                }
+                let gate = Gate::Heard {
+                    request: reference.request,
+                    turn: reference.turn,
+                };
+                // The settings as they are now, not before the lookup. A
+                // translation standing in for the one asked for needs a yes.
+                if let Some(cfg) = state.cfg.clone()
+                    && self.may_present(&state, &gate, &suggestion)
+                    && requested_translation.is_none()
                     && index == 0
                     && joined.is_none()
                     && (count == 1 || cfg.auto_present_passages)
@@ -1405,7 +1811,7 @@ impl Orchestrator {
                     } else {
                         cfg.auto_present_delay_sec
                     };
-                    self.schedule_auto(&mut state, delay_sec, suggestion, content);
+                    self.schedule_auto(&mut state, delay_sec, suggestion, content, gate);
                 }
             }
             state.update_health(ServiceName::Detector, HealthStatus::Ok, None);
@@ -1463,11 +1869,10 @@ impl Orchestrator {
         delay_sec: f64,
         suggestion: ScriptureSuggestion,
         content: PushContent,
+        gate: Gate,
     ) {
         let delay_ms = delay_sec * 1000.0;
-        for (_, timer) in state.auto_timers.drain() {
-            timer.abort();
-        }
+        Self::cancel_autos(state);
         let weak = Arc::downgrade(&self.inner);
         let id = suggestion.id.clone();
         let fired = suggestion.clone();
@@ -1479,15 +1884,18 @@ impl Orchestrator {
             if state.auto_timers.remove(&fired.id).is_none() {
                 return;
             }
-            state.take_pending(&fired.id);
             drop(state);
             orchestrator
                 .inner
                 .services
                 .traces
                 .mark(fired.correlation_id.as_deref(), Stage::CountdownCompletedAt);
-            orchestrator.inner.services.usage.track("scripture_auto");
-            orchestrator.present_scripture(fired, Some(content)).await;
+            if orchestrator
+                .present_scripture(fired, Some(content), Some(gate))
+                .await
+            {
+                orchestrator.inner.services.usage.track("scripture_auto");
+            }
         });
         state.auto_timers.insert(id.clone(), timer);
         self.inner.services.traces.mark(
@@ -1538,21 +1946,39 @@ impl Orchestrator {
 
     pub async fn present_scripture_directly(&self, suggestion: ScriptureSuggestion) {
         self.inner.services.usage.track("scripture_manual");
-        self.present_scripture(suggestion, None).await;
+        self.operator_took_over().await;
+        self.present_scripture(suggestion, None, None).await;
     }
 
-    /// "Next verse" spoken just after follow-along moved on by itself: the
-    /// preacher is asking for what is already showing.
-    fn next_already_shown(&self, text: &str) -> bool {
-        matches!(
-            crate::voice::parse_voice_command(text),
-            Some(crate::voice::VoiceCommand::Step(1) | crate::voice::VoiceCommand::Resume)
-        ) && self
-            .inner
+    /// Follow-along moved on by itself a moment ago, so "next verse" asks for
+    /// what is already showing.
+    fn just_stepped(&self) -> bool {
+        self.inner
             .scripture_live_at
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .is_some_and(|at| at.elapsed() < NEXT_ALREADY_SHOWN)
+    }
+
+    /// Counted steps and chains are context rules too: before those act on
+    /// the screen, only the single commands do.
+    async fn takes_command(&self, text: &str) -> bool {
+        let state = self.inner.state.lock().await;
+        state
+            .cfg
+            .as_ref()
+            .is_some_and(|c| c.context_speech == ContextSpeech::On)
+            || matches!(
+                crate::voice::parse_voice_command(text),
+                Some(command) if !matches!(command, VoiceCommand::Step(n) if n.abs() > 1)
+            )
+    }
+
+    /// A finished command is not part of the reading, but it ends the phrase.
+    async fn end_utterance(&self) {
+        if let Some(following) = self.inner.state.lock().await.follow.as_mut() {
+            following.used = 0;
+        }
     }
 
     /// Follows the reading of what just went live. A single verse is
@@ -1573,9 +1999,35 @@ impl Orchestrator {
         let mut following = match state.follow.take() {
             Some(f) if f.state.passage_id == passage => f,
             _ => {
-                self.prefetch_chapter(state, suggestion);
+                if let Some(first) = suggestion.verses.first() {
+                    self.prefetch_chapter(
+                        state,
+                        first.book.clone(),
+                        first.chapter,
+                        suggestion.translation.clone(),
+                    );
+                }
+                let mode = match state.suggestion_refs.get(&suggestion.id).map(|r| r.intent) {
+                    Some(ReadingIntent::Start) => ReadingMode::Ask,
+                    Some(ReadingIntent::Read) => ReadingMode::Evidence,
+                    _ => ReadingMode::Bounded,
+                };
+                let mode = if state
+                    .pending
+                    .iter()
+                    .any(|s| s.passage_id.as_ref() == Some(&passage))
+                {
+                    ReadingMode::Bounded
+                } else {
+                    mode
+                };
                 Following {
+                    listening: Listening::default(),
+                    mode,
+                    preview: None,
                     since: std::time::Instant::now(),
+                    used: 0,
+                    phrase: String::new(),
                     state: fresh(),
                     cards: state
                         .pending
@@ -1589,6 +2041,7 @@ impl Orchestrator {
         // Follow-along itself presented this card: what was heard since stays.
         if following.state.current_index != index {
             following.state = fresh();
+            following.listening = Listening::default();
         }
         if !following
             .cards
@@ -1598,23 +2051,29 @@ impl Orchestrator {
             following.cards.push(suggestion.clone());
         }
         state.follow = Some(following);
+        Self::prepare_reading(&self.inner, state);
         self.publish_follow(state);
     }
 
     /// Fetches the chapter a reading began in, so it can be followed past
     /// the verses detected and its verses are found without a lookup.
-    fn prefetch_chapter(&self, state: &State, suggestion: &ScriptureSuggestion) {
-        let Some(first) = suggestion.verses.first() else {
-            return;
-        };
-        let (book, chapter, translation) = (
-            first.book.clone(),
-            first.chapter,
-            suggestion.translation.clone(),
-        );
-        if state.chapter(&book, chapter, &translation).is_some() {
+    fn prefetch_chapter(&self, state: &mut State, book: String, chapter: f64, translation: String) {
+        if state.chapter(&book, chapter, &translation).is_some()
+            || state
+                .warming
+                .as_ref()
+                .is_some_and(|w| w.matches(&book, chapter, &translation))
+        {
             return;
         }
+        let (done, ready) = watch::channel(false);
+        state.warming = Some(ChapterWarmup {
+            book: book.clone(),
+            chapter,
+            translation: translation.clone(),
+            ready,
+        });
+        let generation = state.start_generation;
         let weak = Arc::downgrade(&self.inner);
         let scripture = self.inner.services.scripture.clone();
         tokio::spawn(async move {
@@ -1622,6 +2081,9 @@ impl Orchestrator {
                 Ok(verses) if !verses.is_empty() => {
                     let Some(inner) = weak.upgrade() else { return };
                     let mut state = inner.state.lock().await;
+                    if state.start_generation != generation {
+                        return;
+                    }
                     state
                         .chapters
                         .retain(|c| !c.is(&book, chapter, &translation));
@@ -1635,6 +2097,8 @@ impl Orchestrator {
                         },
                     );
                     state.chapters.truncate(CHAPTERS_KEPT);
+                    Self::prepare_reading(&inner, &mut state);
+                    done.send_replace(true);
                 }
                 Ok(_) => {}
                 Err(error) => tracing::warn!(book, chapter, error, "chapter prefetch failed"),
@@ -1644,12 +2108,12 @@ impl Orchestrator {
 
     /// The verse after the passage's last card, as a card of the passage,
     /// when the reader went on into it.
-    fn read_on(state: &State, following: &Following, text: &str) -> Option<ScriptureSuggestion> {
-        let last = following
-            .cards
-            .iter()
-            .map(|c| c.passage_index.unwrap_or(0.0))
-            .fold(f64::NEG_INFINITY, f64::max);
+    fn read_on(
+        state: &State,
+        following: &Following,
+        text: &str,
+    ) -> Option<(ScriptureSuggestion, f64, f64)> {
+        let last = following.state.current_index;
         let card = following
             .cards
             .iter()
@@ -1660,23 +2124,101 @@ impl Orchestrator {
             .verses
             .iter()
             .find(|v| v.verse == verse.verse + 1.0)?;
-        if !opening_heard(&next.text, text) {
-            return None;
-        }
-        Some(crate::suggestion::manual(
+        let (reached, hits) = read_on_progress(&next.text, &following.phrase, text)?;
+        Some((
+            Self::continuation(following, next, &card.translation, text),
+            reached,
+            hits,
+        ))
+    }
+
+    fn continuation(
+        following: &Following,
+        next: &ScriptureVerse,
+        translation: &str,
+        text: &str,
+    ) -> ScriptureSuggestion {
+        let last = following.state.current_index;
+        let mut card = crate::suggestion::manual(
             format!("follow-{}-{}", following.state.passage_id, last + 1.0),
             crate::voice::reference_text(&next.book, next.chapter, next.verse, next.verse),
             vec![next.clone()],
-            card.translation.clone(),
+            translation.to_owned(),
             text.to_owned(),
             Some(following.state.passage_id.clone()),
             Some(last + 1.0),
-        ))
+        );
+        let mut numbers: Vec<_> = following
+            .cards
+            .iter()
+            .flat_map(|s| &s.verses)
+            .map(|v| v.verse)
+            .collect();
+        numbers.push(next.verse);
+        card.passage_reference = Some(verse_list_reference(&next.book, next.chapter, &numbers));
+        card.passage_length = Some(last + 2.0);
+        card
+    }
+
+    /// Keep speculative verses out of pending suggestions, history and spoken
+    /// navigation. The first preview participates in matching only after Yes.
+    fn prepare_reading(inner: &Inner, state: &mut State) {
+        let Some(f) = state.follow.as_mut() else {
+            return;
+        };
+        f.preview = None;
+        let offer = (|| {
+            if !matches!(f.mode, ReadingMode::Ask | ReadingMode::Approved)
+                || !state.cfg.as_ref()?.follow_along
+                || f.cards
+                    .iter()
+                    .any(|s| s.passage_index.unwrap_or_default() > f.state.current_index)
+            {
+                return None;
+            }
+            let card = f
+                .cards
+                .iter()
+                .find(|s| s.passage_index.unwrap_or_default() == f.state.current_index)?;
+            let verse = card.verses.first()?;
+            let chapter = state
+                .chapters
+                .iter()
+                .find(|c| c.is(&verse.book, verse.chapter, &card.translation))?;
+            let upcoming: Vec<_> = [1., 2.]
+                .into_iter()
+                .map_while(|offset| {
+                    chapter
+                        .verses
+                        .iter()
+                        .find(|v| v.verse == verse.verse + offset)
+                        .cloned()
+                })
+                .collect();
+            let next = upcoming.first()?;
+            if f.mode == ReadingMode::Approved {
+                f.preview = Some(Self::continuation(f, next, &card.translation, ""));
+            }
+            Some(ReadingOffer {
+                passage_id: f.state.passage_id.clone(),
+                reference: card.reference.clone(),
+                upcoming,
+                approved: f.mode == ReadingMode::Approved,
+            })
+        })();
+        inner.reading.send_if_modified(|current| {
+            if *current == offer {
+                return false;
+            }
+            *current = offer;
+            true
+        });
     }
 
     fn end_follow(&self, state: &mut State) {
         Self::cancel_auto_clear(state);
         if state.follow.take().is_some() {
+            self.inner.reading.send_replace(None);
             self.publish_follow(state);
         }
     }
@@ -1703,12 +2245,135 @@ impl Orchestrator {
         }
         let mut state = self.inner.state.lock().await;
         let follow_along = state.cfg.as_ref().is_some_and(|c| c.follow_along);
+        let words_left = state.cfg.as_ref().map_or(0.0, |c| c.follow_words_left);
         let detector = state.detector.clone();
         let Some(following) = state.follow.as_mut() else {
             return;
         };
-        let update =
-            update_passage_follow_strict(&following.state, text, &following.cards, final_text);
+        let follow_along =
+            follow_along && !matches!(following.mode, ReadingMode::Ask | ReadingMode::Stay);
+        let tracking =
+            follow_along && (following.mode == ReadingMode::Approved || following.cards.len() > 1);
+        let cue = tracking.then(|| reading_activity::cue(text)).flatten();
+        let resume_end = cue == Some(Activity::Resuming) && following.listening.held_end;
+        if tracking && !resume_end {
+            let repeat = final_text
+                && following.state.read_to.unwrap_or_default() >= 3.
+                && following.current().is_some_and(|v| {
+                    reading_activity::repeated(
+                        &v.text,
+                        text,
+                        following.state.read_to.unwrap_or_default() as usize,
+                    )
+                });
+            if let Some(activity) = cue.or(repeat.then_some(Activity::Repeating)) {
+                if final_text {
+                    following.listening.enter(activity);
+                    following.used = 0;
+                    following.phrase.clear();
+                    Self::cancel_auto_clear(&mut state);
+                }
+                return;
+            }
+        }
+        let previewing = follow_along
+            && following.preview.is_some()
+            && !following
+                .cards
+                .iter()
+                .any(|s| s.passage_index == Some(following.state.current_index + 1.));
+        if previewing && let Some(next) = following.preview.take() {
+            following.cards.push(next);
+        }
+        let aside = if tracking {
+            reading_activity::aside_after(text)
+        } else {
+            None
+        };
+        let (mut update, used) = update_passage_follow_strict(
+            &following.state,
+            aside.unwrap_or(text),
+            &following.cards,
+            final_text,
+            words_left as usize,
+            following.used,
+        );
+        if final_text && update.next_suggestion_id.is_none() {
+            let index = following.state.current_index + 1.0;
+            let next = following
+                .cards
+                .iter()
+                .find(|c| c.passage_index == Some(index));
+            if let (Some(card), Some(verse)) = (next, following.current())
+                && let Some(words) = card.verses.first().map(|v| v.text.as_str())
+                && let Some((reached, heard)) =
+                    reads_next(&verse.text, words, &format!("{} {text}", following.phrase))
+            {
+                update.next_suggestion_id = Some(card.id.clone());
+                update.state = PassageFollowState {
+                    current_index: index,
+                    matched_token_indexes: Vec::new(),
+                    read_to: Some(reached as f64),
+                    heard_count: Some(heard as f64),
+                    ..update.state
+                };
+            }
+        }
+        if tracking
+            && let Some(next) = following
+                .cards
+                .iter()
+                .find(|c| c.passage_index == Some(following.state.current_index + 1.))
+        {
+            let paused = matches!(
+                following.listening.activity,
+                Activity::Explaining | Activity::Repeating
+            );
+            let matched = update.state.heard_count.unwrap_or_default()
+                - following.state.heard_count.unwrap_or_default();
+            let next_started = paused
+                && following.listening.held_end
+                && next
+                    .verses
+                    .first()
+                    .is_some_and(|v| read_on_progress(&v.text, &following.phrase, text).is_some());
+            if resume_end {
+                update.next_suggestion_id = Some(next.id.clone());
+                update.state = PassageFollowState {
+                    current_index: following.state.current_index + 1.,
+                    read_to: Some(0.),
+                    heard_count: Some(0.),
+                    matched_token_indexes: vec![],
+                    ..update.state
+                };
+            } else if aside.is_some()
+                || (paused
+                    && !next_started
+                    && (following.listening.held_end
+                        || (update.next_suggestion_id.is_none() && matched < 2.)))
+            {
+                if previewing {
+                    following.preview = following.cards.pop();
+                }
+                if final_text {
+                    if aside.is_some() {
+                        following.listening.held_end |= update.next_suggestion_id.is_some();
+                        following.listening.enter(Activity::Explaining);
+                    }
+                    following.phrase = text.to_owned();
+                    following.used = 0;
+                    Self::cancel_auto_clear(&mut state);
+                }
+                return;
+            } else if final_text && update.next_suggestion_id.is_none() {
+                following.listening.observe(matched);
+            }
+        }
+        if previewing && update.next_suggestion_id.is_none() {
+            following.preview = following.cards.pop();
+        }
+        // A finished phrase ends its utterance; the next one starts over.
+        following.used = if final_text { 0 } else { used };
         if final_text {
             tracing::info!(
                 verse = following.state.current_index,
@@ -1726,36 +2391,47 @@ impl Orchestrator {
         let read = following.current().cloned();
         let Some(next) = update.next_suggestion_id else {
             following.state = update.state;
-            let through = passage_read_through(&following.state, &following.cards);
-            if through && let (Some(detector), Some(verse)) = (&detector, &read) {
-                detector.note_read(&verse.book, verse.chapter, verse.verse);
-            }
-            self.publish_follow(&state);
-            if !through {
-                return;
-            }
-            // Reading on past the detected verses (finished speech only).
+            let ending = passage_ending(&following.state, &following.cards);
+            let through = ending == PassageEnding::Complete;
             let extra = state
                 .follow
                 .as_ref()
-                .filter(|_| final_text && follow_along)
+                .filter(|f| {
+                    final_text
+                        && follow_along
+                        && f.mode == ReadingMode::Evidence
+                        && ending != PassageEnding::Reading
+                })
                 .and_then(|f| Self::read_on(&state, f, text));
-            let Some(card) = extra else {
-                self.arm_auto_clear(&mut state);
+            if (through || extra.is_some())
+                && let (Some(detector), Some(verse)) = (&detector, &read)
+            {
+                detector.note_read(&verse.book, verse.chapter, verse.verse);
+            }
+            let Some((card, reached, hits)) = extra else {
+                if final_text && let Some(following) = state.follow.as_mut() {
+                    following.phrase.clear();
+                    following.phrase.push_str(text);
+                }
+                self.publish_follow(&state);
+                if through {
+                    self.arm_auto_clear(&mut state);
+                }
                 return;
             };
             if let Some(following) = state.follow.as_mut() {
                 following.cards.push(card.clone());
+                following.phrase.clear();
                 following.state = PassageFollowState {
                     current_index: card.passage_index.unwrap_or(0.0),
-                    read_to: Some(0.0),
-                    heard_count: Some(0.0),
+                    read_to: Some(reached),
+                    heard_count: Some(hits),
+                    matched_token_indexes: Vec::new(),
                     ..following.state.clone()
                 };
             }
-            self.publish_follow(&state);
             drop(state);
-            self.present_after_hold(card);
+            self.present_next(card, true);
             return;
         };
         // Follow-along off: the operator moves the screen, so the reading
@@ -1763,46 +2439,50 @@ impl Orchestrator {
         if !follow_along {
             return;
         }
+        following.phrase.clear();
+        following.listening = Listening::default();
         following.state = update.state;
         let card = following.cards.iter().find(|c| c.id == next).cloned();
         if let (Some(detector), Some(verse)) = (&detector, &read) {
             detector.note_read(&verse.book, verse.chapter, verse.verse);
         }
-        self.publish_follow(&state);
         let Some(card) = card.filter(|c| c.suggestion_only != Some(true)) else {
+            self.publish_follow(&state);
             return;
         };
         Self::cancel_auto(&mut state, &card.id);
         state.take_pending(&card.id);
         drop(state);
-        self.present_after_hold(card);
+        self.present_next(card, previewing);
     }
 
-    /// Follow-along moved on to `card`: it goes up after [`FOLLOW_STEP_HOLD`],
-    /// unless the operator put something else up, or the reading moved,
-    /// meanwhile.
-    fn present_after_hold(&self, card: ScriptureSuggestion) {
+    /// Follow-along moved on to `card`: it goes up at once, unless the
+    /// operator put something else up, or the reading moved, meanwhile.
+    /// Presenting publishes the progress, so the booth changes with the
+    /// screens and not ahead of them.
+    fn present_next(&self, card: ScriptureSuggestion, extended: bool) {
+        let takeovers = self.takeovers();
         let weak = Arc::downgrade(&self.inner);
         tokio::spawn(async move {
-            tokio::time::sleep(FOLLOW_STEP_HOLD).await;
             let Some(inner) = weak.upgrade() else { return };
             let this = Orchestrator { inner };
-            let still = this
-                .inner
-                .state
-                .lock()
-                .await
-                .follow
-                .as_ref()
-                .is_some_and(|f| {
-                    Some(f.state.passage_id.as_str()) == card.passage_id.as_deref()
-                        && Some(f.state.current_index) == card.passage_index
-                });
-            if !still {
-                return;
-            }
             this.note_follow_step();
-            this.present_scripture(card, None).await;
+            let added = extended.then(|| card.clone());
+            if this
+                .present_scripture(card, None, Some(Gate::Follow { takeovers }))
+                .await
+            {
+                if let Some(card) = added {
+                    this.inner.services.scripture.receive_suggestion(card);
+                }
+            } else {
+                // Nothing moved, so "next verse" is a step again.
+                *this
+                    .inner
+                    .scripture_live_at
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner()) = None;
+            }
         });
     }
 
@@ -1835,7 +2515,7 @@ impl Orchestrator {
             tokio::time::sleep(Duration::from_secs_f64(delay.max(0.0))).await;
             let Some(inner) = weak.upgrade() else { return };
             let this = Orchestrator { inner };
-            let verse = {
+            let (verse, takeovers) = {
                 let mut state = this.inner.state.lock().await;
                 // Taken first: clearing ends the follow, which cancels this timer.
                 if state.auto_clear.take().is_none() {
@@ -1850,9 +2530,9 @@ impl Orchestrator {
                 else {
                     return;
                 };
-                verse
+                (verse, this.takeovers())
             };
-            this.clear_scripture_if_live(&verse.book, verse.chapter, verse.verse)
+            this.clear_scripture_if_live(&verse.book, verse.chapter, verse.verse, takeovers)
                 .await;
         });
         state.auto_clear = Some((passage, timer));
@@ -1864,15 +2544,34 @@ impl Orchestrator {
             .inner
             .scripture_live_at
             .lock()
-            .unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now());
+            .unwrap_or_else(|e| e.into_inner()) = Some(tokio::time::Instant::now());
     }
 
+    /// Puts a verse on the screens. `gate` is for automation: with the
+    /// screens its own, it must still be wanted. `false` when it was not.
     async fn present_scripture(
         &self,
         suggestion: ScriptureSuggestion,
         prepared: Option<PushContent>,
-    ) {
+        gate: Option<Gate>,
+    ) -> bool {
         let _present = self.inner.present.lock().await;
+        if let Some(gate) = &gate {
+            let mut state = self.inner.state.lock().await;
+            if !self.may_present(&state, gate, &suggestion) {
+                tracing::info!(
+                    reference = suggestion.reference,
+                    ?gate,
+                    "no longer wanted on screen"
+                );
+                self.inner.services.traces.complete(
+                    suggestion.correlation_id.as_deref(),
+                    TraceStatus::Cancelled.into(),
+                );
+                return false;
+            }
+            state.take_pending(&suggestion.id);
+        }
         let suggestion = single_verse_suggestion(&suggestion);
         let content = prepared.or_else(|| self.prepare_projection(&suggestion));
         let traces = &self.inner.services.traces;
@@ -1886,8 +2585,8 @@ impl Orchestrator {
             None => Vec::new(),
         };
         traces.mark(trace, Stage::PresenterRequestCompletedAt);
-        // Accepted by a screen, not yet seen drawn: frame commit is not
-        // correlated back across the engine process.
+        traces.mark(trace, Stage::PresenterStateCheckStartedAt);
+        // Accepted by a screen; its frame is confirmed below, once drawn.
         traces.complete(
             trace,
             if results.iter().any(|r| r.ok) {
@@ -1902,6 +2601,7 @@ impl Orchestrator {
                 }
             },
         );
+        self.watch_frame(&suggestion, &results);
         let mut state = self.inner.state.lock().await;
         let state = &mut *state;
         self.record_dispatch_health(state, &results);
@@ -1911,6 +2611,14 @@ impl Orchestrator {
                 reference = suggestion.reference,
                 "scripture is live but no screen took it"
             );
+        }
+        state.unshown = !results.is_empty() && !results.iter().any(|r| r.ok);
+        if state.unshown
+            && let Some(detector) = &state.detector
+            && let Some(first) = suggestion.verses.first()
+        {
+            // Saying it again is how a preacher retries.
+            detector.release(&first.book, first.chapter, first.verse);
         }
         self.inner
             .services
@@ -1941,7 +2649,12 @@ impl Orchestrator {
             });
             detector.set_reading_passage(passage);
             if let Some(first) = suggestion.verses.first() {
-                detector.note_shown(&first.book, first.chapter, first.verse);
+                detector.note_shown(
+                    &first.book,
+                    first.chapter,
+                    first.verse,
+                    &suggestion.translation,
+                );
             }
         }
         self.follow_presented(state, &suggestion);
@@ -1968,6 +2681,28 @@ impl Orchestrator {
             );
         }
         self.emit_status(state);
+        true
+    }
+
+    /// Stamps the trace when the first screen has the verse in a frame. The
+    /// waits are taken now, so they are for this slide and not a later one.
+    fn watch_frame(&self, suggestion: &ScriptureSuggestion, results: &[OverlayDispatchResult]) {
+        let Some(trace) = suggestion.correlation_id.clone() else {
+            return;
+        };
+        let mut frames: futures_util::stream::FuturesUnordered<_> = results
+            .iter()
+            .filter(|r| r.ok)
+            .map(|r| self.inner.services.engine.slide_frame(r.output_id.clone()))
+            .collect();
+        let traces = self.inner.services.traces.clone();
+        tokio::spawn(async move {
+            while let Some(shown) = futures_util::StreamExt::next(&mut frames).await {
+                if shown {
+                    return traces.frame_shown(Some(&trace));
+                }
+            }
+        });
     }
 
     pub async fn present_lyric_slide(
@@ -1980,6 +2715,7 @@ impl Orchestrator {
         if kairo_domain::js::trim(text).is_empty() {
             return Err("Slide is empty — nothing to push.".into());
         }
+        self.operator_took_over().await;
         let _present = self.inner.present.lock().await;
         let content = PushContent {
             reference: reference.into(),
@@ -2185,6 +2921,7 @@ impl Orchestrator {
         media_path: &str,
         slide: Option<DocumentSlide>,
     ) -> bool {
+        self.operator_took_over().await;
         let _present = self.inner.present.lock().await;
         let engine = &self.inner.services.engine;
         let targets = engine.live_targets(Some(ShowKind::Documents));
@@ -2286,7 +3023,13 @@ impl Orchestrator {
     /// Clears the text; where nothing was painted, the dock background goes up
     /// instead, or the surface is blanked.
     pub async fn clear_text(&self) -> bool {
+        self.operator_took_over().await;
         let _present = self.inner.present.lock().await;
+        self.clear_text_locked().await
+    }
+
+    /// [`clear_text`](Self::clear_text) with the screens already held.
+    async fn clear_text_locked(&self) -> bool {
         self.inner.services.program.clear_current();
         {
             let mut state = self.inner.state.lock().await;
@@ -2327,6 +3070,7 @@ impl Orchestrator {
 
     /// Blank every screen and feed and reset the live program.
     pub async fn clear_overlay(&self) -> bool {
+        self.operator_took_over().await;
         let _present = self.inner.present.lock().await;
         for surface in self.inner.services.engine.all_surfaces() {
             self.inner.services.engine.clear(surface).await;
@@ -2478,5 +3222,38 @@ mod tests {
     #[test]
     fn cost_per_call_matches_electron() {
         assert!((COST_PER_CALL_USD - 0.00132).abs() < 1e-12);
+    }
+}
+
+#[cfg(test)]
+mod reading_tests {
+    use super::reads_next;
+
+    /// As recognised in a sermon: the end of verse 17 was lost.
+    #[test]
+    fn a_reading_is_followed_past_a_garbled_ending() {
+        let v17 =
+            "Then went Solomon to Eziongeber, and to Eloth, at the sea side in the land of Edom.";
+        let v18 = "And Huram sent him by the hands of his servants ships, and servants that had \
+                   knowledge of the sea; and they went with the servants of Solomon to Ophir";
+        let v16 = "Now all the work of Solomon was prepared unto the day of the foundation of the \
+                   house of the LORD, and until it was finished. So the house of the LORD was perfected.";
+        assert!(
+            reads_next(
+                v17,
+                v18,
+                "And Eram sent him shapes by the hands of his servants \
+                 and servants that had knowledge of the sea"
+            )
+            .is_some()
+        );
+        for still in [
+            "then Solomon went to Ezekiel Geba and Enna to the Sikos in the land of",
+            "it was not only finished, it was completed. every part of it was well ordered",
+            "the servants of Solomon were wise men",
+        ] {
+            assert!(reads_next(v17, v18, still).is_none(), "{still}");
+            assert!(reads_next(v16, v17, "So the house of the Lord was completed").is_none());
+        }
     }
 }

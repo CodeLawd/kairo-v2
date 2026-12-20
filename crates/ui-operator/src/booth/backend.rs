@@ -73,6 +73,8 @@ impl Licence {
 #[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, PartialEq)]
 pub enum BoothFeed {
+    Reading(Option<kairo_domain::scripture::live_progress::ReadingOffer>),
+    LookingUp(Option<String>),
     Transcript(TranscriptResult),
     Interim(String),
     Suggestion(ScriptureSuggestion),
@@ -107,6 +109,10 @@ pub enum OnScreensLayer {
 /// One request. Each runs off the UI thread and answers once.
 #[derive(Clone, Debug, PartialEq)]
 pub enum BoothCall {
+    ChooseReading {
+        passage: String,
+        follow: bool,
+    },
     /// `orchestrator.approveSuggestion`.
     Approve(String),
     /// `orchestrator.dismissSuggestion`.
@@ -116,6 +122,12 @@ pub enum BoothCall {
     /// `scripture.presentDirectly`.
     PresentDirectly(ScriptureSuggestion),
     /// `scripture.search`; answers [`BoothAnswer::Results`].
+    ReviewSearch {
+        query: String,
+        translation: String,
+        current: Option<String>,
+        editing: bool,
+    },
     Search {
         query: String,
         translation: String,

@@ -27,6 +27,23 @@ pub fn hide(window: &mut Window) {
     window.minimize_window();
 }
 
+/// The page's address. Wry's `url` panics on macOS when there is none, as
+/// after a first load that failed.
+pub fn url(webview: &wry::WebView) -> Option<String> {
+    #[cfg(target_os = "macos")]
+    {
+        use objc2::runtime::AnyObject;
+        use wry::WebViewExtMacOS;
+        let view = webview.webview();
+        // SAFETY: `URL` is a plain getter on a live WKWebView.
+        let url: *mut AnyObject = unsafe { objc2::msg_send![&*view, URL] };
+        if url.is_null() {
+            return None;
+        }
+    }
+    webview.url().ok()
+}
+
 /// Brings the window to the front and gives it focus.
 pub fn show(window: &mut Window) {
     window.activate_window();

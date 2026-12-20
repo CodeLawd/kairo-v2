@@ -46,11 +46,25 @@ pub fn form_page(
     ob: &OnboardingColors,
     progress: f32,
 ) -> AnyElement {
+    page(title_id, title, blurb, body, 22.5, ob, progress)
+}
+
+/// Every setup page: the mark, a title, one line of why, then the page's
+/// own body `width` rems wide, centred and entering in that order.
+pub fn page(
+    title_id: &'static str,
+    title: String,
+    blurb: String,
+    body: AnyElement,
+    width: f32,
+    ob: &OnboardingColors,
+    progress: f32,
+) -> AnyElement {
     let form = v_flex()
         .my_auto()
         .flex_shrink_0()
         .w_full()
-        .max_w(rems(28.))
+        .max_w(rems(width + 5.5))
         .mx_auto()
         .py_8()
         .px_6()
@@ -77,12 +91,13 @@ pub fn form_page(
             div()
                 .mt_2()
                 .text_size(rems(0.875))
+                .max_w(rems(26.))
                 .text_color(ob.text_deep)
                 .text_center()
                 .child(blurb),
         )
         .child(entry(
-            div().mt_8().w_full().max_w(rems(22.5)).child(body),
+            div().mt_8().w_full().max_w(rems(width)).child(body),
             progress,
             2,
         ));

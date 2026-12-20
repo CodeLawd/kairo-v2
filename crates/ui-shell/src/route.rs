@@ -247,6 +247,7 @@ mod tests {
     #[test]
     fn imports_open_their_workspace() {
         assert_eq!(import_route(ImportKind::Pdf), Some(Route::Documents));
+        assert_eq!(import_route(ImportKind::Slides), Some(Route::Documents));
         assert_eq!(import_route(ImportKind::Sermon), Some(Route::Scripture));
         assert_eq!(import_route(ImportKind::Audio), Some(Route::Operator));
         assert_eq!(import_route(ImportKind::Kairo), None);

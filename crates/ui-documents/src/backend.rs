@@ -48,7 +48,8 @@ pub enum DocumentsFeed {
     /// `display.shortcuts` changed.
     Shortcuts(ShortcutBindings),
     /// File → Import → PDF or PowerPoint.
-    Import(ImportKind),
+    /// File → Import; `None` offers PDF and PowerPoint together.
+    Import(Option<ImportKind>),
     /// The slide converter's status (`converter.onChanged`).
     Converter(SlideConverterStatus),
     /// The live output no longer shows a document page (cleared, or

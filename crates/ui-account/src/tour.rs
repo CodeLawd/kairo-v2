@@ -1,5 +1,5 @@
-//! The welcome tour (`TourSlides.tsx`): one large headline per slide,
-//! three short bullets, and a mock-up with accent callouts. Each mock-up
+//! The welcome tour: per slide a short label, one headline and a mock-up
+//! with accent callouts, in one centred column. Each mock-up
 //! plays one small story (select then present, type then result, countdown).
 //! Every frame is a function of [`Clock`], so the wizard drives it with
 //! animation frames and reduced motion shows the finished slide.
@@ -33,7 +33,7 @@ pub const TOUR_SLIDES: [TourSlide; 6] = [
     TourSlide {
         id: "present",
         headline: "Present",
-        subhead: "your whole service from one place",
+        subhead: "Your whole service from one place",
         bullets: [
             "Build a playlist for the run of service",
             "Send scripture, songs and media to the screen",
@@ -43,7 +43,7 @@ pub const TOUR_SLIDES: [TourSlide; 6] = [
     TourSlide {
         id: "scripture",
         headline: "Scripture",
-        subhead: "any verse, in seconds",
+        subhead: "Any verse, in seconds",
         bullets: [
             "Type a reference or search by words",
             "Catch references as they are spoken",
@@ -53,7 +53,7 @@ pub const TOUR_SLIDES: [TourSlide; 6] = [
     TourSlide {
         id: "songs",
         headline: "Songs",
-        subhead: "lyrics ready for every service",
+        subhead: "Lyrics ready for every service",
         bullets: [
             "Search and import lyrics",
             "Arrange verses, choruses and bridges",
@@ -63,7 +63,7 @@ pub const TOUR_SLIDES: [TourSlide; 6] = [
     TourSlide {
         id: "documents",
         headline: "Slides",
-        subhead: "sermon slides and handouts, ready to show",
+        subhead: "Sermon slides and handouts, ready to show",
         bullets: [
             "Import PowerPoint and PDF files",
             "Videos inside your slides play too",
@@ -73,7 +73,7 @@ pub const TOUR_SLIDES: [TourSlide; 6] = [
     TourSlide {
         id: "style",
         headline: "Themes & Media",
-        subhead: "make every slide look like your church",
+        subhead: "Make every slide look like your church",
         bullets: [
             "Design themes for scripture and lyrics",
             "Keep backgrounds and videos in one dock",
@@ -83,7 +83,7 @@ pub const TOUR_SLIDES: [TourSlide; 6] = [
     TourSlide {
         id: "screens",
         headline: "Screens",
-        subhead: "audience and stage, set up your way",
+        subhead: "Audience and stage, set up your way",
         bullets: [
             "Audience screens for the room",
             "Stage displays with next slide, clock and timer",
@@ -829,8 +829,8 @@ impl Art<'_> {
     }
 }
 
-/// One slide's text and art at `clock`. `width` is the window's, for the
-/// headline's `clamp()` sizes.
+/// One slide's text and art at `clock`, as one centred column: the label,
+/// the headline, then the mock-up. `width` is the window's.
 pub fn render_slide(
     slide: &TourSlide,
     clock: Clock,
@@ -839,22 +839,19 @@ pub fn render_slide(
     ob: &OnboardingColors,
     cx: &App,
 ) -> AnyElement {
-    let k = cx.kairo();
     let story = clock;
     let clock = Clock::still();
-    let headline = (width * 0.06).clamp(44.0, 72.0);
-    let subhead = (width * 0.026).clamp(22.0, 30.0);
+    let headline = (width * 0.034).clamp(28.0, 44.0);
     let narrow = width <= 820.0;
     let words = v_flex()
-        .min_w_0()
-        .flex_basis(relative(5.0 / 11.0))
+        .items_center()
+        .max_w(gpui_kit::rems(36.))
         .child(
             clock.ob_in(
                 div()
-                    .text_size(gpui_kit::rems(headline / 16.))
-                    .line_height(relative(1.0))
+                    .text_size(gpui_kit::rems(0.9375))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(ob.text)
+                    .text_color(ob.blue_soft)
                     .child(slide.headline),
                 0,
                 0.0,
@@ -864,55 +861,40 @@ pub fn render_slide(
         .child(
             clock.ob_in(
                 div()
-                    .mt(gpui_kit::rems(0.625))
-                    .text_size(gpui_kit::rems(subhead / 16.))
-                    .line_height(relative(1.15))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(ob.text_deep)
+                    .mt(gpui_kit::rems(0.5))
+                    .text_size(gpui_kit::rems(headline / 16.))
+                    .line_height(relative(1.1))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(ob.text)
+                    .text_center()
                     .child(slide.subhead),
                 1,
                 0.0,
                 28.0,
             ),
         )
-        .child(
-            v_flex()
-                .mt(gpui_kit::rems(2.25))
-                .gap(gpui_kit::rems(0.875))
-                .text_size(gpui_kit::rems(1.0625))
-                .text_color(k.text(TextStep::T300))
-                .children(slide.bullets.iter().enumerate().map(|(i, bullet)| {
-                    clock
-                        .ob_in(
-                            h_flex()
-                                .items_start()
-                                .gap_3()
-                                .child(
-                                    div()
-                                        .mt(gpui_kit::rems(0.5625))
-                                        .size(gpui_kit::rems(0.375))
-                                        .flex_shrink_0()
-                                        .rounded_full()
-                                        .bg(ob.blue_soft),
-                                )
-                                .child(*bullet),
-                            i + 3,
-                            0.0,
-                            28.0,
-                        )
-                        .into_any_element()
-                })),
-        );
+        // Narrow windows have no room for the mock-up; the bullets carry it.
+        .when(narrow, |el| {
+            el.child(
+                v_flex()
+                    .mt(gpui_kit::rems(1.5))
+                    .gap(gpui_kit::rems(0.5))
+                    .items_center()
+                    .text_size(gpui_kit::rems(1.0))
+                    .text_color(cx.kairo().text(TextStep::T300))
+                    .children(slide.bullets.iter().map(|b| div().text_center().child(*b))),
+            )
+        });
     let art = Art {
         clock: story,
         ob,
         cx,
     };
-    h_flex()
+    v_flex()
         .size_full()
         .items_center()
-        .gap(gpui_kit::rems(3.0))
-        .pt(px(if narrow { 32.0 } else { 48.0 }))
+        .justify_center()
+        .gap(gpui_kit::rems(2.5))
         .px(px(if narrow { 28.0 } else { 48.0 }))
         .pb(gpui_kit::rems(1.0))
         .child(words)
@@ -920,9 +902,10 @@ pub fn render_slide(
             el.child(
                 div()
                     .relative()
+                    // A touch of parallax: the mock-up trails the page as it moves.
                     .left(px(offset * -24.))
-                    .min_w_0()
-                    .flex_basis(relative(6.0 / 11.0))
+                    .w_full()
+                    .max_w(px(640.))
                     .child(art.for_slide(slide.id)),
             )
         })

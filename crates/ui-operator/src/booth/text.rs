@@ -398,27 +398,6 @@ pub fn hex_or<'a>(value: &'a str, fallback: &'a str) -> &'a str {
     if ok { value } else { fallback }
 }
 
-/// GPUI's key name as the DOM `KeyboardEvent.key` the shortcut table uses.
-pub fn dom_key(key: &str) -> String {
-    match key {
-        "left" => "ArrowLeft".into(),
-        "right" => "ArrowRight".into(),
-        "up" => "ArrowUp".into(),
-        "down" => "ArrowDown".into(),
-        "pageup" => "PageUp".into(),
-        "pagedown" => "PageDown".into(),
-        "space" => " ".into(),
-        "enter" => "Enter".into(),
-        "escape" => "Escape".into(),
-        "backspace" => "Backspace".into(),
-        "delete" => "Delete".into(),
-        "tab" => "Tab".into(),
-        "home" => "Home".into(),
-        "end" => "End".into(),
-        other => other.into(),
-    }
-}
-
 /// A suggestion the operator made (queue, preload, sermon list, search).
 pub fn manual_suggestion(
     id: String,
@@ -644,8 +623,6 @@ mod tests {
         );
         assert_eq!(hex_or("#a0B1c2", "#fff"), "#a0B1c2");
         assert_eq!(hex_or("red", "#ffffff"), "#ffffff");
-        assert_eq!(dom_key("pagedown"), "PageDown");
-        assert_eq!(dom_key("a"), "a");
         assert_eq!(
             strip_ipc_prefix(
                 "Error invoking remote method 'scripture:retranslate': Error: NIV isn't available"

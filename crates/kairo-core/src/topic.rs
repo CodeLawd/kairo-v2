@@ -117,4 +117,15 @@ impl<T> EventStream<T> {
             Err(broadcast::error::RecvError::Closed) => None,
         }
     }
+    /// The next event, skipping over a lag gap. `None` once closed.
+    pub async fn event(&mut self) -> Option<Arc<T>> {
+        loop {
+            match self.next().await? {
+                Ok(event) => return Some(event),
+                Err(StreamError::Lagged(count)) => {
+                    tracing::warn!(count, "event subscriber lagged");
+                }
+            }
+        }
+    }
 }

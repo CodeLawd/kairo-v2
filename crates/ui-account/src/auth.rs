@@ -5,7 +5,7 @@ use crate::model::Account;
 use crate::style::{self, encode_uri_component};
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::Sizable;
-use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{Disableable, h_flex, v_flex};
 use gpui_kit::rems;
@@ -298,13 +298,17 @@ impl AuthPanel {
         input: &Entity<InputState>,
         cx: &Context<Self>,
     ) -> impl IntoElement {
-        v_flex().child(style::label(label, cx)).child(
-            Input::new(input)
-                .kairo_size()
-                .id(id)
-                .aria_label(label)
-                .disabled(self.busy),
-        )
+        v_flex()
+            .flex_1()
+            .min_w_0()
+            .child(style::label(label, cx))
+            .child(
+                Input::new(input)
+                    .kairo_size()
+                    .id(id)
+                    .aria_label(label)
+                    .disabled(self.busy),
+            )
     }
 
     fn render_pairing(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
@@ -401,9 +405,10 @@ impl Render for AuthPanel {
             (None, Some(notice)) => Some((notice.clone(), k.notice_text)),
             _ => None,
         };
+        let ob = kairo_ui_kit::onboarding::colors(k.appearance);
         v_flex()
             .id("auth-panel")
-            .gap_4()
+            .gap_3()
             .child(
                 Button::new(ids::GOOGLE)
                     .cursor_pointer()
@@ -448,9 +453,14 @@ impl Render for AuthPanel {
                     .child("or")
                     .child(div().h(px(1.)).flex_1().bg(k.surface_border)),
             )
+            // Name and church side by side keep the whole form on one screen.
             .when(sign_up, |el| {
-                el.child(self.field(ids::NAME, "Your name", &self.name, cx))
-                    .child(self.field(ids::CHURCH, "Church name", &self.church, cx))
+                el.child(
+                    h_flex()
+                        .gap_3()
+                        .child(self.field(ids::NAME, "Your name", &self.name, cx))
+                        .child(self.field(ids::CHURCH, "Church name", &self.church, cx)),
+                )
             })
             .child(self.field(ids::EMAIL, "Email", &self.email, cx))
             .child(
@@ -496,9 +506,18 @@ impl Render for AuthPanel {
                     }),
             )
             .child(
+                // Setup's own primary, the same on every page.
                 Button::new(ids::SUBMIT)
                     .cursor_pointer()
-                    .primary()
+                    .custom(
+                        ButtonCustomVariant::new(cx)
+                            .color(ob.cta.0)
+                            .foreground(ob.cta.1)
+                            .hover(ob.cta.2)
+                            .active(ob.cta.2),
+                    )
+                    .bg(ob.cta.0)
+                    .text_color(ob.cta.1)
                     .large()
                     .loading(busy)
                     .loading_icon(gpui_kit::component::IconName::Loader)

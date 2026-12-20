@@ -559,6 +559,12 @@ async fn screen_reasons_and_a_program_screen_outranks_a_stage() {
     );
     assert_eq!(reason(&r.manager, "gone"), "Display not connected");
     assert_eq!(reason(&r.manager, "none"), "No display chosen");
+    // Without a display, a screen is still drawn for the operator's monitor.
+    for id in ["gone", "none"] {
+        let state = r.engine.state(id).expect("drawn offscreen");
+        assert_eq!(state.spec.sink, SinkSpec::Preview, "{id}");
+        assert!(!state.parked, "{id}");
+    }
     let stages: Vec<_> = r
         .manager
         .stage_status()
@@ -651,7 +657,7 @@ async fn a_rematched_display_id_is_persisted_and_rebroadcast() {
 }
 
 #[tokio::test]
-async fn an_unplugged_screen_parks_with_its_slide_and_a_replug_repaints_it() {
+async fn an_unplugged_screen_keeps_its_slide_offscreen_and_a_replug_shows_it() {
     let mut r = rig();
     r.engine
         .set_displays(vec![display(2, "Projector", 0, false)]);
@@ -660,7 +666,14 @@ async fn an_unplugged_screen_parks_with_its_slide_and_a_replug_repaints_it() {
     show(&r.engine, "main", "Still on screen");
     r.engine.set_displays(Vec::new());
     r.manager.reconcile(Some(vec![main.clone()])).await;
-    assert!(r.engine.state("main").unwrap().parked);
+    // Off its display it is drawn for the monitor only, slide and all.
+    let state = r.engine.state("main").unwrap();
+    assert_eq!(state.spec.sink, SinkSpec::Preview);
+    assert!(!state.parked);
+    assert_eq!(
+        painted(&r.engine, "main").as_deref(),
+        Some("Still on screen")
+    );
     assert!(!r.manager.takes_push(&main));
     r.engine
         .set_displays(vec![display(2, "Projector", 0, false)]);

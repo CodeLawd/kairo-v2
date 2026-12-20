@@ -56,6 +56,11 @@ pub trait EngineClient: Send + Sync {
         theme: OverlayTheme,
         colored: Option<Vec<ColoredLine>>,
     ) -> BoxFuture<'_, bool>;
+    /// Resolves once the last slide sent to that output is in a frame given
+    /// to its sink, or `false` when none said so in time.
+    fn slide_frame(&self, _output_id: String) -> BoxFuture<'static, bool> {
+        Box::pin(async { false })
+    }
     /// The text on that surface, `None` when it is blank, shows a document or
     /// shows only a background.
     fn shown_text(&self, output_id: &str) -> Option<ShownText>;

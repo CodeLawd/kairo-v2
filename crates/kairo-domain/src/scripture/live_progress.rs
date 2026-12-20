@@ -79,6 +79,15 @@ pub struct PassageFollowUpdate {
     pub next_suggestion_id: Option<String>,
 }
 
+/// Operator-only preview. These verses have not been detected or shown.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ReadingOffer {
+    pub passage_id: String,
+    pub reference: String,
+    pub upcoming: Vec<super::ScriptureVerse>,
+    pub approved: bool,
+}
+
 /// "Leviticus 26:3-5, 9-10": a passage's verses, runs joined with a dash.
 pub fn verse_list_reference(book: &str, chapter: f64, verses: &[f64]) -> String {
     let mut sorted = verses.to_vec();
@@ -460,28 +469,35 @@ pub fn update_passage_follow(
         suggestions,
         final_text,
         FollowRule::Electron,
+        0,
     )
+    .0
 }
 
-/// [`update_passage_follow`] with the native operator's stricter rule, so the
-/// screen never moves on while the current verse is still being read. A
-/// preacher often stops short of a verse's last words to explain, then comes
-/// back to finish it: the verse is done only once its last word was heard
-/// (and most of it was), plurals aside. Should the last word be misheard, the
-/// next verse counts as begun once three quarters of this one was read, on
-/// finished speech.
+/// [`update_passage_follow`] with the native operator's rule: the next verse
+/// goes up while the last `words_left` words are still being said (and most
+/// of the verse was heard), plurals aside, so the room never waits for it.
+/// Should the closing words be misheard, the next verse counts as begun once
+/// three quarters of this one was read, on finished speech.
+///
+/// `used` words of this utterance already counted towards an earlier verse:
+/// live text repeats the whole utterance each time. The second value is the
+/// new count, for the rest of the utterance.
 pub fn update_passage_follow_strict(
     state: &PassageFollowState,
     transcript: &str,
     suggestions: &[ScriptureSuggestion],
     final_text: bool,
-) -> PassageFollowUpdate {
+    words_left: usize,
+    used: usize,
+) -> (PassageFollowUpdate, usize) {
     follow(
         state,
         transcript,
         suggestions,
         final_text,
-        FollowRule::Strict,
+        FollowRule::Strict { words_left },
+        used,
     )
 }
 
@@ -504,7 +520,9 @@ fn fold_plural(token: String) -> String {
 enum FollowRule {
     /// `updatePassageFollow` exactly, as the Electron oracle pins it.
     Electron,
-    Strict,
+    Strict {
+        words_left: usize,
+    },
 }
 
 fn follow(
@@ -513,7 +531,8 @@ fn follow(
     suggestions: &[ScriptureSuggestion],
     final_text: bool,
     rule: FollowRule,
-) -> PassageFollowUpdate {
+    used: usize,
+) -> (PassageFollowUpdate, usize) {
     let mut passage: Vec<&ScriptureSuggestion> = suggestions
         .iter()
         .filter(|item| item.passage_id.as_deref() == Some(state.passage_id.as_str()))
@@ -525,7 +544,7 @@ fn follow(
         .iter()
         .find(|item| item.passage_index == Some(state.current_index));
     let fold = |tokens: Vec<String>| -> Vec<String> {
-        if rule == FollowRule::Strict {
+        if rule != FollowRule::Electron {
             tokens.into_iter().map(fold_plural).collect()
         } else {
             tokens
@@ -537,25 +556,55 @@ fn follow(
         next_suggestion_id: None,
     };
     if current.is_none() || verse_tokens.len() < 2 {
-        return unchanged();
+        return (unchanged(), used);
     }
 
-    let heard = fold(tokenize(transcript));
-    let reading = read_through(
-        &verse_tokens,
-        &heard,
-        state.read_to.unwrap_or(0.0),
-        state.heard_count.unwrap_or(0.0),
-    );
+    let mut heard = fold(tokenize(transcript));
+    heard.drain(..used.min(heard.len()));
+    let from = state.read_to.unwrap_or_default();
+    let hits = state.heard_count.unwrap_or_default();
+    let mut reading = read_through(&verse_tokens, &heard, from, hits);
+    if rule != FollowRule::Electron {
+        // Commentary can contain scattered verse words. A single hit may
+        // continue a reading, but cannot skip ahead or start mid-phrase.
+        if reading.heard_count == hits + 1.0
+            && (reading.read_to > from + 1.0 || (from == 0.0 && heard.len() > 1))
+        {
+            reading = Reading {
+                read_to: from,
+                heard_count: hits,
+                last_heard: -1,
+            };
+        }
+        // Recover even if earlier commentary consumed the end of the verse.
+        // Only a strong opening can rewind a poorly supported position.
+        if from >= 3.0
+            && hits < from * STRICT_READ_SHARE
+            && heard.first() == verse_tokens.first()
+            && read_through(
+                &verse_tokens[..4.min(verse_tokens.len())],
+                &heard[..4.min(heard.len())],
+                0.,
+                0.,
+            )
+            .heard_count
+                >= 3.
+        {
+            reading = read_through(&verse_tokens, &heard, 0., 0.);
+        }
+    }
     let length = verse_tokens.len() as f64;
     let closing_slack = if verse_tokens.len() <= 8 { 1.0 } else { 2.0 };
-    let heard_share = if rule == FollowRule::Strict {
+    let heard_share = if rule != FollowRule::Electron {
         STRICT_READ_SHARE
     } else {
         0.5
     };
-    let closing = if rule == FollowRule::Strict {
-        0.0
+    let closing = if let FollowRule::Strict { words_left } = rule {
+        // Counted in spoken words, the small ones `tokenize` drops included.
+        let words: Vec<&str> = verse_text(current.copied()).split_whitespace().collect();
+        let before = words[..words.len().saturating_sub(words_left)].join(" ");
+        length - tokenize(&before).len() as f64
     } else {
         closing_slack
     };
@@ -575,8 +624,8 @@ fn follow(
     let at_close = reading.read_to >= length - closing_slack;
     let (may_begin_next, lead_len, lead_needed) = match rule {
         FollowRule::Electron => (true, 4, 3.0),
-        FollowRule::Strict if at_close => (true, 3, 2.0),
-        FollowRule::Strict => (
+        FollowRule::Strict { .. } if at_close => (true, 3, 2.0),
+        FollowRule::Strict { .. } => (
             final_text && reading.read_to >= length * STRICT_NEXT_SHARE,
             4,
             3.0,
@@ -588,7 +637,7 @@ fn follow(
         && read_through(&next_lead, after_current, 0.0, 0.0).heard_count >= lead_needed;
 
     if let Some(next) = next.filter(|_| finished || next_started) {
-        return PassageFollowUpdate {
+        let update = PassageFollowUpdate {
             state: PassageFollowState {
                 passage_id: state.passage_id.clone(),
                 current_index: state.current_index + 1.0,
@@ -598,50 +647,106 @@ fn follow(
             },
             next_suggestion_id: Some(next.id.clone()),
         };
+        return (update, used + (reading.last_heard + 1) as usize);
     }
     if !final_text {
         // Live text is provisional: only a finished phrase moves the start.
-        return unchanged();
+        return (unchanged(), used);
     }
-    PassageFollowUpdate {
+    let update = PassageFollowUpdate {
         state: PassageFollowState {
             read_to: Some(reading.read_to),
             heard_count: Some(reading.heard_count),
             ..state.clone()
         },
         next_suggestion_id: None,
+    };
+    (update, used)
+}
+
+/// Follow beyond the announced passage only when the reader has reached
+/// its closing words and started the adjacent verse. Keep the opening
+/// words as progress, since short verses may be read in one breath.
+pub fn read_on_progress(next: &str, previous: &str, phrase: &str) -> Option<(f64, f64)> {
+    // Only follow-along folds relative pronouns across translations.
+    let words = |text: &str| {
+        tokenize(text)
+            .into_iter()
+            .map(|word| match word.as_str() {
+                "which" | "whom" => "who".to_owned(),
+                _ => fold_plural(word),
+            })
+            .collect::<Vec<_>>()
+    };
+    let verse = words(next);
+    if verse.len() < 3 {
+        return None;
+    }
+    let mut heard = words(previous);
+    heard.drain(..heard.len().saturating_sub(3));
+    let boundary = heard.len();
+    heard.extend(words(phrase));
+    let lead = &verse[..verse.len().min(5)];
+    for (start, word) in heard.iter().enumerate() {
+        if word != &lead[0] {
+            continue;
+        }
+        // Four matches within five words allow one recognition error.
+        // A three-word verse needs all three. Require fresh evidence.
+        let opening = &heard[start..heard.len().min(start + 5)];
+        let matched = read_through(lead, opening, 0.0, 0.0);
+        if matched.heard_count >= lead.len().min(4) as f64
+            && start + matched.last_heard as usize >= boundary
+        {
+            let progress = read_through(&verse, &heard[start..], 0.0, 0.0);
+            return Some((progress.read_to, progress.heard_count));
+        }
+    }
+    None
+}
+
+/// Only a complete reading can trigger auto-clear. A missed last word
+/// still allows the reader to continue if the next opening is heard.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum PassageEnding {
+    Reading,
+    Closing,
+    Complete,
+}
+
+pub fn passage_ending(
+    state: &PassageFollowState,
+    suggestions: &[ScriptureSuggestion],
+) -> PassageEnding {
+    let last = suggestions
+        .iter()
+        .filter(|item| item.passage_id.as_deref() == Some(state.passage_id.as_str()))
+        .max_by(|a, b| {
+            a.passage_index
+                .unwrap_or(0.0)
+                .total_cmp(&b.passage_index.unwrap_or(0.0))
+        });
+    let Some(card) = last.filter(|c| c.passage_index.unwrap_or(0.0) == state.current_index) else {
+        return PassageEnding::Reading;
+    };
+    let length = tokenize(verse_text(Some(card))).len() as f64;
+    let reached = state.read_to.unwrap_or_default();
+    if length < 2.0 || state.heard_count.unwrap_or_default() < (length * STRICT_READ_SHARE).ceil() {
+        PassageEnding::Reading
+    } else if reached >= length {
+        PassageEnding::Complete
+    } else if reached >= length - 1.0 {
+        PassageEnding::Closing
+    } else {
+        PassageEnding::Reading
     }
 }
 
-/// The reader has finished the passage being followed: its last verse was
-/// read to its last word, by the strict rule that moves on from any other verse.
-/// A one-verse passage counts; its only verse is its last.
 pub fn passage_read_through(
     state: &PassageFollowState,
     suggestions: &[ScriptureSuggestion],
 ) -> bool {
-    let passage: Vec<&ScriptureSuggestion> = suggestions
-        .iter()
-        .filter(|item| item.passage_id.as_deref() == Some(state.passage_id.as_str()))
-        .collect();
-    let last = passage
-        .iter()
-        .map(|item| item.passage_index.unwrap_or(0.0))
-        .fold(f64::NEG_INFINITY, f64::max);
-    if passage.is_empty() || state.current_index != last {
-        return false;
-    }
-    let current = passage
-        .iter()
-        .find(|item| item.passage_index.unwrap_or(0.0) == state.current_index);
-    let length = tokenize(verse_text(current.copied())).len() as f64;
-    if length < 2.0 {
-        return false;
-    }
-    // Its last word heard, as the strict follow rule requires: a pause to
-    // explain before the closing words must not start the clear.
-    state.read_to.unwrap_or(0.0) >= length
-        && state.heard_count.unwrap_or(0.0) >= (length * STRICT_READ_SHARE).ceil()
+    passage_ending(state, suggestions) == PassageEnding::Complete
 }
 
 const STOP_WORDS: &[&str] = &[

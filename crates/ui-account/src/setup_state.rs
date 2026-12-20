@@ -9,7 +9,7 @@ pub enum Page {
     Verify,
     Activate,
     Output,
-    /// Offered only when this computer has a ProPresenter library.
+    /// Offered only when this computer has another app's library.
     Import,
     Welcome,
 }

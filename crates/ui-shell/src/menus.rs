@@ -13,23 +13,25 @@ use crate::keymap::{
 use crate::route::{Route, WORKSPACES};
 use gpui_kit::component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
 use gpui_kit::{Menu, MenuItem, NoAction, OsAction, SystemMenuType};
-use kairo_domain::import_menu::IMPORT_OPTIONS;
+use kairo_domain::import_menu::{IMPORT_MENU, IMPORT_OPTIONS};
 
 /// The product name in menus.
 pub const APP_NAME: &str = "Kairo";
 
-/// File → Import: one item per option, with a separator between groups.
-/// Kairo files have no route and sit in a group by themselves.
+/// File → Import: [`IMPORT_MENU`]'s groups, with a separator between them.
 pub fn import_items() -> Vec<MenuItem> {
     let mut items = Vec::new();
-    let mut previous: Option<&str> = None;
-    for (kind, label, route) in IMPORT_OPTIONS {
-        let group = route.unwrap_or(kind.as_str());
-        if previous.is_some_and(|p| p != group) {
+    for (i, group) in IMPORT_MENU.iter().enumerate() {
+        if i > 0 {
             items.push(MenuItem::separator());
         }
-        items.push(MenuItem::action(*label, Import(ImportKindValue(*kind))));
-        previous = Some(group);
+        for kind in *group {
+            let label = IMPORT_OPTIONS
+                .iter()
+                .find(|(k, _, _)| k == kind)
+                .map_or("", |(_, label, _)| *label);
+            items.push(MenuItem::action(label, Import(ImportKindValue(*kind))));
+        }
     }
     items
 }
@@ -354,7 +356,7 @@ mod tests {
     }
 
     #[test]
-    fn import_groups_are_separated_by_route() {
+    fn import_menu_groups_what_to_present_media_and_other_apps() {
         let items = import_items();
         let labels: Vec<_> = items
             .iter()
@@ -367,20 +369,16 @@ mod tests {
         assert_eq!(
             labels,
             [
-                "PDF document…",
-                "PowerPoint presentation…",
+                "Slides (PDF or PowerPoint)",
+                "Lyrics",
+                "Sermon notes",
                 "-",
-                "Images…",
-                "Videos…",
-                "Audio files…",
+                "Images",
+                "Videos",
+                "Audio",
                 "-",
-                "Sermon notes…",
-                "-",
-                "Lyrics file…",
-                "-",
-                "Kairo file (.kairo)…",
-                "-",
-                "ProPresenter library…",
+                "Another presentation app",
+                "Kairo file (.kairo)",
             ]
         );
     }

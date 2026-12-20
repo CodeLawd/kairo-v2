@@ -7,6 +7,7 @@
 //! time on a worker task; a reset, a cleared program or a program revision the
 //! command did not cause drops a command still waiting on its lookup.
 
+use crate::detector::PausedReading;
 use kairo_domain::js::number_to_string;
 use kairo_domain::scripture::spoken_translations::find_spoken_translation_matches;
 use kairo_domain::scripture::{ScriptureSuggestion, ScriptureVerse};
@@ -35,6 +36,7 @@ pub struct LiveScriptureContext {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum VoiceCommand {
+    /// Verses forward, or back when negative.
     Step(i8),
     /// "Continue": the next verse of the main reading, which after an aside
     /// is back where that reading paused.
@@ -76,10 +78,46 @@ static PREVIOUS_VERSE: LazyLock<Regex> = LazyLock::new(|| {
 });
 static SWITCH: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"^(?:please )?(?:switch to|read (?:it|that) in|show (?:it|that) in) (.+?)(?: please)?$",
+        r"^(?:please )?(?:switch to|(?:read|show|give|put) (?:me |us )?(?:it|that|this) (?:up )?in) (.+?)(?: please)?$",
     )
     .unwrap()
 });
+
+/// "Back two", "go forward three verses", "two verses back".
+static COUNTED: LazyLock<Regex> = LazyLock::new(|| {
+    let number = "(one|two|three|four|five|six|seven|eight|nine|ten|1?[0-9])";
+    Regex::new(&format!(
+        "^(?:(?:go |move |take (?:it |us |me )?)?(back|forward|ahead) {number}(?: verses?)?|(?:go |move )?{number} verses? (back|forward|ahead))(?: please)?$"
+    ))
+    .unwrap()
+});
+const COUNTS: [&str; 10] = [
+    "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+];
+
+fn counted_step(phrase: &str) -> Option<VoiceCommand> {
+    let found = COUNTED.captures(phrase)?;
+    let count = found.get(2).or_else(|| found.get(3))?.as_str();
+    let count: i8 = match COUNTS.iter().position(|c| *c == count) {
+        Some(at) => at as i8 + 1,
+        None => count.parse().ok().filter(|n| *n > 0)?,
+    };
+    let back = found.get(1).or_else(|| found.get(4))?.as_str() == "back";
+    Some(VoiceCommand::Step(if back { -count } else { count }))
+}
+
+/// Every command in an utterance made of nothing else: "Next verse, back
+/// two. Give me that in the Amplified."
+pub fn parse_voice_commands(text: &str) -> Vec<VoiceCommand> {
+    if let Some(one) = parse_voice_command(text) {
+        return vec![one];
+    }
+    text.split(['.', '!', '?', ',', ';', '…'])
+        .filter(|clause| !kairo_domain::js::trim(clause).is_empty())
+        .map(parse_voice_command)
+        .collect::<Option<Vec<_>>>()
+        .unwrap_or_default()
+}
 
 /// The whole phrase must be the command, so narration stays narration.
 pub fn parse_voice_command(text: &str) -> Option<VoiceCommand> {
@@ -103,12 +141,26 @@ pub fn parse_voice_command(text: &str) -> Option<VoiceCommand> {
     if PREVIOUS_VERSE.is_match(&phrase) {
         return Some(VoiceCommand::Step(-1));
     }
+    if let Some(step) = counted_step(&phrase) {
+        return Some(step);
+    }
     let named = SWITCH.captures(&phrase)?.get(1)?.as_str();
-    let length = named.encode_utf16().count();
-    let whole: Vec<_> = find_spoken_translation_matches(named)
-        .into_iter()
-        .filter(|m| m.start == 0 && m.end == length)
-        .collect();
+    let matches = |named: &str| {
+        let length = named.encode_utf16().count();
+        find_spoken_translation_matches(named)
+            .into_iter()
+            .filter(|m| m.start == 0 && m.end == length)
+            .collect::<Vec<_>>()
+    };
+    let mut whole = matches(named);
+    if whole.is_empty() {
+        // "in Amplified": only "the Amplified" is a name in other speech.
+        whole = matches(&format!("the {named}"));
+    }
+    if whole.is_empty() {
+        // Initials that are also words ("AMP", "WEB") count only in capitals.
+        whole = matches(&named.to_uppercase());
+    }
     match whole.as_slice() {
         [only] => Some(VoiceCommand::Translation(only.id.clone())),
         _ => None,
@@ -203,9 +255,10 @@ pub trait VoiceDeps: Send + Sync + 'static {
         translation: String,
     ) -> BoxFuture<'_, Result<Vec<ScriptureVerse>, String>>;
     /// Where the main reading paused, while an aside is the newest reading:
-    /// book, chapter and verse.
-    fn paused_reading(&self) -> BoxFuture<'_, Option<(String, f64, f64)>>;
-    fn present(&self, suggestion: ScriptureSuggestion) -> BoxFuture<'_, ()>;
+    /// its place and translation.
+    fn paused_reading(&self) -> BoxFuture<'_, Option<PausedReading>>;
+    /// Puts the verse up if the program is still at `revision`.
+    fn present(&self, suggestion: ScriptureSuggestion, revision: i64) -> BoxFuture<'_, ()>;
     fn suggest(&self, suggestion: ScriptureSuggestion);
     /// Switch a whole detected row to another translation in place.
     /// `false` when the host has no rows to switch.
@@ -291,18 +344,30 @@ impl VoiceNavigation {
         state.own_revisions.clear();
     }
 
-    /// `true` when `result` is a navigation command, consumed or queued.
-    pub fn claim(&self, result: &TranscriptResult) -> bool {
+    /// Drops commands still on their way, keeping what was heard consumed.
+    pub fn cancel(&self) {
+        self.lock().generation += 1;
+    }
+
+    /// `true` when `result` is made of navigation commands, consumed or
+    /// queued. `already_shown`: follow-along has just moved on by itself, so
+    /// a leading "next verse" asks for what is showing.
+    pub fn claim(&self, result: &TranscriptResult, already_shown: bool) -> bool {
         // The cheap parse runs first: most finals are not commands.
-        let Some(command) = parse_voice_command(&result.text) else {
-            return false;
-        };
-        if !self.deps.enabled() {
+        let mut commands = parse_voice_commands(&result.text);
+        if commands.is_empty() || !self.deps.enabled() {
             return false;
         }
-        let Some(expected) = self.deps.current() else {
+        let shown =
+            already_shown && matches!(commands[0], VoiceCommand::Step(1) | VoiceCommand::Resume);
+        if shown {
+            tracing::info!("\"next verse\" already on screen; not stepping again");
+            commands.remove(0);
+        }
+        let expected = self.deps.current();
+        if expected.is_none() && !shown {
             return false;
-        };
+        }
         let key = kairo_stt::recording::transcript_evidence_key(
             result.audio_epoch,
             result.audio_start,
@@ -322,12 +387,23 @@ impl VoiceNavigation {
             }
             state.generation
         };
-        let this = self.clone();
-        let text = result.text.clone();
-        let job: Job = Box::pin(async move {
-            this.run(command, expected, generation, key, text).await;
-        });
-        let _ = self.queue.send(job);
+        let Some(expected) = expected else {
+            return true;
+        };
+        for (index, command) in commands.into_iter().enumerate() {
+            let this = self.clone();
+            let text = result.text.clone();
+            let expected = expected.clone();
+            let key = if index == 0 {
+                key.clone()
+            } else {
+                format!("{key}#{index}")
+            };
+            let job: Job = Box::pin(async move {
+                this.run(command, expected, generation, key, text).await;
+            });
+            let _ = self.queue.send(job);
+        }
         true
     }
 
@@ -342,7 +418,7 @@ impl VoiceNavigation {
         }
     }
 
-    fn generation(&self) -> u64 {
+    pub fn generation(&self) -> u64 {
         self.lock().generation
     }
 
@@ -365,22 +441,27 @@ impl VoiceNavigation {
         {
             return;
         }
-        let translation = match &command {
-            VoiceCommand::Translation(t) => t.clone(),
-            VoiceCommand::Step(_) | VoiceCommand::Resume => current.translation.clone(),
-        };
         // `None` keeps the verse and switches translation.
         let (current, step) = match command {
-            VoiceCommand::Translation(_) => (current, None),
+            VoiceCommand::Translation(translation) => (
+                LiveScriptureContext {
+                    translation,
+                    ..current
+                },
+                None,
+            ),
             VoiceCommand::Step(direction) => (current, Some(direction)),
             VoiceCommand::Resume => match self.deps.paused_reading().await {
                 // Back to where the main reading paused: a step from the verse before it.
-                Some((book, chapter, verse)) => (
+                Some(paused) => (
                     LiveScriptureContext {
-                        book,
-                        chapter,
-                        verse_start: verse - 1.0,
-                        verse_end: verse - 1.0,
+                        book: paused.book,
+                        chapter: paused.chapter,
+                        verse_start: paused.verse - 1.0,
+                        verse_end: paused.verse - 1.0,
+                        translation: paused
+                            .translation
+                            .unwrap_or_else(|| current.translation.clone()),
                         passage_id: None,
                         passage_index: None,
                         ..current
@@ -390,6 +471,7 @@ impl VoiceNavigation {
                 None => (current, Some(1)),
             },
         };
+        let translation = current.translation.clone();
         // A translation switch changes its row; only in Auto mode does the
         // verse also go back up in the new translation.
         if let (None, Some(passage)) = (step, &current.passage_id)
@@ -413,33 +495,35 @@ impl VoiceNavigation {
                 .filter(|v| v.verse >= current.verse_start && v.verse <= current.verse_end)
                 .collect(),
             Some(direction) => {
-                let forward = direction == 1;
-                let mut picked: Vec<_> = verses
-                    .drain(..)
-                    .filter(|v| {
-                        if forward {
-                            v.verse > current.verse_end
-                        } else {
-                            v.verse < current.verse_start
-                        }
-                    })
-                    .collect();
-                if picked.is_empty() {
-                    chapter += f64::from(direction);
+                let forward = direction > 0;
+                let mut left = usize::from(direction.unsigned_abs());
+                verses.retain(|v| {
+                    if forward {
+                        v.verse > current.verse_end
+                    } else {
+                        v.verse < current.verse_start
+                    }
+                });
+                // Over chapter ends on the verses there are, and nothing at
+                // all when the data runs out first.
+                while verses.len() < left {
+                    left -= verses.len();
+                    chapter += f64::from(direction.signum());
                     if chapter < 1.0 {
                         return;
                     }
-                    picked = match lookup(chapter).await {
+                    verses = match lookup(chapter).await {
+                        Ok(v) if v.is_empty() => return,
                         Ok(v) => v,
                         Err(e) => return self.deps.error(e),
                     };
                 }
-                let one = if forward {
-                    picked.first()
+                let at = if forward {
+                    left - 1
                 } else {
-                    picked.last()
+                    verses.len() - left
                 };
-                one.cloned().into_iter().collect()
+                vec![verses.swap_remove(at)]
             }
         };
         if selected.is_empty()
@@ -465,28 +549,28 @@ impl VoiceNavigation {
             passage_index,
         );
         if self.deps.auto_mode() {
-            self.deps.present(suggestion).await;
-            let after = self.deps.current();
-            if generation == self.generation()
-                && let Some(after) = after
-                && after.book == current.book
-                && after.chapter == chapter
-                && after.verse_start == start
-                && after.translation == translation
-            {
-                let mut state = self.lock();
-                for entry in state.own_revisions.iter_mut() {
-                    if entry.1 == current.revision {
-                        entry.1 = after.revision;
-                    }
-                }
-                state.set_own(current.revision, after.revision);
-                if state.own_revisions.len() > MEMORY {
-                    state.own_revisions.pop_front();
-                }
-            }
+            self.deps.present(suggestion, current.revision).await;
         } else {
             self.deps.suggest(suggestion);
+        }
+        // The next command steps from here, not from where this one began.
+        if generation == self.generation()
+            && let Some(after) = self.deps.current()
+            && after.book == current.book
+            && after.chapter == chapter
+            && after.verse_start == start
+            && after.translation == translation
+        {
+            let mut state = self.lock();
+            for entry in state.own_revisions.iter_mut() {
+                if entry.1 == current.revision {
+                    entry.1 = after.revision;
+                }
+            }
+            state.set_own(current.revision, after.revision);
+            if state.own_revisions.len() > MEMORY {
+                state.own_revisions.pop_front();
+            }
         }
     }
 }
@@ -518,7 +602,7 @@ mod tests {
         suggested: Mutex<Vec<ScriptureSuggestion>>,
         lookup: Lookup,
         enabled: AtomicBool,
-        paused: Mutex<Option<(String, f64, f64)>>,
+        paused: Mutex<Option<PausedReading>>,
     }
 
     impl VoiceDeps for Harness {
@@ -539,14 +623,16 @@ mod tests {
         ) -> BoxFuture<'_, Result<Vec<ScriptureVerse>, String>> {
             (self.lookup)(&book, chapter)
         }
-        fn paused_reading(&self) -> BoxFuture<'_, Option<(String, f64, f64)>> {
+        fn paused_reading(&self) -> BoxFuture<'_, Option<PausedReading>> {
             let paused = self.paused.lock().unwrap().clone();
             Box::pin(async move { paused })
         }
-        fn present(&self, s: ScriptureSuggestion) -> BoxFuture<'_, ()> {
+        fn present(&self, s: ScriptureSuggestion, _revision: i64) -> BoxFuture<'_, ()> {
             Box::pin(async move {
                 let mut current = self.current.lock().unwrap();
                 if let Some(c) = current.as_mut() {
+                    c.chapter = s.verses[0].chapter;
+                    c.translation.clone_from(&s.translation);
                     c.verse_start = s.verses[0].verse;
                     c.verse_end = s.verses[0].verse;
                     c.revision += 1;
@@ -663,6 +749,92 @@ mod tests {
     }
 
     #[test]
+    fn counted_steps_and_chains_parse() {
+        use VoiceCommand::*;
+        for (text, expected) in [
+            ("Go back two.", vec![Step(-2)]),
+            ("Back three verses, please.", vec![Step(-3)]),
+            ("Two verses back.", vec![Step(-2)]),
+            ("Go forward 2 verses", vec![Step(2)]),
+            (
+                "Next verse… back two… give me that in Amplified.",
+                vec![Step(1), Step(-2), Translation("AMPC".into())],
+            ),
+            ("Give me that in AMP.", vec![Translation("AMPC".into())]),
+            ("Next verse, and he said", vec![]),
+            ("Back two thousand years ago", vec![]),
+            ("Back 0", vec![]),
+        ] {
+            assert_eq!(parse_voice_commands(text), expected, "{text}");
+        }
+    }
+
+    /// Romans 7 has 25 verses and Romans 8 thirty-nine.
+    fn romans() -> Lookup {
+        Box::new(|book: &str, chapter| {
+            let last = match chapter as u32 {
+                7 => 25,
+                8 => 39,
+                _ => 0,
+            };
+            let v: Vec<_> = (1..=last)
+                .map(|n| verse(book, chapter, f64::from(n)))
+                .collect();
+            Box::pin(async move { Ok(v) })
+        })
+    }
+
+    fn at_romans(h: &Harness, verse: f64) {
+        let mut current = h.current.lock().unwrap();
+        let c = current.as_mut().unwrap();
+        c.book = "Romans".into();
+        (c.chapter, c.verse_start, c.verse_end) = (8.0, verse, verse);
+    }
+
+    #[tokio::test]
+    async fn counted_steps_land_once_across_a_chapter_end() {
+        let (h, nav) = harness(true, Some(romans()));
+        at_romans(&h, 1.0);
+        nav.claim(&final_result("Go back two.", "a"), false);
+        nav.settled().await;
+        assert_eq!(refs(&h.presented), ["Romans 7:24"]);
+        at_romans(&h, 39.0);
+        nav.claim(&final_result("Go forward two.", "b"), false);
+        nav.settled().await;
+        assert_eq!(refs(&h.presented).len(), 1, "no Romans 9 to land on");
+    }
+
+    #[tokio::test]
+    async fn one_breath_of_commands_runs_in_order() {
+        for auto in [true, false] {
+            let (h, nav) = harness(auto, Some(romans()));
+            at_romans(&h, 28.0);
+            let said = "Next verse. Back two. Give me that in the Amplified.";
+            assert!(nav.claim(&final_result(said, "a"), false));
+            nav.settled().await;
+            if auto {
+                assert_eq!(
+                    refs(&h.presented),
+                    ["Romans 8:29", "Romans 8:27", "Romans 8:27"]
+                );
+                assert_eq!(h.presented.lock().unwrap()[2].translation, "AMPC");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_step_already_shown_is_consumed_for_good() {
+        let (h, nav) = harness(true, None);
+        assert!(nav.claim(&final_result("Next verse", "a"), true));
+        assert!(nav.claim(&final_result("Next verse", "a"), false));
+        nav.settled().await;
+        assert!(h.presented.lock().unwrap().is_empty());
+        nav.claim(&final_result("Next verse", "b"), false);
+        nav.settled().await;
+        assert_eq!(refs(&h.presented), ["John 3:17"]);
+    }
+
+    #[test]
     fn continue_is_a_resume() {
         for text in [
             "Go on.",
@@ -682,20 +854,26 @@ mod tests {
     #[tokio::test]
     async fn continue_steps_on_in_the_main_reading_and_returns_to_it_after_an_aside() {
         let (h, nav) = harness(true, None);
-        nav.claim(&final_result("Continue.", "one"));
+        nav.claim(&final_result("Continue.", "one"), false);
         nav.settled().await;
         assert_eq!(refs(&h.presented), ["John 3:17"]);
-        *h.paused.lock().unwrap() = Some(("Luke".into(), 1.0, 18.0));
-        nav.claim(&final_result("Continue.", "two"));
+        *h.paused.lock().unwrap() = Some(PausedReading {
+            book: "Luke".into(),
+            chapter: 1.0,
+            verse: 18.0,
+            translation: Some("AMP".into()),
+        });
+        nav.claim(&final_result("Continue.", "two"), false);
         nav.settled().await;
         assert_eq!(refs(&h.presented), ["John 3:17", "Luke 1:18"]);
+        assert_eq!(h.presented.lock().unwrap()[1].translation, "AMP");
     }
 
     #[tokio::test]
     async fn manual_commands_suggest_once_without_presenting() {
         let (h, nav) = harness(false, None);
-        nav.claim(&final_result("Next verse", "same"));
-        nav.claim(&final_result("Next verse", "same"));
+        nav.claim(&final_result("Next verse", "same"), false);
+        nav.claim(&final_result("Next verse", "same"), false);
         nav.settled().await;
         assert_eq!(refs(&h.suggested), ["John 3:17"]);
         assert!(h.presented.lock().unwrap().is_empty());
@@ -704,12 +882,12 @@ mod tests {
     #[tokio::test]
     async fn a_reset_or_cleared_program_drops_queued_commands() {
         let (h, nav) = harness(true, None);
-        nav.claim(&final_result("Next verse", "a"));
+        nav.claim(&final_result("Next verse", "a"), false);
         nav.reset();
         nav.settled().await;
         assert!(h.presented.lock().unwrap().is_empty());
         let (h, nav) = harness(true, None);
-        nav.claim(&final_result("Next verse", "a"));
+        nav.claim(&final_result("Next verse", "a"), false);
         *h.current.lock().unwrap() = None;
         nav.settled().await;
         assert!(h.presented.lock().unwrap().is_empty());
@@ -718,8 +896,8 @@ mod tests {
     #[tokio::test]
     async fn two_queued_commands_advance_twice() {
         let (h, nav) = harness(true, None);
-        nav.claim(&final_result("Next verse", "one"));
-        nav.claim(&final_result("Next verse", "two"));
+        nav.claim(&final_result("Next verse", "one"), false);
+        nav.claim(&final_result("Next verse", "two"), false);
         nav.settled().await;
         assert_eq!(refs(&h.presented), ["John 3:17", "John 3:18"]);
     }
@@ -732,7 +910,7 @@ mod tests {
             Box::pin(async move { Ok(v) })
         });
         let (h, nav) = harness(false, Some(lookup));
-        nav.claim(&final_result("Next verse", "x"));
+        nav.claim(&final_result("Next verse", "x"), false);
         nav.settled().await;
         let suggested = h.suggested.lock().unwrap();
         assert_eq!(
@@ -755,7 +933,7 @@ mod tests {
             Box::pin(async move { Ok(v) })
         });
         let (h, nav) = harness(true, Some(lookup));
-        nav.claim(&final_result("Next verse", "x"));
+        nav.claim(&final_result("Next verse", "x"), false);
         nav.settled().await;
         assert!(h.presented.lock().unwrap().is_empty());
     }
@@ -773,7 +951,7 @@ mod tests {
             })
         });
         let (h, nav) = harness(true, Some(lookup));
-        nav.claim(&final_result("Next verse", "x"));
+        nav.claim(&final_result("Next verse", "x"), false);
         tokio::task::yield_now().await;
         *h.current.lock().unwrap() = None;
         gate.notify_one();
@@ -787,12 +965,12 @@ mod tests {
         let mut one = final_result("Next verse", "one");
         one.audio_start = Some(0.0);
         one.audio_epoch = Some(1.0);
-        nav.claim(&one);
+        nav.claim(&one, false);
         nav.settled().await;
         let mut two = final_result("Next verse", "two");
         two.audio_start = Some(0.0);
         two.audio_epoch = Some(2.0);
-        nav.claim(&two);
+        nav.claim(&two, false);
         nav.settled().await;
         assert_eq!(refs(&h.presented), ["John 3:17", "John 3:18"]);
     }

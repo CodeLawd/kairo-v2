@@ -177,7 +177,7 @@ impl OnboardingWizard {
         wizard
     }
 
-    /// Offers to bring a ProPresenter library over once the screens are set.
+    /// Offers to bring another app's library over once the screens are set.
     pub fn set_import(&mut self, import: Entity<ProPresenterChooser>, cx: &mut Context<Self>) {
         self._subscriptions
             .push(cx.subscribe(&import, |this, _, Imported(summary), cx| {
@@ -723,132 +723,127 @@ impl OnboardingWizard {
 
     fn render_output(
         &mut self,
-        clock: Clock,
+        _clock: Clock,
         ob: &OnboardingColors,
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let k = *cx.kairo();
-        let row = |label: &'static str,
-                   hint: &'static str,
-                   picker: Option<Entity<DisplayPicker>>,
-                   i: usize| {
-            clock.ob_in(
+        // One grouped card, like a settings list: names left, pickers in one column.
+        let row =
+            |label: &'static str, hint: &'static str, picker: Option<Entity<DisplayPicker>>| {
                 h_flex()
                     .w_full()
                     .gap_6()
                     .items_center()
-                    .px_6()
-                    .py_5()
-                    .rounded(rems(1.))
-                    .bg(ob.card[0])
+                    .px_5()
+                    .py_4()
                     .child(
                         v_flex()
                             .flex_1()
+                            .min_w_0()
                             .child(
                                 div()
-                                    .text_size(rems(1.))
-                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_size(rems(0.9375))
+                                    .font_weight(FontWeight::MEDIUM)
                                     .text_color(k.text(TextStep::T200))
                                     .child(label),
                             )
                             .child(
                                 div()
-                                    .mt_1()
+                                    .mt_0p5()
                                     .text_size(rems(0.8125))
                                     .text_color(k.text(TextStep::T500))
                                     .child(hint),
                             ),
                     )
-                    .child(div().flex_basis(relative(0.565)).children(picker)),
-                i,
-                0.0,
-                28.0,
-            )
-        };
-        let many = self.display_count > 1;
-        v_flex()
+                    .child(div().flex_none().w(rems(15.)).children(picker))
+            };
+        let body = v_flex()
+            .w_full()
             .items_center()
-            .max_w(rems(45.))
-            .mx_auto()
-            .pt(rems(2.75))
-            .px(rems(2.))
-            .pb(rems(2.))
-            .child(clock.ob_in(
-                div().id(ids::TITLE).test_support().role(Role::Heading).aria_label("Configure Screens").text_size(rems(2.)).font_weight(FontWeight::MEDIUM).text_color(ob.text).child("Configure Screens"),
-                0, 0.0, 28.0,
-            ))
             .child(
                 v_flex()
                     .w_full()
-                    .mt_8()
-                    .gap_2()
-                    .child(row("Audience Screen", "What the room sees", self.audience.clone(), 1))
-                    .child(row("Stage Screen", "What the pastor and band see", self.stage.clone(), 2)),
+                    .rounded(rems(1.))
+                    .bg(ob.card[0])
+                    .child(row("Audience", "What the room sees", self.audience.clone()))
+                    .child(div().mx_5().h_px().bg(ob.text.opacity(0.08)))
+                    .child(row(
+                        "Stage",
+                        "What the pastor and band see",
+                        self.stage.clone(),
+                    )),
             )
-            .when_some(self.output_error.clone(), |el, error| el.child(error_line(error, self.error_at, k.danger_text, cx.background_executor().now(), cx.reduced_motion()).mt_4()))
-            .child(clock.rise(
-                div().mt_6().text_center().text_size(rems(0.8125)).text_color(k.text(TextStep::T400)).child(if many {
-                    "More screens and stage layouts can be set up in Screens."
-                } else {
-                    "No projector or TV connected yet? Skip this and connect one before your service."
-                }),
-                0,
-                0.0,
-            ))
-            .child(clock.rise(
-                div().mt_4().child(text_link(
-                    ids::OPEN_SCREENS,
-                    "Open full Screen Configuration",
-                    self.saving_screen,
-                    Some(KairoIcon::ChevronRight),
-                    cx.listener(|this, _, _, cx| {
-                        this.finish(false, cx);
-                    }),
-                    &k,
+            .when_some(self.output_error.clone(), |el, error| {
+                el.child(
+                    error_line(
+                        error,
+                        self.error_at,
+                        k.danger_text,
+                        cx.background_executor().now(),
+                        cx.reduced_motion(),
+                    )
+                    .mt_4(),
                 )
-                .text_size(rems(0.875))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(k.notice_text)),
-                0,
-                0.0,
-            ))
-            .into_any_element()
+            })
+            .child(div().mt_4().child(text_link(
+                ids::OPEN_SCREENS,
+                "More screen settings",
+                self.saving_screen,
+                None,
+                cx.listener(|this, _, _, cx| {
+                    this.finish(false, cx);
+                }),
+                &k,
+            )));
+        let blurb = if self.display_count > 1 {
+            "Pick what the room and the stage see. You can change this any time in Screens."
+        } else {
+            "No projector or TV connected yet? Set this up later, before your service."
+        };
+        crate::stage::page(
+            ids::TITLE,
+            "Choose your screens".into(),
+            blurb.into(),
+            body.into_any_element(),
+            34.,
+            ob,
+            self.page.value().clamp(0., 1.),
+        )
     }
 
     fn render_import(&self, ob: &OnboardingColors, cx: &mut Context<Self>) -> AnyElement {
-        let k = *cx.kairo();
-        v_flex()
-            .items_center()
-            .w_full()
-            .max_w(rems(40.))
-            .mx_auto()
-            .py(rems(2.))
-            .px(rems(2.))
-            .child(
-                div()
-                    .id(ids::TITLE)
-                    .test_support()
-                    .role(Role::Heading)
-                    .aria_label("Bring over ProPresenter")
-                    .text_size(rems(2.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(ob.text)
-                    .child("Bring over ProPresenter"),
-            )
-            .child(
-                div()
-                    .mt_2()
-                    .text_center()
-                    .text_size(rems(0.875))
-                    .text_color(k.text(TextStep::T400))
-                    .child(
-                        "Untick anything you don’t want. You can also do this later from File, \
-                         Import.",
-                    ),
-            )
-            .child(div().mt_8().w_full().children(self.import.clone()))
-            .into_any_element()
+        let name = self
+            .import
+            .as_ref()
+            .and_then(|c| c.read(cx).source_name().map(str::to_owned));
+        let (title, blurb) = match name.as_deref() {
+            Some("ProPresenter") => (
+                "Bring over ProPresenter".to_owned(),
+                "Your songs, playlists and themes can come with you.",
+            ),
+            Some(name) => (
+                format!("Bring over {name}"),
+                "Your songs and playlists can come with you.",
+            ),
+            None => (
+                "Bring over your songs".to_owned(),
+                "Songs from the app you used before can come with you.",
+            ),
+        };
+        crate::stage::page(
+            ids::TITLE,
+            title,
+            format!("{blurb} You can also do this later from File, Import."),
+            div()
+                .w_full()
+                .children(self.import.clone())
+                .into_any_element(),
+            34.,
+            ob,
+            self.page.value().clamp(0., 1.),
+        )
     }
 
     fn render_welcome(
@@ -935,9 +930,19 @@ impl OnboardingWizard {
                 0,
                 entrance,
             ))
+            .child(welcome_entry(
+                div()
+                    .mt(rems(2.5))
+                    .text_size(rems(0.8125))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(k.text(TextStep::T500))
+                    .child("Where would you like to start?"),
+                1,
+                entrance,
+            ))
             .child(
                 h_flex()
-                    .mt(rems(2.5))
+                    .mt(rems(0.75))
                     .w_full()
                     .max_w(rems(40.))
                     .gap_3()
@@ -1161,6 +1166,10 @@ impl Render for OnboardingWizard {
                 .import
                 .as_ref()
                 .is_some_and(|i| !i.read(cx).choice().is_empty());
+        let import_label = self
+            .import
+            .as_ref()
+            .map_or("Import", |i| i.read(cx).import_label());
         if self.page_key != Some(setup.page) {
             self.page_key = Some(setup.page);
             self.page_at = now;
@@ -1200,7 +1209,8 @@ impl Render for OnboardingWizard {
                         )
                     }),
             )
-            .child(h_flex().gap_2().when(!self.welcomed, |el| {
+            // The tour has its own dots; one progress line at a time.
+            .child(h_flex().gap_2().when(!self.welcomed && !touring, |el| {
                 el.children((0..steps).map(|i| {
                     div()
                         .h(rems(0.1875))
@@ -1299,7 +1309,7 @@ impl Render for OnboardingWizard {
                             if actions.retry {
                                 "Try again"
                             } else if import_now {
-                                "Import"
+                                import_label
                             } else {
                                 "Continue"
                             },

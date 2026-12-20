@@ -98,14 +98,17 @@ impl DocumentsBackend for ServicesDocuments {
             }
         }));
         tasks.push(services.runtime().spawn({
-            let mut requests = services.core.watch::<ImportRequested>();
+            let mut requests = services.core.stream::<ImportRequested>();
             let sink = sink.clone();
             async move {
                 use kairo_domain::import_menu::ImportKind as Menu;
-                while let Some(request) = requests.next().await {
+                while let Some(request) = requests.event().await {
                     match request.0 {
-                        Menu::Pdf => sink(DocumentsFeed::Import(ImportKind::Pdf)),
-                        Menu::PowerPoint => sink(DocumentsFeed::Import(ImportKind::Powerpoint)),
+                        Menu::Pdf => sink(DocumentsFeed::Import(Some(ImportKind::Pdf))),
+                        Menu::PowerPoint => {
+                            sink(DocumentsFeed::Import(Some(ImportKind::Powerpoint)))
+                        }
+                        Menu::Slides => sink(DocumentsFeed::Import(None)),
                         _ => {}
                     }
                 }

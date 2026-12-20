@@ -10,6 +10,7 @@
 pub mod backend;
 pub mod detected;
 pub mod queue;
+mod review;
 pub mod service;
 pub mod text;
 pub mod toolbox;
@@ -22,7 +23,7 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::{App, AppContext, Context, Entity, EventEmitter, Task, Window};
 use kairo_domain::keyboard_shortcuts::{
-    ShortcutKeyEvent, command_for_shortcut, shortcut_from_event,
+    ShortcutKeyEvent, browser_key, command_for_shortcut, shortcut_from_event,
 };
 use kairo_domain::program::{PresentationSettings, ProgramState};
 use kairo_domain::scripture::live_progress::{
@@ -82,8 +83,13 @@ pub enum BoothEvent {
     OpenProps(Option<String>),
     /// Put the Scripture tool in front and focus its search (`Mod+F`).
     FocusSearch,
+    EditReview(String),
+    FocusReview,
     /// `DeepgramKeyDialog`: open the activation dialog with this copy.
-    OpenActivation { title: String, description: String },
+    OpenActivation {
+        title: String,
+        description: String,
+    },
     /// Close the activation dialog (transcription became available).
     CloseActivation,
     /// A passing error notice (`useTransferStore.notify({ tone: 'error' })`).
@@ -158,7 +164,10 @@ pub struct Booth {
     pub(crate) pipeline_busy: bool,
     pub(crate) key_prompt_open: bool,
     pub(crate) level: InputLevel,
+    reviews: review::Reviews,
     // Detections.
+    pub(crate) reading: Option<kairo_domain::scripture::live_progress::ReadingOffer>,
+    pub(crate) lookup: Option<String>,
     pub(crate) suggestions: Vec<ScriptureSuggestion>,
     pub(crate) selected: Option<String>,
     pub(crate) adjacent_loading: Option<String>,
@@ -221,6 +230,9 @@ impl Booth {
             pipeline_busy: false,
             key_prompt_open: false,
             level: InputLevel::default(),
+            reviews: Default::default(),
+            reading: None,
+            lookup: None,
             suggestions: Vec::new(),
             selected: None,
             adjacent_loading: None,
@@ -237,7 +249,11 @@ impl Booth {
             live_plan: snapshot.live_plan,
             plans: snapshot.plans,
             transcribing: snapshot.status.as_ref().is_some_and(|s| s.running),
-            auto_mode: snapshot.status.as_ref().is_some_and(|s| s.auto_mode),
+            auto_mode: snapshot
+                .status
+                .as_ref()
+                .filter(|s| s.running)
+                .map_or(snapshot.automation.auto_mode, |s| s.auto_mode),
             resilience: snapshot.resilience,
             licence: snapshot.licence,
             default_translation: snapshot.default_translation,
@@ -504,12 +520,17 @@ impl Booth {
 
     pub(crate) fn apply(&mut self, feed: BoothFeed, at: Instant, cx: &mut Context<Self>) {
         match feed {
-            BoothFeed::Transcript(result) => self.on_transcript(result),
+            BoothFeed::Transcript(result) => {
+                self.check_missed(&result, cx);
+                self.on_transcript(result)
+            }
             BoothFeed::Interim(text) => {
                 if self.service_open() {
                     self.interim = text.clone();
                 }
             }
+            BoothFeed::Reading(offer) => self.reading = offer,
+            BoothFeed::LookingUp(label) => self.lookup = label,
             BoothFeed::Suggestion(suggestion) => self.on_suggestion(suggestion, at),
             BoothFeed::PendingAuto(pending) => self.on_pending_auto(pending, cx),
             BoothFeed::Follow(progress) => self.on_follow(progress),
@@ -557,6 +578,9 @@ impl Booth {
             } => {
                 self.default_translation = default_translation;
                 self.shortcuts = shortcuts;
+                if !self.transcribing {
+                    self.auto_mode = automation.auto_mode;
+                }
                 self.automation = automation;
             }
             BoothFeed::Devices(mut devices) => {
@@ -599,6 +623,7 @@ impl Booth {
 
     /// A different service (or the first load): its transcript and verses.
     fn load_active_service(&mut self) {
+        self.reset_reviews();
         let record = self.active_service().cloned();
         self.segments = record
             .as_ref()
@@ -636,12 +661,17 @@ impl Booth {
             self.auto_tasks.clear();
         }
         self.transcribing = status.running;
-        self.auto_mode = status.auto_mode;
-        self.automation.auto_mode = status.auto_mode;
+        // An idle engine has no active configuration. Its false placeholder
+        // must never overwrite the operator's choice for the next service.
+        if status.running {
+            self.auto_mode = status.auto_mode;
+            self.automation.auto_mode = status.auto_mode;
+        }
     }
 
     fn on_suggestion(&mut self, suggestion: ScriptureSuggestion, at: Instant) {
         if suggestion.retracted == Some(true) {
+            self.reviews.retract(&suggestion.id);
             self.suggestions.retain(|s| s.id != suggestion.id);
             for segment in &mut self.segments {
                 segment.highlights.retain(|h| h.id != suggestion.id);
@@ -654,6 +684,7 @@ impl Booth {
         } else {
             self.marks.push((String::new(), at));
         }
+        self.reviews.missed = None;
         let highlight = Highlight {
             id: suggestion.id.clone(),
             trigger_text: suggestion.trigger_text.clone(),
@@ -669,6 +700,24 @@ impl Booth {
         {
             segment.highlights.retain(|h| h.id != suggestion.id);
             segment.highlights.push(highlight);
+        }
+        if self
+            .reviews
+            .offer(&suggestion, self.projection.as_ref().map(|p| p.0.as_str()))
+        {
+            return;
+        }
+        if suggestion.provisional != Some(true)
+            && suggestion.suggestion_only != Some(true)
+            && suggestion.ambiguous != Some(true)
+        {
+            self.reviews.resolved_by(
+                suggestion
+                    .passage_reference
+                    .as_deref()
+                    .unwrap_or(&suggestion.reference),
+                &suggestion.trigger_text,
+            );
         }
         // A spoken "next verse" joins its row and is selected there, or the
         // copy the row already holds when it was preloaded before.
@@ -690,7 +739,12 @@ impl Booth {
         let id = suggestion.id.clone();
         self.insert_suggestion(suggestion);
         if spoken_step {
-            self.selected = Some(already.unwrap_or(id));
+            let target = already.unwrap_or(id);
+            if let Some(card) = self.suggestions.iter().find(|s| s.id == target)
+                && self.may_follow_selection(card)
+            {
+                self.selected = Some(target);
+            }
         }
     }
 
@@ -762,10 +816,18 @@ impl Booth {
     }
 
     fn go_live(&mut self, reference: &str, text: &str) {
+        self.reviews.resolved_by(reference, "");
         self.projection = Some((reference.into(), text.into()));
     }
 
     // ─── Follow along ───────────────────────────────────────────────────────
+
+    fn may_follow_selection(&self, card: &ScriptureSuggestion) -> bool {
+        self.selected
+            .as_ref()
+            .and_then(|id| self.suggestions.iter().find(|s| &s.id == id))
+            .is_none_or(|picked| picked.passage_id == card.passage_id)
+    }
 
     /// The core follows the reading; the card it moved to is picked here
     /// too, unless the operator picked another passage.
@@ -782,15 +844,9 @@ impl Booth {
                 s.passage_id.as_deref() == Some(progress.passage_id.as_str())
                     && s.passage_index.unwrap_or(0.0) == progress.current_index
             })
+            && self.may_follow_selection(card)
         {
-            let picked_passage = self
-                .selected
-                .as_ref()
-                .and_then(|id| self.suggestions.iter().find(|s| &s.id == id))
-                .map(|s| s.passage_id.clone());
-            if picked_passage.is_none() || picked_passage == Some(card.passage_id.clone()) {
-                self.selected = Some(card.id.clone());
-            }
+            self.selected = Some(card.id.clone());
         }
         self.follow = Some(progress);
     }
@@ -856,6 +912,16 @@ impl Booth {
 
     /// `handleClearDetections`.
     pub fn clear_detections(&mut self, cx: &mut Context<Self>) {
+        self.reset_reviews();
+        if let Some(offer) = self.reading.take() {
+            self.fire(
+                BoothCall::ChooseReading {
+                    passage: offer.passage_id,
+                    follow: false,
+                },
+                cx,
+            );
+        }
         for s in std::mem::take(&mut self.suggestions) {
             self.fire(BoothCall::Dismiss(s.id), cx);
         }
@@ -1057,8 +1123,8 @@ impl Booth {
                             tracing::error!(%error, "[Operator] preload register failed");
                             return;
                         }
+                        // The pick and the preview stay where the operator left them.
                         this.insert_suggestion(suggestion.clone());
-                        this.selected = Some(suggestion.id.clone());
                     },
                 );
             },
@@ -1469,7 +1535,16 @@ impl Booth {
         if typing || modifiers.repeat || self.key_prompt_open {
             return false;
         }
-        let dom = text::dom_key(key);
+        if (modifiers.ctrl || modifiers.meta)
+            && modifiers.shift
+            && !modifiers.alt
+            && key.eq_ignore_ascii_case("f")
+            && let Some(line) = self.segments.last()
+        {
+            self.review_line(line.text.clone(), cx);
+            return true;
+        }
+        let dom = browser_key(key);
         let Some(shortcut) = shortcut_from_event(&ShortcutKeyEvent {
             key: &dom,
             meta_key: modifiers.meta,

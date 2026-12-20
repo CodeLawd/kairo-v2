@@ -3,6 +3,7 @@
 //! Requires a macOS desktop (Windows runtime qualification is deferred).
 //! `--occluded` covers the source to regress WebKit animation scheduling.
 //! Add `--measure` for 300 captured frames after 30 warm-up frames.
+//! `--refused` loads and reloads an address nothing answers, and only that.
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn main() {
@@ -124,6 +125,8 @@ window.ipc.postMessage('x'.repeat(300));
     }
     struct Rig {
         browser: Webs,
+        refused: bool,
+        load_failed: bool,
         occluded: bool,
         occluded_baseline: Option<usize>,
         measure: bool,
@@ -231,11 +234,29 @@ window.ipc.postMessage('x'.repeat(300));
             if let Some(gpu) = self.gpu.as_ref() {
                 for m in self.browser.tick(now, &gpu.feed()) {
                     if let web::Notice::Error(e) = m {
-                        panic!("{e}")
+                        assert!(self.refused, "{e}");
+                        self.load_failed = true;
                     }
                 }
             }
             let elapsed = self.stage_at.elapsed();
+            if self.refused && self.stage < 12 {
+                if elapsed > Duration::from_secs(2) {
+                    assert!(self.load_failed, "the failed load is reported");
+                    assert_eq!(self.browser.location("a"), None);
+                    if self.stage == 0 {
+                        self.wanted(el, 2, 1.);
+                        self.stage = 1;
+                    } else {
+                        self.wanted(el, 0, 0.);
+                        self.gpu.as_ref().unwrap().begin_shutdown();
+                        self.stage = 13;
+                    }
+                    self.stage_at = now;
+                }
+                el.set_control_flow(ControlFlow::WaitUntil(self.next));
+                return;
+            }
             // Require fresh animation reports late in the covered interval,
             // not reports left over from before the cover became effective.
             if self.stage == 0
@@ -429,7 +450,12 @@ window.ipc.postMessage('x'.repeat(300));
                     self.gpu = None;
                     self.passed = true;
                     println!(
-                        "PASS: one browser/two GPU outputs; framing bypass; direct click/text/scroll; camera+mic denial; blocked subframe top navigation; teardown/reopen/reload; URL adoption/return-to-original; replacement at capacity; malformed IPC ignored"
+                        "{}",
+                        if self.refused {
+                            "PASS: a page that cannot load is reported and can be reloaded"
+                        } else {
+                            "PASS: one browser/two GPU outputs; framing bypass; direct click/text/scroll; camera+mic denial; blocked subframe top navigation; teardown/reopen/reload; URL adoption/return-to-original; replacement at capacity; malformed IPC ignored"
+                        }
                     );
                     el.exit();
                     false
@@ -444,11 +470,19 @@ window.ipc.postMessage('x'.repeat(300));
         }
     }
     pub fn run() {
-        let (url, seen) = site();
+        let refused = std::env::args().any(|arg| arg == "--refused");
+        let (mut url, seen) = site();
+        if refused {
+            // A port that was free a moment ago: nothing listens on it.
+            let free = TcpListener::bind("127.0.0.1:0").unwrap();
+            url = format!("http://{}/", free.local_addr().unwrap());
+        }
         let el = EventLoop::new().unwrap();
         let now = Instant::now();
         let mut rig = Rig {
             browser: Webs::with_page_limit(2),
+            refused,
+            load_failed: false,
             occluded: std::env::args().any(|arg| arg == "--occluded"),
             cover: None,
             occluded_baseline: None,

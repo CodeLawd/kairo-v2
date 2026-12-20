@@ -305,6 +305,11 @@ static SPOKEN_CHAPTER_VERSE_RE: LazyLock<Pattern> = pattern!(
 static VERSE_OF_BOOK_RE: LazyLock<Pattern> = pattern!(
     r"(?:\bverses?\s+(\d+(?:\s*(?:-|(?:going\s+|up\s+)?to|through|thru|and)\s*\d+)?)\s+(?:of|in|from)\s+(?:the\s+book\s+of\s+)?((?:Gen(?:esis)?|Exo(?:dus)?|Lev(?:iticus)?|Num(?:bers)?|Deut(?:eronomy)?|Josh(?:ua)?|Judg(?:es)?|Ruth|1\s*Sam(?:uel)?|2\s*Sam(?:uel)?|1\s*Kings?|2\s*Kings?|1\s*Chr(?:onicles)?|2\s*Chr(?:onicles)?|Ezra|Neh(?:emiah)?|Esth(?:er)?|Job|Psa?(?:lms?)?|Prov(?:erbs)?|Eccl(?:esiastes)?|Song(?:\s+of\s+Solomon)?|Isa(?:iah)?|Jer(?:emiah)?|Lam(?:entations)?|Eze(?:kiel)?|Dan(?:iel)?|Hos(?:ea)?|Joel|Amos|Obad(?:iah)?|Jon(?:ah)?|Mic(?:ah)?|Nah(?:um)?|Hab(?:akkuk)?|Zeph(?:aniah)?|Hag(?:gai)?|Zech(?:ariah)?|Mal(?:achi)?|Matt(?:hew)?|Mark|Luke|John|Acts|Rom(?:ans)?|1\s*Cor(?:inthians)?|2\s*Cor(?:inthians)?|Gal(?:atians)?|Eph(?:esians)?|Phil(?:ippians)?|Col(?:ossians)?|1\s*Thess?(?:alonians)?|2\s*Thess?(?:alonians)?|1\s*Tim(?:othy)?|2\s*Tim(?:othy)?|Tit(?:us)?|Phlm|Philemon|Heb(?:rews)?|Jas|James|1\s*Pet(?:er)?|2\s*Pet(?:er)?|1\s*Jn|1\s*John|2\s*Jn|2\s*John|3\s*Jn|3\s*John|Jude|Rev(?:elation)?s?))\s+(?:chapter\s+)?(\d+)\b)"
 );
+/// "48 to '49": a verse heard as a year.
+static YEAR_MARK: LazyLock<Pattern> = pattern!(r"(?:(?<![\w])['’‘](?=\d))");
+/// "Acts 17 1 two 5" is 1 to 5.
+static TWO_FOR_TO: LazyLock<Pattern> =
+    pattern!(r"(?:\b([a-z]+\s+(?:chapter\s+)?\d+[:,\s]\s*(?:verses?\s+)?)(\d+)\s+2\s+(?=(\d+)\b))");
 static FILLER_WORD_RE: LazyLock<Pattern> = pattern!(r"(?:[,.]?\s*\b(?:uh|um|uhm|erm|er)\b[,.]?)");
 static POSSESSIVE_BEFORE_NUMBER_RE: LazyLock<Pattern> = pattern!(
     r"(?:['’]s(?=\s+(?:chapter\s+)?(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)\b))"
@@ -319,7 +324,7 @@ static PHILIPPINES_RE: LazyLock<Pattern> = pattern!(
     r"(?:\bphilippines(?=\s+(?:chapter\s+)?(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)\b))"
 );
 static SINGULAR_BOOK_RE: LazyLock<Pattern> = pattern!(
-    r"(?:\b(roman|hebrew|galatian|ephesian|colossian|corinthian|thessalonian)(?=\s+(?:chapter\s+)?(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)\b))"
+    r"(?:\b(roman|hebrew|galatian|ephesian|colossian|corinthian|thessalonian|proverb)(?=\s+(?:chapter\s+)?(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)\b))"
 );
 static ORDINAL_PREFIX_RE: LazyLock<Pattern> = pattern!(
     r"(?:\b(first|second|third|1st|2nd|3rd)\s+(?=(?:samuel|kings?|chronicles|corinthians|thessalonians|timothy|peter|john)\b))"
@@ -331,10 +336,18 @@ static ROMAN_PREFIX_RE: LazyLock<Pattern> = pattern!(
 static DASH: LazyLock<Pattern> = pattern!(r"[–—]");
 static NUMBER_CUE: LazyLock<Pattern> = pattern!(r"(?:\b(chapter|verses?)\s+number\s+)");
 static ACTS: LazyLock<Pattern> = pattern!(r"(?:\bacts\s+of\s+the\s+apostles?\b)");
+/// "Verse 17 of Act seven".
+static SINGULAR_ACTS: LazyLock<Pattern> = pattern!(
+    r"(?:\bof\s+act(?=\s+(?:chapter\s+)?(?:\d|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)))"
+);
 static MIXED_DIGIT_FIRST: LazyLock<Pattern> =
     pattern!(r"(?:\b([2-9])(one|two|three|four|five|six|seven|eight|nine)\b)");
 static MIXED_WORD_FIRST: LazyLock<Pattern> =
     pattern!(r"(?:\b(twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)([1-9])\b)");
+// Only join dictated digits when the following verse cue disambiguates them.
+static PSALM_DIGITS: LazyLock<Pattern> = pattern!(
+    r"(?:\b(psalms?\s+(?:chapter\s+)?)1\s+(zero|oh|[0-5])\s+(zero|oh|[0-9])(?=[,.]?\s+verses?\s+\d))"
+);
 static PSALM_HUNDREDS: LazyLock<Pattern> = pattern!(
     r"(?:\b(psalms?)\s+one(?:\s+hundred(?:\s+and)?)?\s+(?:(ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen)|(twenty|thirty|forty|fifty)(?:(?:-|\s)(one|two|three|four|five|six|seven|eight|nine))?)\b)"
 );
@@ -344,10 +357,82 @@ static COMPOUND: LazyLock<Pattern> = pattern!(
 static HUNDREDS: LazyLock<Pattern> = pattern!(r"(?:\b([1-9])\s+hundred(?:\s+and)?\s+(\d{1,2})\b)");
 static ROUND_HUNDREDS: LazyLock<Pattern> = pattern!(r"(?:\b([1-9])\s+hundred\b)");
 static ORDINAL_VERSE: LazyLock<Pattern> = pattern!(r"(?:\bthe\s+(\d+)(?:st|nd|rd|th)\s+verse\b)");
-static SINGLE_CHAPTER: LazyLock<Pattern> =
-    pattern!(r"(?:\b(jude|obadiah|philemon|2 john|3 john)\s+(?=verses?\s+\d+))");
+/// "Philemon 6" is verse 6; "Jude 1 verse 24" already names the chapter.
+static SINGLE_CHAPTER: LazyLock<Pattern> = pattern!(
+    r"(?:\b(jude|obadiah|philemon|2 john|3 john)\s+(?=verses?\s+\d+|\d+\b(?!\s*:|\s+(?:verses?\s+)?\d)))"
+);
+/// "Number 6:24" heard for Numbers; a bare "number 5" stays speech.
+/// Speech-to-text spellings of book names, only before a number.
+static MISSPELLED_BOOK: LazyLock<Pattern> = pattern!(
+    r"(?:\b(mathew|matthews|ecclesiastics|ecclesiastic|duteronomy|deutronomy|deuteronomi|leviticus|levitikus|revalation|revelations?)(?=\s+(?:chapter\s+)?\d))"
+);
+/// "Saint John", "St. Matthew": the gospel, when a chapter or verse follows.
+static SAINT: LazyLock<Pattern> = pattern!(
+    r"(?:\b(?:saint|st\.?)\s+(?=(?:matthew|mark|luke|john)\s+(?:chapter\s+)?(?:\d|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)))"
+);
+static SINGULAR_NUMBERS: LazyLock<Pattern> = pattern!(r"(?:\bnumber(?=\s+\d+\s*:\s*\d))");
+/// "Chapter 5 of Matthew, verse 3": only with a verse after it.
+static CHAPTER_OF_BOOK: LazyLock<Pattern> = pattern!(
+    r"(?:\bchapter\s+([a-z0-9]+)\s+(?:of|in)\s+(?:the\s+(?:book|gospel)\s+(?:of\s+)?)?((?:[1-3]\s+)?[a-z]+(?:\s+of\s+solomon)?)(?=[,\s]+verses?\b))"
+);
+/// "Chapter 12, the first verse": an ordinal verse right after its chapter.
+static CHAPTER_ORDINAL_VERSE: LazyLock<Pattern> = pattern!(
+    r"(?:(\bchapter\s+[a-z0-9]+[,\s]+)(?:the\s+)?(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|thirteenth|fourteenth|fifteenth|sixteenth|seventeenth|eighteenth|nineteenth|twentieth)\s+verse\b)"
+);
 static CORRECTION: LazyLock<Pattern> = pattern!(
-    r"(?:(\bverse\s+|:\s*)\d+\s*[,.;-]?\s*(?:sorry|i mean|rather|make that)\s*[,.;-]?\s*(?:verse\s+)?(\d+))"
+    r"(?:(\bverse\s+|:\s*|\b\d+\s*,?\s+)\d+\s*[,.;-]?\s*(?:(?:oh|no|i'm)(?:,|\s)+)*(?:sorry|i mean|i meant|correction|rather|make that)\s*[,.;-]?\s*(?:verse\s+)?(\d+)\b(?!\s*:|\s*,?\s+(?:verse\s+)?\d))"
+);
+// "John 3:16, sorry, 4:12": the chapter was wrong too.
+static CORRECTED_CHAPTER: LazyLock<Pattern> = pattern!(
+    r"(?:\b\d+(?:\s*:\s*|\s*,?\s+(?:verse\s+)?)\d+\s*[,.;-]?\s*(?:(?:oh|no|i'm)(?:,|\s)+)*(?:sorry|i mean|i meant|correction|rather|make that)\s*[,.;-]?\s*(?:chapter\s+)?(\d+)(?:\s*:\s*|\s*,?\s+(?:verse\s+)?)(\d+)\b)"
+);
+static CORRECTION_MARK: LazyLock<Pattern> = pattern!(
+    r"(?:(?:[,.;]|\s)*\b(?:(?:oh|no|i'm)(?:,|\s)+)*(?:sorry|i mean|i meant|correction|rather|make that|scratch that)\b(?:[,.;]|\s)*(?:(?:it's|it\s+is|that's|in|to|go\s+to)\s+)?)"
+);
+// Ordinals count only where a book and chapter follow, so "the second verse"
+// of a song stays narration.
+static SPOKEN_ORDINAL_CHAPTER: LazyLock<Pattern> = pattern!(
+    r"(?:\b(?:the\s+)?(?:(twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:-|\s))?(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|thirteenth|fourteenth|fifteenth|sixteenth|seventeenth|eighteenth|nineteenth|twentieth|thirtieth|fortieth|fiftieth|sixtieth|seventieth|eightieth|ninetieth|\d+(?:st|nd|rd|th))\s+chapter\s+(?:of|in)\s+(?:the\s+(?:book|gospel|epistle|letter)\s+of\s+)?((?:[1-3]\s+)?[a-z]+(?:\s+of\s+solomon)?)\b)"
+);
+static SPOKEN_ORDINAL_VERSE: LazyLock<Pattern> = pattern!(
+    r"(?:\b(?:the\s+)?(?:(twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:-|\s))?(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|thirteenth|fourteenth|fifteenth|sixteenth|seventeenth|eighteenth|nineteenth|twentieth|thirtieth|fortieth|fiftieth|sixtieth|seventieth|eightieth|ninetieth)\s+verse(?=\s+(?:of|in|from)\s+(?:the\s+book\s+of\s+)?(?:[1-3]\s+)?[a-z]+(?:\s+of\s+solomon)?\s+(?:chapter\s+)?(?:\d|one\b|two\b|three\b|four\b|five\b|six\b|seven\b|eight\b|nine\b|ten\b|eleven\b|twelve\b|thirteen\b|fourteen\b|fifteen\b|sixteen\b|seventeen\b|eighteen\b|nineteen\b|twenty\b|thirty\b|forty\b|fifty\b|sixty\b|seventy\b|eighty\b|ninety\b)))"
+);
+const ORDINALS: &[(&str, u32)] = &[
+    ("first", 1),
+    ("second", 2),
+    ("third", 3),
+    ("fourth", 4),
+    ("fifth", 5),
+    ("sixth", 6),
+    ("seventh", 7),
+    ("eighth", 8),
+    ("ninth", 9),
+    ("tenth", 10),
+    ("eleventh", 11),
+    ("twelfth", 12),
+    ("thirteenth", 13),
+    ("fourteenth", 14),
+    ("fifteenth", 15),
+    ("sixteenth", 16),
+    ("seventeenth", 17),
+    ("eighteenth", 18),
+    ("nineteenth", 19),
+    ("twentieth", 20),
+    ("thirtieth", 30),
+    ("fortieth", 40),
+    ("fiftieth", 50),
+    ("sixtieth", 60),
+    ("seventieth", 70),
+    ("eightieth", 80),
+    ("ninetieth", 90),
+];
+// "The second epistle of Paul to Timothy".
+static EPISTLE: LazyLock<Pattern> = pattern!(
+    r"(?:\b(?:the\s+)?(?:(first|second|third|1st|2nd|3rd)\s+)?(?:epistle|letter|book)\s+(?:of\s+(?:(?:the\s+)?apostle\s+|saint\s+|st\.?\s+)*paul\s+(?:the\s+apostle\s+)?)?(to|of)\s+(?:the\s+)?(samuel|kings|chronicles|romans|corinthians|galatians|ephesians|philippians|colossians|thessalonians|timothy|titus|philemon|hebrews|peter|john)\b)"
+);
+// "Twenty-eight down to thirty".
+static RANGE_WORDS: LazyLock<Pattern> = pattern!(
+    r"(?:\b(\d+)\s*,?\s+(?:(?:all\s+the\s+way|right)\s+(?:down\s+)?|down\s+)(?:to|through)\s+(?:verses?\s+)?(?=\d))"
 );
 static VERSE_CUE: LazyLock<Pattern> = pattern!(r"(?:\bverses?\s+)");
 static VERSE_LIST: LazyLock<Pattern> =
@@ -396,6 +481,7 @@ pub(crate) fn normalize(text: &str) -> String {
         };
     }
     replace!(DASH, "-");
+    replace!(YEAR_MARK, "");
     replace!(FILLER_WORD_RE, "");
     replace!(POSSESSIVE_BEFORE_NUMBER_RE, "");
     replace!(PHILIPPIANS_MISSPELLING_RE, "philippians");
@@ -403,17 +489,62 @@ pub(crate) fn normalize(text: &str) -> String {
     replace!(PSALMS_MISSPELLING_RE, "psalms");
     replace!(PHILIPPINES_RE, "philippians");
     replace!(SINGULAR_BOOK_RE, "${1}s");
+    replace!(SINGULAR_NUMBERS, "numbers");
+    replace!(SAINT, "");
+    replace!(MISSPELLED_BOOK, |c: &Captures<'_, str>| match &c[1] {
+        "mathew" | "matthews" => "matthew",
+        "ecclesiastics" | "ecclesiastic" => "ecclesiastes",
+        "duteronomy" | "deutronomy" | "deuteronomi" => "deuteronomy",
+        "leviticus" | "levitikus" => "leviticus",
+        _ => "revelation",
+    });
     replace!(ORDINAL_PREFIX_RE, |c: &Captures<'_, str>| match &c[1] {
         "first" | "1st" => "1 ",
         "second" | "2nd" => "2 ",
         _ => "3 ",
     });
+    replace!(EPISTLE, |c: &Captures<'_, str>| match c.get(1) {
+        Some(n) => {
+            let number = match n.as_str() {
+                "first" | "1st" => 1,
+                "second" | "2nd" => 2,
+                _ => 3,
+            };
+            format!("{number} {}", &c[3])
+        }
+        None if &c[2] == "to" => c[3].to_owned(),
+        None => c[0].to_owned(),
+    });
+    replace!(SPOKEN_ORDINAL_CHAPTER, |c: &Captures<'_, str>| {
+        match canonical_book(&c[3]) {
+            Some(_) => format!("{} chapter {}", &c[3], ordinal(c)),
+            None => c[0].to_owned(),
+        }
+    });
+    replace!(CHAPTER_OF_BOOK, |c: &Captures<'_, str>| {
+        match canonical_book(&c[2]) {
+            Some(_) => format!("{} chapter {}", &c[2], &c[1]),
+            None => c[0].to_owned(),
+        }
+    });
+    replace!(CHAPTER_ORDINAL_VERSE, |c: &Captures<'_, str>| {
+        let n = ORDINALS
+            .iter()
+            .find_map(|&(name, value)| (name == &c[2]).then_some(value))
+            .expect("matched ordinal");
+        format!("{}verse {n}", &c[1])
+    });
+    replace!(SPOKEN_ORDINAL_VERSE, |c: &Captures<'_, str>| format!(
+        "verse {}",
+        ordinal(c)
+    ));
     replace!(ROMAN_PREFIX_RE, |c: &Captures<'_, str>| format!(
         "{} ",
         c[1].len()
     ));
     replace!(NUMBER_CUE, "${1} ");
     replace!(ACTS, "acts");
+    replace!(SINGULAR_ACTS, "of acts");
     replace!(MIXED_DIGIT_FIRST, |c: &Captures<'_, str>| {
         (digits(&c[1]) * 10 + number_word(&c[2])).to_string()
     });
@@ -443,6 +574,17 @@ pub(crate) fn normalize(text: &str) -> String {
         &c[0]
     )
     .to_string());
+    if text.contains("psalm") {
+        replace!(PSALM_DIGITS, |c: &Captures<'_, str>| {
+            let digit = |s: &str| s.parse::<u32>().unwrap_or(0);
+            let chapter = 100 + digit(&c[2]) * 10 + digit(&c[3]);
+            if valid("Psalms", chapter, 1) {
+                format!("{}{chapter}", &c[1])
+            } else {
+                c[0].to_owned()
+            }
+        });
+    }
     replace!(HUNDREDS, |c: &Captures<'_, str>| {
         (digits(&c[1]) * 100 + digits(&c[2])).to_string()
     });
@@ -455,8 +597,57 @@ pub(crate) fn normalize(text: &str) -> String {
     replace!(VERSE_LEAD_IN_RE, " ");
     replace!(VERSE_OF_BOOK_RE, "${2} ${3} verse ${1}");
     replace!(SINGLE_CHAPTER, "${1} 1 ");
+    replace!(RANGE_WORDS, "${1} to ");
+    replace!(CORRECTED_CHAPTER, "${1}:${2}");
     replace!(CORRECTION, "${1}${2}");
+    replace!(TWO_FOR_TO, |c: &Captures<'_, str>| {
+        let to = if digits(&c[2]) < digits(&c[3]) {
+            "to"
+        } else {
+            "2"
+        };
+        format!("{}{} {to} ", &c[1], &c[2])
+    });
+    drop_corrected(text)
+}
+
+/// The number an ordinal pattern matched: tens word (group 1) and ordinal (2).
+fn ordinal(c: &Captures<'_, str>) -> u32 {
+    let word = &c[2];
+    let unit = ORDINALS
+        .iter()
+        .find_map(|&(name, value)| (name == word).then_some(value))
+        .or_else(|| word.trim_end_matches(char::is_alphabetic).parse().ok())
+        .expect("matched ordinal");
+    c.get(1).map_or(0, |tens| number_word(tens.as_str())) + unit
+}
+
+/// "John 3:16, sorry, Luke 4:18" asks for Luke only: a whole citation after
+/// the correction replaces the one before it.
+fn drop_corrected(mut text: String) -> String {
+    let mut from = 0;
+    while let Ok(Some(mark)) = CORRECTION_MARK.on(&text).find_from_pos(&text, from) {
+        let (start, end) = (mark.start(), mark.end());
+        from = end;
+        let replaced = match_normalized(&text[end..], false)
+            .first()
+            .is_some_and(|next| text[end..].starts_with(&next.source_text));
+        if replaced
+            && let Some(last) = match_normalized(&text[..start], false).pop()
+            && let Some(at) = text[..start].rfind(&last.source_text)
+        {
+            text.replace_range(at..end, "");
+            from = at;
+        }
+    }
     text
+}
+
+/// What follows when an utterance opens with a correction ("sorry, 17").
+pub(crate) fn opening_correction(text: &str) -> Option<&str> {
+    let mark = CORRECTION_MARK.find(text).ok()??;
+    let rest = text[mark.end()..].trim_matches(is_whitespace);
+    (mark.start() == 0 && !rest.is_empty()).then_some(rest)
 }
 
 pub fn has_corrupted_scripture_citation(text: &str) -> bool {
@@ -618,4 +809,33 @@ pub(crate) fn bare_book(text: &str) -> Option<&'static str> {
         .try_replacen(text.trim_end_matches(['.', ',', '!', '?', ';', ':']), 1, "")
         .ok()?;
     canonical_book(&stripped)
+}
+
+/// Resolve speech selected by an operator without changing the live detector.
+pub fn review_query(text: &str, current: Option<&str>) -> String {
+    let spoken = normalize(text);
+    let direct = match_normalized(&spoken, true);
+    let context = if direct.is_empty() && !named_citation(&spoken) {
+        current
+            .and_then(|r| r.rsplit_once(':'))
+            .and_then(|(chapter, _)| {
+                let (_, verse) = spoken.split_once("verse ")?;
+                match_normalized(
+                    &format!(
+                        "{} verse {}",
+                        chapter.to_lowercase(),
+                        verse.trim_start_matches("number ")
+                    ),
+                    true,
+                )
+                .pop()
+            })
+    } else {
+        None
+    };
+    if let Some(r) = direct.last().or(context.as_ref()) {
+        let end = r.verse_end.map(|n| format!("-{n}")).unwrap_or_default();
+        return format!("{} {}:{}{}", r.book, r.chapter, r.verse_start, end);
+    }
+    text.to_owned()
 }

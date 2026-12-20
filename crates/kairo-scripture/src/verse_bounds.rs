@@ -26,7 +26,7 @@ pub fn is_valid_scripture_reference(
 }
 
 /// `VERSE_COUNTS[book]?.[chapter - 1]`.
-fn chapter_limit(book: &str, chapter: f64) -> Option<u32> {
+pub(crate) fn chapter_limit(book: &str, chapter: f64) -> Option<u32> {
     let index = chapter - 1.0;
     if !is_integer(index) || index < 0.0 {
         return None;
@@ -40,7 +40,7 @@ fn is_integer(n: f64) -> bool {
 }
 
 #[rustfmt::skip]
-const VERSE_COUNTS: &[(&str, &[u32])] = &[
+pub(super) const VERSE_COUNTS: &[(&str, &[u32])] = &[
     ("Genesis", &[31, 25, 24, 26, 32, 22, 24, 22, 29, 32, 32, 20, 18, 24, 21, 16, 27, 33, 38, 18, 34, 24, 20, 67, 34, 35, 46, 22, 35, 43, 55, 32, 20, 31, 29, 43, 36, 30, 23, 23, 57, 38, 34, 34, 28, 34, 31, 22, 33, 26]),
     ("Exodus", &[22, 25, 22, 31, 23, 30, 25, 32, 35, 29, 10, 51, 22, 31, 27, 36, 16, 27, 25, 26, 36, 31, 33, 18, 40, 37, 21, 43, 46, 38, 18, 35, 23, 35, 35, 38, 29, 31, 43, 38]),
     ("Leviticus", &[17, 16, 17, 35, 19, 30, 38, 36, 24, 20, 47, 8, 59, 57, 33, 34, 16, 30, 37, 27, 24, 33, 44, 23, 55, 46, 34]),

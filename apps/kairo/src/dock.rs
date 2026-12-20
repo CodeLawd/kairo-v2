@@ -27,3 +27,22 @@ pub fn set_icon(png: &'static [u8]) {
 
 #[cfg(not(target_os = "macos"))]
 pub fn set_icon(_png: &'static [u8]) {}
+
+/// About Kairo: AppKit's standard panel, which reads the name, version and
+/// icon from the bundle's Info.plist.
+#[cfg(target_os = "macos")]
+pub fn show_about() {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::NSApplication;
+
+    // Menu actions arrive on the main thread.
+    let Some(mtm) = MainThreadMarker::new() else {
+        tracing::warn!("[About] not on the main thread; panel not shown");
+        return;
+    };
+    let app = NSApplication::sharedApplication(mtm);
+    app.orderFrontStandardAboutPanel(None);
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn show_about() {}

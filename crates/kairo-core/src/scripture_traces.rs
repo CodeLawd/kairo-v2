@@ -86,6 +86,26 @@ impl ScriptureTraces {
         }
     }
 
+    /// The verse's frame left the engine: speech to screen is known.
+    pub fn frame_shown(&self, correlation_id: Option<&str>) {
+        self.mark(
+            correlation_id,
+            ScriptureTraceStage::PresenterStateConfirmedAt,
+        );
+        let Some(id) = correlation_id else { return };
+        let store = self.store();
+        let Some(trace) = store.get(id) else { return };
+        let metrics = derive_metrics(trace);
+        // The countdown is the operator's choice, so it is told apart.
+        tracing::info!(
+            target: "scripture",
+            event = "scripture.frame",
+            correlation_id = %id,
+            speech_to_frame_ms = ?metrics.total_ms,
+            countdown_ms = ?metrics.countdown_ms,
+        );
+    }
+
     /// Ends a trace and logs its totals.
     pub fn complete(&self, correlation_id: Option<&str>, input: CompleteInput) {
         let Some(id) = correlation_id else { return };

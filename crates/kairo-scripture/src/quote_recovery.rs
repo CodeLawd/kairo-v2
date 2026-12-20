@@ -14,6 +14,7 @@ use regex::Regex;
 use crate::{service::QuoteCandidate, verse_bounds::is_valid_scripture_reference};
 
 /// One verse's wording, tokenized once for repeated matching.
+#[derive(Clone)]
 pub struct ChapterVerseTokens {
     verse: u32,
     tokens: Vec<String>,

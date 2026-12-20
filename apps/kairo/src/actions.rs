@@ -405,6 +405,18 @@ impl Actions {
                         serde_json::json!(automation.auto_present_passages),
                     ),
                     ("followAlong", serde_json::json!(automation.follow_along)),
+                    (
+                        "followWordsLeft",
+                        serde_json::json!(automation.follow_words_left.max(0.0)),
+                    ),
+                    (
+                        "contextSpeech",
+                        serde_json::json!(automation.context_speech),
+                    ),
+                    (
+                        "contextRequests",
+                        serde_json::json!(automation.context_requests),
+                    ),
                     ("autoClear", serde_json::json!(automation.auto_clear)),
                     (
                         "autoClearDelaySec",

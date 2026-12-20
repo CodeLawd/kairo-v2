@@ -178,6 +178,28 @@ impl BoothBackend for ServicesBooth {
                 }));
             }};
         }
+        let mut reading = self.services.orchestrator.subscribe_reading();
+        let reading_sink = sink.clone();
+        tasks.push(runtime.spawn(async move {
+            loop {
+                let offer = reading.borrow_and_update().clone();
+                reading_sink(BoothFeed::Reading(offer));
+                if reading.changed().await.is_err() {
+                    break;
+                }
+            }
+        }));
+        let mut lookup = self.services.orchestrator.subscribe_lookup();
+        let lookup_sink = sink.clone();
+        tasks.push(runtime.spawn(async move {
+            loop {
+                let label = lookup.borrow_and_update().as_ref().map(|p| p.label.clone());
+                lookup_sink(BoothFeed::LookingUp(label));
+                if lookup.changed().await.is_err() {
+                    break;
+                }
+            }
+        }));
         stream!(TranscriptResult, |v: &TranscriptResult| Some(
             BoothFeed::Transcript(v.clone())
         ));
@@ -301,6 +323,10 @@ async fn run(
     let program = &services.program;
     let done = Ok(BoothAnswer::Done);
     match call {
+        BoothCall::ChooseReading { passage, follow } => {
+            services.orchestrator.choose_reading(&passage, follow).await;
+            done
+        }
         BoothCall::Approve(id) => {
             services.orchestrator.approve_suggestion(&id).await;
             done
@@ -325,6 +351,24 @@ async fn run(
                 .present_scripture_directly(suggestion)
                 .await;
             done
+        }
+        BoothCall::ReviewSearch {
+            query,
+            translation,
+            current,
+            editing,
+        } => {
+            let q = if editing {
+                query
+            } else {
+                kairo_scripture::citation::review_query(&query, current.as_deref())
+            };
+            services
+                .scripture
+                .search(&q, Some(&translation))
+                .await
+                .map(BoothAnswer::Results)
+                .map_err(|e| e.to_string())
         }
         BoothCall::Search { query, translation } => services
             .scripture
@@ -376,6 +420,9 @@ async fn run(
                 ),
                 auto_present_passages: settings.scripture.auto_present_passages,
                 follow_along: settings.scripture.follow_along,
+                follow_words_left: settings.scripture.follow_words_left,
+                context_speech: settings.scripture.context_speech,
+                context_requests: settings.scripture.context_requests,
                 auto_clear: settings.scripture.auto_clear,
                 auto_clear_delay_sec: settings.scripture.auto_clear_delay_sec,
             };
@@ -625,7 +672,10 @@ pub fn install(
                     cx,
                 );
             }
-            BoothEvent::FocusSearch | BoothEvent::Alert(_) => {}
+            BoothEvent::FocusReview
+            | BoothEvent::EditReview(_)
+            | BoothEvent::FocusSearch
+            | BoothEvent::Alert(_) => {}
         });
     })
     .detach();

@@ -1196,3 +1196,88 @@ fn bundled_bible_differential_and_p95() {
         );
     }
 }
+
+/// Plan 012's discovery cases, on the Bible Kairo ships. Wording finds its
+/// verse; a story told in other words finds nothing, so nothing is shown.
+#[tokio::test(flavor = "multi_thread")]
+async fn wording_is_found_and_a_retold_story_is_not() {
+    let bundled = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../resources/bible.db");
+    let dir = TempDir::new().unwrap();
+    std::fs::copy(&bundled, dir.path().join("bible.db")).unwrap();
+    let client = QuoteWorkerClient::new(dir.path().join("bible.db"));
+    let mut times = Vec::new();
+    let mut find = async |text: &str| {
+        let started = std::time::Instant::now();
+        let QuoteSearchOutcome::Found(found) = client.search(text, false).await.unwrap() else {
+            panic!("superseded");
+        };
+        times.push(started.elapsed());
+        found
+            .iter()
+            .map(|m| {
+                let c = &m.candidate;
+                format!("{} {}:{}", c.book, c.chapter, c.verse)
+            })
+            .collect::<Vec<_>>()
+    };
+    let found = find("Master, carest thou not that we perish?").await;
+    assert_eq!(
+        found.first().map(String::as_str),
+        Some("Mark 4:38"),
+        "{found:?}"
+    );
+    for story in [
+        "Jesus was asleep in the boat",
+        "my uncle had a boat and it nearly sank on the river",
+        "God is good all the time and all the time God is good",
+        "praise the Lord somebody shout hallelujah",
+        "we thank God for his mercy and his grace upon this church",
+    ] {
+        let found = find(story).await;
+        assert!(found.is_empty(), "{story}: {found:?}");
+    }
+    eprintln!("quote search: {times:?}");
+}
+
+/// Is preloading a chapter worth it? (plan 012, step 5)
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "a measurement, not a check"]
+async fn measures_verse_and_chapter_lookups_on_the_bundled_bible() {
+    let bundled = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../resources/bible.db");
+    let dir = TempDir::new().unwrap();
+    std::fs::copy(&bundled, dir.path().join("bible.db")).unwrap();
+    let db = BibleDb::open(&dir.path().join("bible.db")).await.unwrap();
+    let service = common::service_with_db(db);
+    let chapters: Vec<(&str, u32)> = (1..=16)
+        .map(|c| ("Romans", c))
+        .chain((1..=21).map(|c| ("John", c)))
+        .chain((1..=50).map(|c| ("Genesis", c)))
+        .chain((1..=66).map(|c| ("Isaiah", c)))
+        .collect();
+    for (what, verse) in [
+        ("first verse lookup", ":1"),
+        ("same again", ":1"),
+        ("whole chapter", ""),
+    ] {
+        let mut times = Vec::new();
+        for (book, chapter) in &chapters {
+            let query = format!("{book} {chapter}{verse}");
+            let started = std::time::Instant::now();
+            assert!(
+                !service
+                    .search(&query, Some("KJV"))
+                    .await
+                    .unwrap()
+                    .is_empty()
+            );
+            times.push(started.elapsed());
+        }
+        times.sort();
+        eprintln!(
+            "{what}: p50 {:?} p95 {:?} max {:?}",
+            times[times.len() / 2],
+            times[times.len() * 95 / 100],
+            times[times.len() - 1]
+        );
+    }
+}

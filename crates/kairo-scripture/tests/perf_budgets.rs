@@ -225,3 +225,35 @@ fn detector_fast_path_p99_is_within_budget() {
     );
     assert!(p99 < budget(2.0), "detector p99 {p99:?} over budget");
 }
+
+#[test]
+fn detector_book_recovery_stays_within_the_live_budget() {
+    let mut detector = LiveCitationDetector::default();
+    let mut samples = Vec::new();
+    for (i, text) in [
+        "Romanz chapter eight verse twenty eight",
+        "Efesians 2:8-9",
+        "Second Korinthians chapter five verse seventeen",
+        "Romanz 8 28. Rumans 8 28.",
+    ]
+    .into_iter()
+    .cycle()
+    .take(400)
+    .enumerate()
+    {
+        let start = Instant::now();
+        let found = detector.process(TranscriptEvent {
+            at_ms: i as u64 * 100,
+            kind: TranscriptKind::Final,
+            text,
+            audio_epoch: Some(1),
+        });
+        samples.push(start.elapsed());
+        assert_eq!(found.len(), 1);
+        assert!(!found[0].displays());
+    }
+    samples.sort_unstable();
+    let p99 = at(&samples, 0.99);
+    eprintln!("book recovery p50 {:?} p99 {p99:?}", at(&samples, 0.5));
+    assert!(p99 < budget(2.0), "book recovery p99 {p99:?} over budget");
+}

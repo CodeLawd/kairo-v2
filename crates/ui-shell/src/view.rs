@@ -41,6 +41,11 @@ impl Render for Shell {
                 input.set_placeholder(crate::shell::placeholder(FeedbackKind::Idea), window, cx);
             });
         }
+        // Menu commands follow keyboard focus; with nothing focused they stop
+        // at the window's root, above this view, and File → Import does nothing.
+        if window.focused(cx).is_none() {
+            self.focus.focus(window, cx);
+        }
         let k = *cx.kairo();
         let launching = !self.launch.ready();
         let (opacity, fading) = if launching {
@@ -126,7 +131,14 @@ impl Render for Shell {
                 cx.listener(|this, _: &ActualSize, _, cx| this.set_scale(Default::default(), cx)),
             )
             .on_action(cx.listener(|this, _: &WhatsNew, _, cx| this.open_whats_new(cx)))
-            .on_action(cx.listener(|this, _: &About, _, cx| this.open_whats_new(cx)))
+            .on_action(cx.listener(|this, _: &About, _, cx| {
+                // macOS has a standard About panel; elsewhere What's New stands in.
+                if cfg!(target_os = "macos") {
+                    cx.emit(ShellRequest::ShowAbout)
+                } else {
+                    this.open_whats_new(cx)
+                }
+            }))
             .on_action(
                 cx.listener(|_, _: &CheckForUpdates, _, cx| cx.emit(ShellRequest::CheckForUpdates)),
             )

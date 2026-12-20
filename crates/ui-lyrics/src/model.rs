@@ -612,6 +612,8 @@ impl Lyrics {
         };
         if self.viewing_setlist.as_ref() != Some(&id) {
             self.slide_query.clear();
+            // A filter typed for the library would hide the playlist's songs.
+            self.set_query(String::new(), cx);
         }
         self.viewing_setlist = Some(id);
         self.picks.clear();
@@ -1742,15 +1744,13 @@ impl Lyrics {
         let Some(song) = self.selected_song() else {
             return;
         };
-        // A range takes only the slides on show, never ones a search hides.
-        let order: Vec<usize> =
-            crate::grid::found(crate::grid::song_grid(song, &self.gloss), &self.slide_query)
-                .into_iter()
-                .filter_map(|item| match item {
-                    crate::grid::GridItem::Card(card) => Some(card.index),
-                    _ => None,
-                })
-                .collect();
+        let order: Vec<usize> = crate::grid::song_grid(song, &self.gloss)
+            .into_iter()
+            .filter_map(|item| match item {
+                crate::grid::GridItem::Card(card) => Some(card.index),
+                _ => None,
+            })
+            .collect();
         self.slide_picks.pick(index, gesture, &order);
         cx.notify();
     }

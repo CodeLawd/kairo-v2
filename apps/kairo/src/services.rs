@@ -1111,12 +1111,12 @@ async fn compose(state: &StartupState) -> Result<Arc<ApplicationServices>, Strin
         move |value| {
             let value = value.clone();
             let records = records.clone();
-            let topics = topics.clone();
+            // Paint in publication order, independently of service history I/O.
+            topics.emit(value.clone());
             tokio::spawn(async move {
-                if let Err(error) = records.scripture(value.clone()).await {
+                if let Err(error) = records.scripture(value).await {
                     tracing::warn!(%error, "[Records] scripture event failed");
                 }
-                topics.emit(value);
             });
         }
     }));
@@ -1695,7 +1695,7 @@ impl ApplicationServices {
             match request {
                 Bootstrap { generation } => services.bootstrap(generation).await,
                 // The UI side handles these (`open_operator_window`).
-                SignOut | ShowTips => {}
+                SignOut | ShowTips | ShowAbout => {}
                 WindowFocused => {
                     services
                         .core

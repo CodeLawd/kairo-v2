@@ -312,7 +312,7 @@ fn open(
                 if !cx.default_global::<Windows>().0.contains_key(&id) {
                     return false;
                 }
-                if let Ok(url) = watched.read(cx).url() {
+                if let Some(url) = platform::url(watched.read(cx).raw()) {
                     *poll.url.lock().unwrap_or_else(|e| e.into_inner()) = url;
                 }
                 true

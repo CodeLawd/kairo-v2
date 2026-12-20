@@ -13,11 +13,16 @@ use tokio::{sync::watch, time::Instant};
 
 use crate::{
     citation::{ExplicitCitation, canonical_book},
-    live_detector::UnresolvedTranscript,
+    live_detector::{SpeechAction, UnresolvedTranscript},
     verse_bounds::is_valid_scripture_reference,
 };
 
 const SYSTEM_PROMPT: &str = include_str!("detector_prompt.txt");
+/// Version 2: speech with the readings it may refer to, answered with an
+/// intent. Version 1 stays for services without `context_requests`.
+const CONTEXT_PROMPT: &str = include_str!("detector_prompt_v2.txt");
+/// More than this from one excerpt is a list, not a request.
+const MAX_REFERENCES: usize = 3;
 const MAX_RETRIES: u32 = 3;
 const SDK_RETRIES: u32 = 2;
 
@@ -66,13 +71,48 @@ impl Default for ModelConfig {
     }
 }
 
+/// What the service is in, for speech that leans on it. References only: no
+/// verse text, notes or earlier speech.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelContext {
+    /// The passage being read.
+    pub active: Option<String>,
+    /// Earlier readings, newest first.
+    pub recent: Vec<String>,
+    /// What the preacher held, put off or began naming.
+    pub pending: Option<String>,
+    /// Verses whose words the speech resembles.
+    pub candidates: Vec<String>,
+}
+
+/// Version 1: the speech alone.
 pub fn model_request(config: &ModelConfig, text: &str) -> ManagedRequest {
+    let user =
+        format!("Detect Bible scripture references in this sermon transcript excerpt:\n\n{text}");
+    managed_request(config, SYSTEM_PROMPT, user, false)
+}
+
+/// Version 2: the speech as data, next to its context.
+pub fn context_request(
+    config: &ModelConfig,
+    speech: &str,
+    context: &ModelContext,
+) -> ManagedRequest {
+    let user = json!({ "speech": speech, "context": context }).to_string();
+    managed_request(config, CONTEXT_PROMPT, user, true)
+}
+
+fn managed_request(
+    config: &ModelConfig,
+    system: &str,
+    user: String,
+    object: bool,
+) -> ManagedRequest {
     let model = config
         .model
         .as_deref()
         .unwrap_or(config.provider.default_model());
-    let user =
-        format!("Detect Bible scripture references in this sermon transcript excerpt:\n\n{text}");
     let message = json!({"role": "user", "content": user});
     let (provider, path, body) = match config.provider {
         ModelProvider::Anthropic => (
@@ -80,7 +120,7 @@ pub fn model_request(config: &ModelConfig, text: &str) -> ManagedRequest {
             "/v1/messages",
             json!({
                 "model": model, "max_tokens": config.max_tokens, "temperature": 0,
-                "system": SYSTEM_PROMPT, "messages": [message],
+                "system": system, "messages": [message],
             }),
         ),
         ModelProvider::Deepseek => (
@@ -88,11 +128,17 @@ pub fn model_request(config: &ModelConfig, text: &str) -> ManagedRequest {
             "/chat/completions",
             // Thinking is on by default and costs seconds per call (and
             // ignores `temperature`); spotting a reference does not need it.
-            json!({
-                "model": model, "max_tokens": config.max_tokens, "temperature": 0,
-                "thinking": {"type": "disabled"},
-                "messages": [{"role": "system", "content": SYSTEM_PROMPT}, message],
-            }),
+            {
+                let mut body = json!({
+                    "model": model, "max_tokens": config.max_tokens, "temperature": 0,
+                    "thinking": {"type": "disabled"},
+                    "messages": [{"role": "system", "content": system}, message],
+                });
+                if object {
+                    body["response_format"] = json!({"type": "json_object"});
+                }
+                body
+            },
         ),
     };
     ManagedRequest {
@@ -142,6 +188,73 @@ pub struct ModelDetection {
     pub reference: ExplicitCitation,
     pub detection_type: DetectionType,
     pub confidence: f64,
+    /// What a version 2 answer says to do with it; `None` from version 1.
+    pub action: Option<SpeechAction>,
+}
+
+/// A version 2 answer, or `None` when the answer as a whole is unusable:
+/// an intent Kairo does not know must not be read as a request to display.
+/// A malformed entry is dropped on its own; it can never default to display.
+fn parse_context_response(raw: &str) -> Option<Vec<ModelDetection>> {
+    // Models sometimes wrap the object in a code fence or a sentence.
+    let clean = raw.trim_matches(is_whitespace);
+    let start = clean.find('{')?;
+    let end = clean.rfind('}')?;
+    let answer: Value = serde_json::from_str(clean.get(start..=end)?).ok()?;
+    if answer["version"].as_f64() != Some(2.) {
+        return None;
+    }
+    let entries = match &answer["references"] {
+        Value::Array(entries) => entries.as_slice(),
+        Value::Null => &[],
+        _ => return None,
+    };
+    if entries.len() > MAX_REFERENCES {
+        return None;
+    }
+    // Left out, it is unknown, so the answer is not certain.
+    let complete = answer["missing"].is_null() && answer.get("missing").is_some();
+    let (action, certain) = match answer["intent"].as_str()? {
+        "show" | "correct" | "resume" => (SpeechAction::Display, true),
+        "hold" => (SpeechAction::Hold, true),
+        "later" => (SpeechAction::Defer, true),
+        "mention" => (SpeechAction::Mention, true),
+        "unclear" => (SpeechAction::Display, false),
+        "none" => return Some(Vec::new()),
+        _ => return None,
+    };
+    let valid = |entry: &&Value| {
+        // The legacy parser accepts unknown kinds as explicit. Never apply
+        // that compatibility fallback to versioned responses.
+        matches!(
+            entry["detectionType"].as_str(),
+            Some("explicit" | "quote" | "paraphrase")
+        ) && entry["confidence"]
+            .as_f64()
+            .is_some_and(|c| (0.3..=1.0).contains(&c))
+            && entry["words"]
+                .as_str()
+                .is_some_and(|w| w.split_whitespace().count() <= 15)
+            && (entry["verseEnd"].is_null() || entry["verseEnd"].as_u64().is_some())
+            && entry["book"].as_str().is_some()
+            && entry["chapter"].as_u64().is_some()
+            && entry["verseStart"].as_u64().is_some()
+    };
+    let entries: Vec<&Value> = entries.iter().filter(valid).collect();
+    let certain = certain && complete && entries.len() == 1;
+    entries
+        .into_iter()
+        .filter_map(|entry| {
+            // A verse that does not exist is dropped; the rest stands.
+            let mut found = parse_entry(entry, "words")?;
+            found.action = Some(action);
+            if !certain && found.detection_type == DetectionType::Explicit {
+                found.detection_type = DetectionType::Partial;
+            }
+            Some(found)
+        })
+        .collect::<Vec<_>>()
+        .into()
 }
 
 fn parse_response(raw: &str) -> Option<Vec<ModelDetection>> {
@@ -155,41 +268,43 @@ fn parse_response(raw: &str) -> Option<Vec<ModelDetection>> {
     Some(
         entries
             .iter()
-            .filter_map(|entry| {
-                let book = entry["book"].as_str()?;
-                let chapter = entry["chapter"].as_f64()?;
-                let verse_start = entry["verseStart"].as_f64()?;
-                let verse_end = match &entry["verseEnd"] {
-                    Value::Null => None,
-                    end => Some(end.as_f64()?),
-                };
-                let confidence = entry["confidence"].as_f64()?.clamp(0.0, 1.0);
-                let detection_type = match entry["detectionType"].as_str()? {
-                    "partial" => DetectionType::Partial,
-                    "quote" => DetectionType::Quote,
-                    "paraphrase" => DetectionType::Paraphrase,
-                    _ => DetectionType::Explicit,
-                };
-                let source_text =
-                    crate::live_detector::utf16_prefix(entry["sourceText"].as_str()?, 150);
-                if !is_valid_scripture_reference(book, chapter, verse_start, verse_end) {
-                    return None;
-                }
-                let book = canonical_book(&book.to_ascii_lowercase())?;
-                Some(ModelDetection {
-                    reference: ExplicitCitation {
-                        book,
-                        chapter,
-                        verse_start,
-                        verse_end,
-                        source_text,
-                    },
-                    detection_type,
-                    confidence,
-                })
-            })
+            .filter_map(|entry| parse_entry(entry, "sourceText"))
             .collect(),
     )
+}
+
+fn parse_entry(entry: &Value, words: &str) -> Option<ModelDetection> {
+    let book = entry["book"].as_str()?;
+    let chapter = entry["chapter"].as_f64()?;
+    let verse_start = entry["verseStart"].as_f64()?;
+    let verse_end = match &entry["verseEnd"] {
+        Value::Null => None,
+        end => Some(end.as_f64()?),
+    };
+    let confidence = entry["confidence"].as_f64()?.clamp(0.0, 1.0);
+    let detection_type = match entry["detectionType"].as_str()? {
+        "partial" => DetectionType::Partial,
+        "quote" => DetectionType::Quote,
+        "paraphrase" => DetectionType::Paraphrase,
+        _ => DetectionType::Explicit,
+    };
+    let source_text = crate::live_detector::utf16_prefix(entry[words].as_str()?, 150);
+    if !is_valid_scripture_reference(book, chapter, verse_start, verse_end) {
+        return None;
+    }
+    let book = canonical_book(&book.to_ascii_lowercase())?;
+    Some(ModelDetection {
+        reference: ExplicitCitation {
+            book,
+            chapter,
+            verse_start,
+            verse_end,
+            source_text,
+        },
+        detection_type,
+        confidence,
+        action: None,
+    })
 }
 
 fn response_text(provider: ModelProvider, value: &Value) -> Result<String, ModelError> {
@@ -360,17 +475,32 @@ impl<T: ManagedDetectorTransport> ManagedModelDetector<T> {
         tokio::select! {
             biased;
             _ = cancel.wait_for(|cancelled| *cancelled) => ModelOutcome::Cancelled,
-            result = self.run_active(&work.transcript.text) => result,
+            result = self.run_active(&work.transcript) => result,
         }
     }
 
-    async fn run_active(&mut self, text: &str) -> ModelOutcome {
+    async fn run_active(&mut self, speech: &UnresolvedTranscript) -> ModelOutcome {
         let start = Instant::now();
         for attempt in 0..=MAX_RETRIES {
-            match self.call_model(text).await {
+            match self.call_model(speech).await {
                 Ok(response) => {
                     self.stats.total_calls += 1;
                     self.stats.latency_sum_ms += start.elapsed().as_millis();
+                    if speech.context.is_some() {
+                        // Asked again it would come too late, so a broken
+                        // answer is only counted.
+                        return match parse_context_response(&response) {
+                            Some(detections) => ModelOutcome::Parsed(detections),
+                            None => {
+                                tracing::warn!(
+                                    answer = crate::live_detector::utf16_prefix(&response, 300),
+                                    "AI detection answer breaks the contract"
+                                );
+                                self.stats.errors += 1;
+                                ModelOutcome::InvalidResponse
+                            }
+                        };
+                    }
                     if let Some(detections) = parse_response(&response) {
                         return ModelOutcome::Parsed(detections);
                     }
@@ -400,8 +530,8 @@ impl<T: ManagedDetectorTransport> ManagedModelDetector<T> {
         unreachable!("last model attempt always returns")
     }
 
-    async fn call_model(&mut self, text: &str) -> Result<String, ModelError> {
-        let result = self.call_provider(text).await;
+    async fn call_model(&mut self, speech: &UnresolvedTranscript) -> Result<String, ModelError> {
+        let result = self.call_provider(speech).await;
         if result.as_ref().is_err_and(|error| {
             error.status == 503
                 && error
@@ -413,18 +543,19 @@ impl<T: ManagedDetectorTransport> ManagedModelDetector<T> {
             self.switched_provider = true;
             self.config.provider = self.config.provider.other();
             self.config.model = None;
-            return self.call_provider(text).await;
+            return self.call_provider(speech).await;
         }
         result
     }
 
-    async fn call_provider(&self, text: &str) -> Result<String, ModelError> {
+    async fn call_provider(&self, speech: &UnresolvedTranscript) -> Result<String, ModelError> {
+        let request = match &speech.context {
+            Some(context) => context_request(&self.config, &speech.text, context),
+            None => model_request(&self.config, &speech.text),
+        };
         tokio::time::timeout(self.config.timeout, async {
             for attempt in 0..=SDK_RETRIES {
-                let response = self
-                    .transport
-                    .request(model_request(&self.config, text))
-                    .await;
+                let response = self.transport.request(request.clone()).await;
                 match response {
                     Ok(value) => return response_text(self.config.provider, &value),
                     Err(error)

@@ -15,10 +15,17 @@ use kairo_domain::documents::DocumentSlide;
 use kairo_domain::overlay::{OverlayBackground, OverlayOutput, OverlayTheme};
 use kairo_domain::overlay_outputs::{follows_program, is_rendered_kind};
 use kairo_engine_proto::{Command, Json, SlideContent};
-use std::sync::RwLock;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::Duration;
+
+/// A slide's frame waits for its text to be drawn and any media to open.
+const FRAME_WAIT: Duration = Duration::from_secs(5);
 
 pub struct EngineSurfaces<E: OutputEngine = EngineHandle> {
-    engine: E,
+    engine: Arc<E>,
+    /// The last slide sent to each output, by command sequence.
+    slides: Mutex<HashMap<String, u64>>,
     routing: RwLock<Routing>,
 }
 
@@ -33,7 +40,8 @@ struct Routing {
 impl<E: OutputEngine> EngineSurfaces<E> {
     pub fn new(engine: E) -> Self {
         Self {
-            engine,
+            engine: Arc::new(engine),
+            slides: Mutex::default(),
             routing: RwLock::new(Routing::default()),
         }
     }
@@ -92,11 +100,33 @@ impl<E: OutputEngine> EngineClient for EngineSurfaces<E> {
         let slide = Self::slide(reference, text, &theme, colored);
         let sent = self.engine.command(Command::ShowSlide {
             output: output_id.clone(),
-            source: output_id,
+            source: output_id.clone(),
             slide,
             instant: false,
         });
+        if sent.accepted {
+            self.slides
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(output_id, sent.seq);
+        }
         Box::pin(async move { sent.accepted })
+    }
+
+    fn slide_frame(&self, output_id: String) -> BoxFuture<'static, bool> {
+        let engine = self.engine.clone();
+        let seq = self
+            .slides
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&output_id)
+            .copied();
+        Box::pin(async move {
+            match seq {
+                Some(seq) => engine.wait_frame(&output_id, seq, FRAME_WAIT).await,
+                None => false,
+            }
+        })
     }
 
     fn shown_text(&self, output_id: &str) -> Option<ShownText> {

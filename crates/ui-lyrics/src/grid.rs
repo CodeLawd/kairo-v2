@@ -71,17 +71,17 @@ pub fn song_grid(song: &LyricsSong, gloss: &str) -> Vec<GridItem> {
     items
 }
 
-/// The cards a search leaves: every typed word is in the slide's words or its
-/// section's name. Each card says its section, as the first may be gone.
-pub fn found(items: Vec<GridItem>, query: &str) -> Vec<GridItem> {
+/// The slides a search finds, in order: every typed word is in the slide's
+/// words or its section's name. Nothing is found for an empty search.
+pub fn found(items: &[GridItem], query: &str) -> Vec<usize> {
     let query = crate::rows::searchable(query);
     if query.is_empty() {
-        return items;
+        return Vec::new();
     }
     items
-        .into_iter()
+        .iter()
         .filter_map(|item| {
-            let GridItem::Card(mut card) = item else {
+            let GridItem::Card(card) = item else {
                 return None;
             };
             let mut words = card.label.clone();
@@ -90,13 +90,62 @@ pub fn found(items: Vec<GridItem>, query: &str) -> Vec<GridItem> {
                 words.push_str(&line.text);
             }
             let words = crate::rows::searchable(&words);
-            card.first = true;
             query
                 .split(' ')
                 .all(|w| words.contains(w))
-                .then_some(GridItem::Card(card))
+                .then_some(card.index)
         })
         .collect()
+}
+
+/// Where a search's words sit in one line, as byte ranges of the line, so
+/// they can be marked. Matching ignores case, accents and punctuation, as
+/// [`found`] does.
+pub fn found_ranges(line: &str, query: &str) -> Vec<std::ops::Range<usize>> {
+    let query = crate::rows::searchable(query);
+    if query.is_empty() {
+        return Vec::new();
+    }
+    // The line as `searchable` sees it, each character tied to its source.
+    let mut flat = String::new();
+    let mut from: Vec<std::ops::Range<usize>> = Vec::new();
+    let mut gap = false;
+    for (at, c) in line.char_indices() {
+        let source = at..at + c.len_utf8();
+        if matches!(c, '\'' | '\u{2018}' | '\u{2019}') {
+            continue;
+        }
+        let plain = kairo_domain::lyrics::duplicate::unaccented(&c.to_string());
+        for c in plain.chars().flat_map(char::to_lowercase) {
+            if c.is_alphanumeric() {
+                if gap && !flat.is_empty() {
+                    flat.push(' ');
+                    from.push(source.clone());
+                }
+                gap = false;
+                flat.push(c);
+                from.extend(std::iter::repeat_n(source.clone(), c.len_utf8()));
+            } else {
+                gap = true;
+            }
+        }
+    }
+    let mut ranges: Vec<std::ops::Range<usize>> = Vec::new();
+    for word in query.split(' ') {
+        for (at, _) in flat.match_indices(word) {
+            ranges.push(from[at].start..from[at + word.len() - 1].end);
+        }
+    }
+    ranges.sort_by_key(|r| r.start);
+    // Overlapping words become one mark.
+    let mut merged: Vec<std::ops::Range<usize>> = Vec::new();
+    for r in ranges {
+        match merged.last_mut() {
+            Some(last) if r.start <= last.end => last.end = last.end.max(r.end),
+            _ => merged.push(r),
+        }
+    }
+    merged
 }
 
 /// How many slides a song has.
@@ -350,5 +399,27 @@ mod tests {
         assert_eq!(text_size(2, 100.), 12.);
         assert_eq!(text_size(4, 200.), 20.);
         assert_eq!(slide_count_label(1), "1 slide");
+    }
+}
+
+#[cfg(test)]
+mod found_ranges_tests {
+    use super::found_ranges;
+
+    #[test]
+    fn marks_each_word_whatever_its_case_or_accent() {
+        let line = "You'll never walk alone, Jésus";
+        let marked = |q: &str| -> Vec<&str> {
+            found_ranges(line, q)
+                .into_iter()
+                .map(|r| &line[r])
+                .collect()
+        };
+        assert_eq!(marked("youll"), ["You'll"]);
+        assert_eq!(marked("NEVER alo"), ["never", "alo"]);
+        assert_eq!(marked("jesus"), ["Jésus"]);
+        assert_eq!(marked("walk alone"), ["walk", "alone"]);
+        assert!(marked("").is_empty());
+        assert!(marked("zebra").is_empty());
     }
 }

@@ -14,11 +14,14 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::menu::{ContextMenuExt, DropdownMenu, PopupMenu, PopupMenuItem};
 use gpui_kit::component::{Icon, Sizable, h_flex, v_flex};
+use std::cell::{Cell, RefCell};
+use std::time::{Duration, Instant};
+
 use gpui_kit::{
-    AnyElement, App, AppContext, ClipboardItem, Context, Entity, FontWeight, Hsla,
-    InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Role, SharedString,
-    StatefulInteractiveElement, Styled, Subscription, Window, canvas, div, prelude::FluentBuilder,
-    px,
+    AnyElement, App, AppContext, Bounds, ClipboardItem, Context, Entity, FontWeight,
+    HighlightStyle, Hsla, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Pixels,
+    Role, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, StyledText, Subscription,
+    Task, WeakEntity, Window, canvas, div, point, prelude::FluentBuilder, px,
 };
 use kairo_domain::lyrics::LyricsSong;
 use kairo_domain::lyrics::reorder::Side;
@@ -52,6 +55,15 @@ pub mod ids {
     pub fn other_slide(song: &str, index: usize) -> String {
         format!("lyrics-slide-{song}-{index}")
     }
+    /// Inside a card the search found; `current` marks the one shown.
+    pub fn found(card: &str, current: bool) -> String {
+        if current {
+            format!("{card}-found-current")
+        } else {
+            format!("{card}-found")
+        }
+    }
+    pub const FOUND_COUNT: &str = "lyrics-slide-found-count";
     pub fn line(slide: usize, line: usize) -> String {
         format!("lyrics-slide-{slide}-line-{line}")
     }
@@ -81,6 +93,23 @@ pub(super) struct SongControls {
     quick: Entity<TextareaState>,
     quick_for: Option<usize>,
     width: Rc<std::cell::Cell<f32>>,
+    /// The song view's scroll, so a search can bring its match into view.
+    scroll: ScrollHandle,
+    /// Which of the search's matches is shown, and how many there are.
+    hit: Rc<Cell<usize>>,
+    hits: Rc<Cell<usize>>,
+    /// Set when the shown match should be scrolled into view.
+    reveal: Rc<Cell<bool>>,
+    /// The scroll's glide; replacing or dropping it stops the one running.
+    glide: Option<Task<()>>,
+    /// Where each playlist song starts in the scroll, in order.
+    bands: Rc<RefCell<Vec<(String, f32)>>>,
+    /// A song to bring to the top: one chosen in the list.
+    band: Rc<RefCell<Option<String>>>,
+    /// The open song when last drawn, to see it change.
+    last_song: RefCell<Option<String>>,
+    /// A song opened by scrolling or by a click in view: no need to scroll.
+    spied: Rc<RefCell<Option<String>>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -114,15 +143,40 @@ impl SongControls {
         let quick = cx.new(|cx| TextareaState::new(window, cx));
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search slides"));
         let mut subs = Vec::new();
+        let (hit, hits, reveal) = (
+            Rc::new(Cell::new(0)),
+            Rc::new(Cell::new(0)),
+            Rc::new(Cell::new(false)),
+        );
         let m = model.clone();
+        let (h, r) = (hit.clone(), reveal.clone());
         subs.push(
             cx.subscribe(&search, move |_, search, event: &InputEvent, cx| {
                 if let InputEvent::Change = event {
                     let query = search.read(cx).value().to_string();
+                    h.set(0);
+                    r.set(true);
                     m.update(cx, |m, cx| m.set_slide_query(query, cx));
                 }
             }),
         );
+        // Return shows the next match, Shift-Return the one before.
+        let focus = search.read(cx).focus_handle(cx);
+        let weak = cx.entity().downgrade();
+        let (h, n, r) = (hit.clone(), hits.clone(), reveal.clone());
+        subs.push(cx.intercept_keystrokes(move |event, window, cx| {
+            let n = n.get();
+            if event.keystroke.key != "enter" || !focus.is_focused(window) || n == 0 {
+                return;
+            }
+            let back = event.keystroke.modifiers.shift;
+            h.set((h.get() + if back { n - 1 } else { 1 }) % n);
+            r.set(true);
+            if let Some(this) = weak.upgrade() {
+                this.update(cx, |_, cx| cx.notify());
+            }
+            cx.stop_propagation();
+        }));
         // Esc shows every slide again and gives the keys back to the song.
         let weak = cx.entity().downgrade();
         let focus = search.read(cx).focus_handle(cx);
@@ -180,6 +234,15 @@ impl SongControls {
             quick,
             quick_for: None,
             width: Rc::new(std::cell::Cell::new(720.)),
+            scroll: ScrollHandle::new(),
+            hit,
+            hits,
+            reveal,
+            glide: None,
+            bands: Rc::new(RefCell::new(Vec::new())),
+            band: Rc::new(RefCell::new(None)),
+            last_song: RefCell::new(None),
+            spied: Rc::new(RefCell::new(None)),
             _subscriptions: subs,
         }
     }
@@ -272,8 +335,10 @@ impl LyricsWorkspace {
         card: &SlideCard,
         width: f32,
         passive_song: Option<&str>,
+        found: Found,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let scroller = (found == Found::Current).then(|| self.scroller(cx));
         let k = *cx.kairo();
         let m = self.model.read(cx);
         let zoom = m.zoom();
@@ -301,14 +366,34 @@ impl LyricsWorkspace {
         } else if picked {
             k.accent(Step::S500)
         } else {
-            k.white.opacity(0.12)
+            match found {
+                Found::Current => k.white,
+                Found::Match => k.white.opacity(0.4),
+                Found::No => k.white.opacity(0.12),
+            }
         };
+        let ring = live || picked || found != Found::No;
+        let reveal = scroller.map(|scroller| {
+            let reveal = self.song.reveal.clone();
+            canvas(
+                move |bounds, window, _| {
+                    if reveal.replace(false) {
+                        reveal_in(&scroller, bounds, window);
+                    }
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .size_full()
+        });
         // The scripture card's style: the lyrics theme's background under a
         // scrim, a black label strip, square corners (owner, DECISIONS 113).
         let background = m.card_background().clone();
         let artwork = background.image.is_some() || background.color.is_some();
         let model = self.model.clone();
         let size = grid::text_size(card.lines.len(), zoom);
+        let query = m.slide_query().trim().to_owned();
+        let mark = k.hue(Hue::Orange);
         let lines: Vec<AnyElement> = if card.lines.is_empty() {
             vec![
                 div()
@@ -339,7 +424,25 @@ impl LyricsWorkspace {
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_size(px(size))
                         .text_color(color)
-                        .child(line.text.clone())
+                        .child({
+                            let marks = if found == Found::No {
+                                Vec::new()
+                            } else {
+                                grid::found_ranges(&line.text, &query)
+                            };
+                            StyledText::new(line.text.clone()).with_highlights(
+                                marks.into_iter().map(|r| {
+                                    (
+                                        r,
+                                        HighlightStyle {
+                                            background_color: Some(mark),
+                                            color: Some(k.neutral(Step::S950)),
+                                            ..Default::default()
+                                        },
+                                    )
+                                }),
+                            )
+                        })
                         .when(painting, |d| {
                             d.cursor_pointer()
                                 .hover(|s| s.underline())
@@ -354,9 +457,12 @@ impl LyricsWorkspace {
         };
         let click = model.clone();
         let click_song = song_id.clone();
+        let spied = self.song.spied.clone();
         let search = self.song.search.read(cx).focus_handle(cx);
         let song_focus = self.song_focus.clone();
         let label = card.label.clone();
+        let found_id = (found != Found::No)
+            .then(|| SharedString::from(ids::found(&id, found == Found::Current)));
         let mut el = v_flex()
             .id(id)
             .test_support()
@@ -366,16 +472,16 @@ impl LyricsWorkspace {
             .w(px(width))
             .overflow_hidden()
             .map(|d| {
-                if live || picked {
+                if ring {
                     d.border_2()
                 } else {
                     d.border(px(0.5))
                 }
             })
             .border_color(border)
-            .when(!live && !picked, |d| {
-                d.hover(|s| s.border_color(k.white.opacity(0.3)))
-            })
+            .children(reveal)
+            .children(found_id.map(|id| div().id(id).test_support().absolute()))
+            .when(!ring, |d| d.hover(|s| s.border_color(k.white.opacity(0.3))))
             .when(pushing, |d| d.opacity(0.7))
             .cursor_pointer()
             .on_click(move |event, window, cx| {
@@ -392,6 +498,10 @@ impl LyricsWorkspace {
                     None
                 };
                 let song = click_song.clone();
+                if passive {
+                    // The song is already in view: opening it needs no scroll.
+                    *spied.borrow_mut() = Some(song.clone());
+                }
                 click.update(cx, |m, cx| {
                     if passive {
                         m.push_slide(song, index, cx)
@@ -624,12 +734,19 @@ impl LyricsWorkspace {
             .into_any_element()
     }
 
-    fn render_grid(&self, song: &LyricsSong, passive: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn render_grid(
+        &self,
+        song: &LyricsSong,
+        passive: bool,
+        found: &[usize],
+        current: Option<usize>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let k = *cx.kairo();
         let m = self.model.read(cx);
         let (columns, card_w) = grid::layout(self.song.width.get(), m.zoom());
         let card_w = card_w.floor().max(1.);
-        let items = grid::found(grid::song_grid(song, m.gloss()), m.slide_query());
+        let items = grid::song_grid(song, m.gloss());
         let editing = (!passive).then(|| m.quick_edit().map(|(i, _)| i)).flatten();
         let passive_song = passive.then_some(song.id.as_str());
         let mut children: Vec<AnyElement> = items
@@ -638,7 +755,16 @@ impl LyricsWorkspace {
                 GridItem::Card(card) if editing == Some(card.index) => {
                     self.render_quick_edit(card, card_w, cx)
                 }
-                GridItem::Card(card) => self.render_card(card, card_w, passive_song, cx),
+                GridItem::Card(card) => {
+                    let found = if current == Some(card.index) {
+                        Found::Current
+                    } else if found.contains(&card.index) {
+                        Found::Match
+                    } else {
+                        Found::No
+                    };
+                    self.render_card(card, card_w, passive_song, found, cx)
+                }
                 GridItem::EmptySection { kind, label, .. } => div()
                     .rounded(radius::sm())
                     .px_2()
@@ -867,6 +993,7 @@ impl LyricsWorkspace {
     /// The right pane when a song is open.
     pub(super) fn render_song_view(&self, song: LyricsSong, cx: &mut Context<Self>) -> AnyElement {
         let k = *cx.kairo();
+        let scroller = self.scroller(cx);
         let m = self.model.read(cx);
         let playlist: Vec<LyricsSong> = m.playlist_songs().into_iter().cloned().collect();
         let list_name = m.viewing_setlist().map(|l| l.name.clone());
@@ -946,15 +1073,49 @@ impl LyricsWorkspace {
         });
         let query = m.slide_query().trim().to_owned();
         let gloss = m.gloss().to_owned();
-        let has_slides = |s: &LyricsSong| {
-            query.is_empty() || !grid::found(grid::song_grid(s, &gloss), &query).is_empty()
-        };
-        let no_match = if playlist.is_empty() {
-            !has_slides(&song)
+        {
+            let mut last = self.song.last_song.borrow_mut();
+            if last.as_deref() != Some(song.id.as_str()) {
+                let spied = self.song.spied.borrow_mut().take();
+                if !playlist.is_empty() && spied.as_deref() != Some(song.id.as_str()) {
+                    *self.song.band.borrow_mut() = Some(song.id.clone());
+                }
+                *last = Some(song.id.clone());
+            }
+        }
+        self.song.bands.borrow_mut().clear();
+        let shown: Vec<&LyricsSong> = if playlist.is_empty() {
+            vec![&song]
         } else {
-            !playlist.iter().any(has_slides)
+            playlist.iter().collect()
         };
-        let no_match = no_match.then(|| {
+        // Every song stays; the search marks its matches and shows one.
+        let found: Vec<Vec<usize>> = shown
+            .iter()
+            .map(|s| grid::found(&grid::song_grid(s, &gloss), &query))
+            .collect();
+        let total: usize = found.iter().map(Vec::len).sum();
+        self.song.hits.set(total);
+        let hit = self.song.hit.get().min(total.saturating_sub(1));
+        self.song.hit.set(hit);
+        let mut before = 0;
+        let current_hit: Vec<Option<usize>> = found
+            .iter()
+            .map(|f| {
+                let here = (hit >= before && hit < before + f.len()).then(|| f[hit - before]);
+                before += f.len();
+                here
+            })
+            .collect();
+        let count = (total > 0).then(|| {
+            div()
+                .id(ids::FOUND_COUNT)
+                .test_support()
+                .text_size(text::LABEL.size)
+                .text_color(k.text(TextStep::T500))
+                .child(format!("{} of {total}", hit + 1))
+        });
+        let no_match = (!query.is_empty() && total == 0).then(|| {
             let words = format!("No slides match “{query}”.");
             div()
                 .id(ids::NO_MATCH)
@@ -968,19 +1129,26 @@ impl LyricsWorkspace {
                 .child(words)
         });
         let blocks: Vec<AnyElement> = if playlist.is_empty() {
-            vec![self.render_grid(&song, false, cx)]
+            vec![self.render_grid(&song, false, &found[0], current_hit[0], cx)]
         } else {
             playlist
                 .iter()
                 .enumerate()
-                .filter(|(_, s)| has_slides(s))
-                .enumerate()
-                .map(|(shown, (i, s))| {
+                .map(|(i, s)| {
                     let current = s.id == song.id;
+                    let mark = self.band_mark(s.id.clone(), scroller.clone());
                     v_flex()
-                        .when(shown > 0, |d| d.pt_6())
+                        .relative()
+                        .child(mark)
+                        .when(i > 0, |d| d.pt_6())
                         .child(self.render_song_band(s, i + 1, current, cx))
-                        .child(div().pt_3().child(self.render_grid(s, !current, cx)))
+                        .child(div().pt_3().child(self.render_grid(
+                            s,
+                            !current,
+                            &found[i],
+                            current_hit[i],
+                            cx,
+                        )))
                         .into_any_element()
                 })
                 .collect()
@@ -1026,7 +1194,8 @@ impl LyricsWorkspace {
                                         .kairo_size()
                                         .small()
                                         .cleanable(true)
-                                        .prefix(Icon::new(KairoIcon::Search).size_3()),
+                                        .prefix(Icon::new(KairoIcon::Search).size_3())
+                                        .when_some(count, |i, c| i.suffix(c)),
                                 ),
                             )
                             .child(self.song.zoom.clone())
@@ -1072,6 +1241,15 @@ impl LyricsWorkspace {
             .child(
                 div()
                     .id("lyrics-song-scroll")
+                    .track_scroll(&self.song.scroll)
+                    .on_scroll(cx.listener(|this, _, window, cx| {
+                        // The wheel takes over from a glide.
+                        this.song.glide = None;
+                        let weak = cx.entity().downgrade();
+                        window.on_next_frame(move |_, cx| {
+                            let _ = weak.update(cx, |this, cx| this.spy(cx));
+                        });
+                    }))
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
@@ -1259,4 +1437,172 @@ fn slide_menu(
             delete_page.update(cx, |p, cx| p.delete_slides(t, window, cx))
         }),
     )
+}
+
+/// Whether a card is one the search found, and the one it shows.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Found {
+    No,
+    Match,
+    Current,
+}
+
+/// How long a scroll glides, in seconds.
+const GLIDE_SECS: f32 = 0.35;
+
+/// What a canvas needs to start a glide: the scroll, and the view that
+/// runs the glide once this frame is drawn.
+#[derive(Clone)]
+struct Scroller {
+    scroll: ScrollHandle,
+    view: WeakEntity<LyricsWorkspace>,
+}
+
+/// Where a glide ends: an offset, or the top of a playlist song, read again
+/// on every step as the grid may still be settling.
+#[derive(Clone)]
+enum Aim {
+    Offset(Pixels),
+    Song(String),
+}
+
+/// Asks the view to glide the scroll after this frame.
+fn glide_to(c: &Scroller, aim: Aim, window: &mut Window) {
+    let view = c.view.clone();
+    window.on_next_frame(move |_, cx| {
+        let _ = view.update(cx, |this, cx| this.glide(aim, cx));
+    });
+}
+
+/// Brings a card the search shows into view, centred, when it is not in
+/// full view already.
+fn reveal_in(c: &Scroller, card: Bounds<Pixels>, window: &mut Window) {
+    let view = c.scroll.bounds();
+    let top = card.top() - view.top();
+    if top >= px(0.) && top + card.size.height <= view.size.height {
+        return;
+    }
+    let centre = ((view.size.height - card.size.height) / 2.).max(px(0.));
+    glide_to(c, Aim::Offset(c.scroll.offset().y - (top - centre)), window);
+}
+
+impl LyricsWorkspace {
+    fn scroller(&self, cx: &mut Context<Self>) -> Scroller {
+        Scroller {
+            scroll: self.song.scroll.clone(),
+            view: cx.entity().downgrade(),
+        }
+    }
+
+    /// Glides the scroll to an offset, easing out, or moves at once with
+    /// reduced motion; then lets the list follow. A newer glide or the wheel
+    /// stops this one where it is.
+    fn glide(&mut self, aim: Aim, cx: &mut Context<Self>) {
+        let scroll = self.song.scroll.clone();
+        let Some(to) = self.aim(&aim) else {
+            return;
+        };
+        let from = scroll.offset().y;
+        self.song.glide = None;
+        if (from - to).abs() < px(0.5) {
+            return;
+        }
+        if cx.reduced_motion() {
+            scroll.set_offset(point(scroll.offset().x, to));
+            cx.notify();
+            self.spy(cx);
+            return;
+        }
+        let start = Instant::now();
+        self.song.glide = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(8))
+                    .await;
+                let done = this
+                    .update(cx, |this, cx| {
+                        let t = (start.elapsed().as_secs_f32() / GLIDE_SECS).min(1.);
+                        let to = this.aim(&aim).unwrap_or(to);
+                        let eased = 1. - (1. - t).powi(3);
+                        let y = from + (to - from) * eased;
+                        scroll.set_offset(point(scroll.offset().x, y));
+                        cx.notify();
+                        if t >= 1. {
+                            this.spy(cx);
+                        }
+                        t >= 1.
+                    })
+                    .unwrap_or(true);
+                if done {
+                    break;
+                }
+            }
+        }));
+    }
+
+    /// The offset a glide aims at, kept within the scroll.
+    fn aim(&self, aim: &Aim) -> Option<Pixels> {
+        let to = match aim {
+            Aim::Offset(to) => *to,
+            Aim::Song(id) => {
+                let bands = self.song.bands.borrow();
+                -px(bands.iter().find(|(b, _)| b == id)?.1)
+            }
+        };
+        Some(to.clamp(-self.song.scroll.max_offset().y, px(0.)))
+    }
+
+    /// Notes where a playlist song starts, and brings it to the top when it
+    /// was just chosen in the list.
+    fn band_mark(&self, id: String, scroller: Scroller) -> impl IntoElement {
+        let (bands, band) = (self.song.bands.clone(), self.song.band.clone());
+        canvas(
+            move |bounds, window, _| {
+                let s = &scroller.scroll;
+                let top = bounds.top() - s.bounds().top() - s.offset().y;
+                bands.borrow_mut().push((id.clone(), f32::from(top)));
+                if band.borrow().as_deref() == Some(id.as_str()) {
+                    band.borrow_mut().take();
+                    glide_to(&scroller, Aim::Song(id.clone()), window);
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_full()
+    }
+
+    /// Opens the playlist song at the top of the view, so the list follows
+    /// the scroll. Leaves the song alone while slides are picked or edited.
+    fn spy(&mut self, cx: &mut Context<Self>) {
+        let bands = self.song.bands.borrow().clone();
+        if bands.len() < 2 {
+            return;
+        }
+        let scroll = &self.song.scroll;
+        let down = -f32::from(scroll.offset().y);
+        let at_end = down >= f32::from(scroll.max_offset().y) - 1.;
+        let probe = down + 48.;
+        let Some(id) = (if at_end {
+            bands.last().map(|(id, _)| id.clone())
+        } else {
+            bands
+                .iter()
+                .rfind(|(_, top)| *top <= probe)
+                .or(bands.first())
+                .map(|(id, _)| id.clone())
+        }) else {
+            return;
+        };
+        let m = self.model.read(cx);
+        let busy = m.selecting()
+            || !m.slide_picks().is_empty()
+            || m.quick_edit().is_some()
+            || m.paint().is_some();
+        if busy || m.selected_id() == Some(id.as_str()) {
+            return;
+        }
+        *self.song.spied.borrow_mut() = Some(id.clone());
+        self.model.update(cx, |m, cx| m.select_song(id, cx));
+    }
 }

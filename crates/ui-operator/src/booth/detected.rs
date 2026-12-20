@@ -9,8 +9,10 @@ use kairo_ui_kit::components::PopoverTriggerExt;
 use std::collections::HashSet;
 use std::hash::{Hash, Hasher};
 
+use super::BoothEvent;
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::switch::Switch;
@@ -20,11 +22,12 @@ use gpui_kit::{
     ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, StyledText,
     Subscription, TextRun as GpuiRun, Window, div, prelude::FluentBuilder, px,
 };
+use gpui_kit::{AppContext, canvas};
 use kairo_domain::scripture::ScriptureSuggestion;
 use kairo_domain::scripture::live_progress::ScriptureSuggestionGroup;
 use kairo_domain::scripture::query::Direction;
 use kairo_domain::scripture::small::spoken_verse_text;
-use kairo_domain::settings::ScriptureAutomation;
+use kairo_domain::settings::{ContextSpeech, ScriptureAutomation};
 use kairo_domain::status::{AutoPresentDelaySec, DetectorFallbackKind};
 use kairo_ui_kit::coach::coach_anchor;
 use kairo_ui_kit::components::segmented::{SegmentOption, SegmentedControl};
@@ -35,7 +38,7 @@ use kairo_ui_kit::{KairoIcon, KairoThemeExt};
 use super::text::{
     DetectionState, detected_chip_label, detection_source, detection_state, quote_match,
 };
-use super::widgets::icon_button;
+use super::widgets::{icon_button, row_action_button};
 use super::{Booth, KeyModifiers};
 use crate::scroll::{Edge, PinnedScroll};
 
@@ -48,8 +51,15 @@ pub mod ids {
     pub const AUTO_CONFIDENCE: &str = "automation-confidence";
     pub const AUTO_PASSAGES: &str = "automation-passages";
     pub const AUTO_FOLLOW: &str = "automation-follow";
+    pub const AUTO_SPEED: &str = "automation-speed";
     pub const AUTO_CLEAR: &str = "automation-clear";
+    pub const AUTO_INSTRUCTIONS: &str = "automation-instructions";
+    pub const AUTO_CONTEXT: &str = "automation-context";
     pub const CLEAR: &str = "detected-clear";
+    pub const FOLLOW_READING: &str = "reading-yes";
+    pub const STAY: &str = "reading-stay";
+    pub const CLEAR_READING: &str = "reading-clear";
+    pub const LOOKUP: &str = "detected-lookup";
     pub const EMPTY: &str = "detected-empty";
     pub const RESTORE: &str = "recovery-restore";
     pub const DISCARD: &str = "recovery-discard";
@@ -86,6 +96,9 @@ pub mod ids {
 
 pub struct DetectedPanel {
     booth: Entity<Booth>,
+    review_input: Entity<InputState>,
+    review_focus: gpui_kit::FocusHandle,
+    available: gpui_kit::Pixels,
     scroll: PinnedScroll,
     /// Card ids already painted, so only new ones play the drop-in.
     painted: HashSet<String>,
@@ -122,16 +135,242 @@ impl DetectedPanel {
             };
             let key = event.keystroke.key.clone();
             keys.update(cx, |b, cx| {
+                if stack.iter().any(|c| c.contains("ScriptureReview"))
+                    && matches!(key.as_str(), "up" | "down" | "enter" | "escape" | "e")
+                {
+                    return true;
+                }
                 b.handle_key(&key, modifiers, typing || modal, cx)
             });
         });
-        let subscriptions = vec![cx.observe(&booth, |_, _, cx| cx.notify()), shortcuts];
+        let review_input = cx
+            .new(|cx| InputState::new(window, cx).placeholder("Reference or words from the verse"));
+        let review_focus = cx.focus_handle();
+        let subscriptions =
+            vec![
+                cx.subscribe_in(
+                    &review_input,
+                    window,
+                    |this, input, event: &InputEvent, _, cx| {
+                        if matches!(event, InputEvent::PressEnter { .. }) {
+                            let query = input.read(cx).value().to_string();
+                            this.booth
+                                .update(cx, |b, cx| b.search_review(query, true, cx))
+                        }
+                    },
+                ),
+                cx.subscribe_in(&booth, window, |this, _, event: &BoothEvent, window, cx| {
+                    match event {
+                        BoothEvent::FocusReview => this.review_focus.focus(window, cx),
+                        BoothEvent::EditReview(text) => this.review_input.update(cx, |i, cx| {
+                            i.set_value(text.clone(), window, cx);
+                            i.focus(window, cx);
+                        }),
+                        _ => {}
+                    }
+                }),
+                cx.observe(&booth, |_, _, cx| cx.notify()),
+                shortcuts,
+            ];
         Self {
             booth,
+            review_input,
+            review_focus,
+            available: px(0.),
             scroll: PinnedScroll::new(Edge::Top),
             painted: HashSet::new(),
             _subscriptions: subscriptions,
         }
+    }
+
+    /// The reading as a rail: the live verse, then the verses Kairo will move
+    /// to. While following, the live verse fills as the preacher reads it, so
+    /// the operator sees the next step coming. Never takes keyboard focus.
+    fn reading_prompt(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let booth = self.booth.read(cx);
+        let offer = booth.reading.as_ref()?;
+        let k = *cx.kairo();
+        let following = offer.approved;
+        let live_text = booth
+            .projection()
+            .map(|(_, t)| t.clone())
+            .unwrap_or_default();
+        // The verse on screen precedes the first upcoming one.
+        let live_number = offer
+            .upcoming
+            .first()
+            .map(|v| format!("{}:{}", v.chapter, v.verse - 1.))
+            .unwrap_or_else(|| {
+                offer
+                    .reference
+                    .rsplit_once(' ')
+                    .map_or(offer.reference.clone(), |(_, n)| n.to_owned())
+            });
+        let read = booth
+            .follow()
+            .filter(|f| following && f.passage_id == offer.passage_id)
+            .and_then(|f| f.read_to)
+            .map(|to| {
+                let words = kairo_domain::scripture::live_progress::tokenize(&live_text).len();
+                (to as f32 / words.max(1) as f32).clamp(0., 1.)
+            });
+        let choose = |follow: bool| {
+            let passage = offer.passage_id.clone();
+            cx.listener(move |this: &mut Self, _: &gpui_kit::ClickEvent, _, cx| {
+                this.booth.update(cx, |b, cx| {
+                    b.fire(
+                        super::BoothCall::ChooseReading {
+                            passage: passage.clone(),
+                            follow,
+                        },
+                        cx,
+                    )
+                });
+            })
+        };
+
+        let step = |number: String, words: String, tone: TextStep| {
+            h_flex()
+                .min_w_0()
+                .gap_1p5()
+                .items_baseline()
+                .text_size(text::LABEL.size)
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(k.text(TextStep::T200))
+                        .child(number),
+                )
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(k.text(tone))
+                        .child(words),
+                )
+        };
+        let live = v_flex()
+            .flex_1()
+            .min_w_0()
+            .gap_1()
+            .child(
+                h_flex()
+                    .min_w_0()
+                    .gap_1p5()
+                    .items_center()
+                    .child(div().flex_shrink_0().size(px(6.)).rounded_full().bg(k.live))
+                    .child(step(live_number, live_text, TextStep::T300)),
+            )
+            .child(
+                // The track is there only while Kairo is following.
+                div()
+                    .h(px(2.))
+                    .w_full()
+                    .rounded_full()
+                    .when(following, |d| d.bg(k.surface_border))
+                    .when_some(read, |d, f| {
+                        d.child(
+                            div()
+                                .h_full()
+                                .rounded_full()
+                                .w(gpui_kit::relative(f))
+                                .bg(k.accent(Step::S500)),
+                        )
+                    }),
+            );
+        let chevron = || {
+            Icon::new(KairoIcon::ChevronRight)
+                .size_3()
+                .flex_shrink_0()
+                .text_color(k.text(TextStep::T600))
+        };
+        let mut rail = h_flex()
+            .flex_1()
+            .min_w_0()
+            .gap_2()
+            .items_start()
+            .child(live);
+        for (i, v) in offer.upcoming.iter().take(2).enumerate() {
+            rail = rail.child(div().pt(px(2.)).child(chevron())).child(
+                div().flex_1().min_w_0().child(step(
+                    format!("{}:{}", v.chapter, v.verse),
+                    v.text.clone(),
+                    if i == 0 {
+                        TextStep::T400
+                    } else {
+                        TextStep::T600
+                    },
+                )),
+            );
+        }
+
+        let actions = h_flex().flex_shrink_0().items_center().gap_1();
+        let actions = if following {
+            actions
+                .child(
+                    Button::new(ids::STAY)
+                        .cursor_pointer()
+                        .small()
+                        .ghost()
+                        .icon(Icon::new(KairoIcon::Stop).size_3())
+                        .label("Following")
+                        .accessibility_label("Stop following")
+                        .tooltip("Stop following")
+                        .on_click(choose(false)),
+                )
+                .child(
+                    super::widgets::icon_button(
+                        ids::CLEAR_READING,
+                        KairoIcon::Eraser,
+                        "Clear screen",
+                        cx,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.booth.update(cx, |b, cx| b.clear_text(cx));
+                    })),
+                )
+        } else {
+            actions
+                .child(
+                    Button::new(ids::FOLLOW_READING)
+                        .cursor_pointer()
+                        .small()
+                        .primary()
+                        .icon(Icon::new(KairoIcon::Play).size_3())
+                        .label("Follow")
+                        .tooltip("Move to each verse as it is read")
+                        .on_click(choose(true)),
+                )
+                .child(
+                    super::widgets::icon_button(ids::STAY, KairoIcon::X, "Stay on this verse", cx)
+                        .on_click(choose(false)),
+                )
+        };
+
+        Some(
+            h_flex()
+                .id("reading-offer")
+                .test_support()
+                .role(gpui_kit::Role::Status)
+                .aria_label(if following {
+                    format!("Following {}", offer.reference)
+                } else {
+                    format!("Reading {}", offer.reference)
+                })
+                .flex_shrink_0()
+                .mx_4()
+                .mt_1()
+                .px_3()
+                .py_2()
+                .gap_3()
+                .items_center()
+                .rounded(radius::lg())
+                .bg(k.surface_secondary)
+                .child(rail)
+                .child(actions)
+                .into_any_element(),
+        )
     }
 
     fn banners(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -232,22 +471,25 @@ impl DetectedPanel {
         out
     }
 
-    fn header(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn header(&self, compact: bool, cx: &mut Context<Self>) -> AnyElement {
         let k = *cx.kairo();
         let booth = self.booth.read(cx);
         let groups = booth.groups().len();
         let auto = booth.auto_mode;
         let any = !booth.suggestions.is_empty();
         h_flex()
-            .h_9()
+            .min_h_9()
+            .flex_wrap()
             .flex_shrink_0()
             .items_center()
             .justify_between()
-            .gap_3()
+            .gap_x_2()
+            .gap_y_1()
+            .py_1()
             .px_4()
             .child(
                 h_flex()
-                    .min_w_0()
+                    .flex_shrink_0()
                     .items_center()
                     .gap_2()
                     .child(
@@ -269,7 +511,9 @@ impl DetectedPanel {
             .child(
                 h_flex()
                     .items_center()
+                    .flex_shrink_0()
                     .gap_3()
+                    .when(compact, |s| s.gap_1())
                     .child(
                         h_flex()
                             .id("automation-label")
@@ -284,7 +528,7 @@ impl DetectedPanel {
                                     .to_owned(),
                             ))
                             .child(coach_anchor("automation"))
-                            .child("Automation mode")
+                            .child(if compact { "Auto" } else { "Automation mode" })
                             .child(
                                 Switch::new(ids::AUTOMATION)
                                     .checked(auto)
@@ -356,7 +600,8 @@ impl DetectedPanel {
             .filter(|o| o.available)
             .cloned()
             .collect();
-        let group_live = group.suggestions.iter().any(|s| projected.contains(&s.id));
+        let live_card = group.suggestions.iter().find(|s| projected.contains(&s.id));
+        let group_live = live_card.is_some();
         let following = group_live && follow.as_ref().is_some_and(|f| f.passage_id == group.id);
         let flags = |item: &ScriptureSuggestion| {
             let index = item.passage_index;
@@ -428,7 +673,7 @@ impl DetectedPanel {
                 })
         };
 
-        let state_chip: Option<AnyElement> = if group_live {
+        let state_chip: Option<AnyElement> = if let Some(live) = live_card {
             Some(
                 h_flex()
                     .items_center()
@@ -437,7 +682,11 @@ impl DetectedPanel {
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(k.white)
                     .child(div().size(px(6.)).rounded_full().bg(k.white))
-                    .child("On screen")
+                    .child(if passage {
+                        format!("Live · {}", live.reference)
+                    } else {
+                        "On screen".to_owned()
+                    })
                     .into_any_element(),
             )
         } else if state == Some(DetectionState::Reading) {
@@ -476,13 +725,13 @@ impl DetectedPanel {
         let hover_actions = h_flex()
             .flex_shrink_0()
             .items_center()
-            .gap_0p5()
+            .gap_1()
             .opacity(0.)
             .group_hover("detected-row", |s| s.opacity(1.))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child({
                 let gid = gid.clone();
-                icon_button(
+                row_action_button(
                     SharedString::from(ids::previous(&gid)),
                     if loading("previous") {
                         KairoIcon::Loader
@@ -501,7 +750,7 @@ impl DetectedPanel {
             })
             .child({
                 let gid = gid.clone();
-                icon_button(
+                row_action_button(
                     SharedString::from(ids::next(&gid)),
                     if loading("next") {
                         KairoIcon::Loader
@@ -520,7 +769,7 @@ impl DetectedPanel {
             })
             .child({
                 let entry = shown.clone();
-                icon_button(
+                row_action_button(
                     SharedString::from(ids::queue(&gid)),
                     KairoIcon::Plus,
                     format!("Add {} to queue", shown.reference),
@@ -533,7 +782,7 @@ impl DetectedPanel {
             })
             .child({
                 let all: Vec<String> = group.suggestions.iter().map(|s| s.id.clone()).collect();
-                icon_button(
+                row_action_button(
                     SharedString::from(ids::dismiss(&gid)),
                     KairoIcon::X,
                     format!("Dismiss {}", group.reference),
@@ -690,11 +939,10 @@ impl DetectedPanel {
             .child(
                 h_flex()
                     .w_full()
-                    .items_center()
-                    .gap_2()
+                    .flex_wrap().items_center().gap_x_2().gap_y_1()
                     .child(
                         div()
-                            .min_w_0()
+                            .flex_shrink_0().max_w_full()
                             .truncate()
                             .text_size(text::BASE.size)
                             .font_weight(FontWeight::SEMIBOLD)
@@ -764,12 +1012,13 @@ impl DetectedPanel {
 impl Render for DetectedPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let k = *cx.kairo();
+        let lookup = self.booth.read(cx).lookup.clone();
         let (groups, projected, empty, transcribing) = {
             let booth = self.booth.read(cx);
             (
                 booth.visible_groups(),
                 booth.projected(),
-                booth.suggestions.is_empty(),
+                booth.suggestions.is_empty() && lookup.is_none(),
                 booth.transcribing,
             )
         };
@@ -790,10 +1039,25 @@ impl Render for DetectedPanel {
         // This frame paints the new cards: close the latency trace after it.
         self.booth.update(cx, |b, cx| b.flush_marks(window, cx));
         let banners = self.banners(cx);
-        v_flex()
-            .id("detected-panel")
-            .relative()
-            .size_full()
+        // Measure the centre, since both neighbouring panels are resizable.
+        let available = f32::from(self.available);
+        let split = available >= 564.;
+        let review = super::review::panel(
+            &self.booth,
+            &self.review_input,
+            &self.review_focus,
+            !split,
+            cx,
+        );
+        let width = if split && review.is_some() {
+            (available * 0.39).clamp(266., 380.)
+        } else {
+            0.
+        };
+        let compact = available - width < 380.;
+        let column=v_flex()
+            .id("detected-panel").test_support()
+            .relative().min_h_0().flex_1()
             .min_w_0()
             .bg(k.surface)
             // A press anywhere but a verse card hands the clicker back to selection.
@@ -802,7 +1066,16 @@ impl Render for DetectedPanel {
             }))
             .child(div().relative().child(coach_anchor("detected")))
             .children(banners)
-            .child(self.header(cx))
+            .child(self.header(compact,cx))
+            .children(self.reading_prompt(cx))
+            .when_some(lookup, |column, label| {
+                column.child(h_flex().id(ids::LOOKUP).test_support()
+                    .px_4().py_2().gap_2().items_center().flex_shrink_0()
+                    .child(div().min_w_0().truncate().text_size(text::BASE.size)
+                        .font_weight(FontWeight::SEMIBOLD).text_color(k.text_primary).child(label))
+                    .child(div().flex_shrink_0().text_size(text::LABEL.size)
+                        .text_color(k.text(TextStep::T400)).child("Loading…")))
+            })
             .child(
                 v_flex()
                     .id("detected-scroll")
@@ -847,7 +1120,54 @@ impl Render for DetectedPanel {
                                 ),
                         )
                     }),
+            );
+        let handle = cx.entity().downgrade();
+        h_flex()
+            .size_full()
+            .relative()
+            .items_stretch()
+            .min_w_0()
+            .min_h_0()
+            .when(!split, |s| s.flex_col_reverse())
+            .child(
+                canvas(
+                    move |bounds, window, cx| {
+                        let changed = handle
+                            .update(cx, |this, _| {
+                                let old = this.available;
+                                this.available = bounds.size.width;
+                                old != this.available
+                            })
+                            .unwrap_or(false);
+                        if changed {
+                            window.on_next_frame(move |_, cx| {
+                                let _ = handle.update(cx, |_, cx| cx.notify());
+                            });
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .inset_0(),
             )
+            .child(column)
+            .when_some(review, |s, panel| {
+                s.child(
+                    v_flex()
+                        .id("review-split")
+                        .test_support()
+                        .min_w_0()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .bg(k.surface_rail)
+                        .when(split, |v| v.w(px(width)).flex_shrink_0().border_l_1())
+                        .when(!split, |v| {
+                            v.w_full().max_h(gpui_kit::relative(0.48)).border_b_1()
+                        })
+                        .border_color(k.surface_line)
+                        .child(panel),
+                )
+            })
     }
 }
 
@@ -905,14 +1225,40 @@ const MATCHING: [(&str, &str, f64); 3] = [
     ("normal", "Normal", 0.7),
     ("strict", "Strict", 0.85),
 ];
+/// How soon the next verse goes up, as words of this one still to be read.
+const FOLLOWING: [(&str, &str, f64); 3] = [
+    ("slow", "Slow", 0.0),
+    ("normal", "Normal", 2.0),
+    ("fast", "Fast", 4.0),
+];
 /// Off, or the pause after the last verse before scripture clears.
 const CLEARING: [(&str, &str); 4] = [("off", "Off"), ("2", "2s"), ("5", "5s"), ("10", "10s")];
+
+/// What happens on "not yet", "we'll come to that later" and "sorry, 17".
+/// Test only writes to the log what would have happened.
+const INSTRUCTIONS: [(&str, &str, ContextSpeech); 4] = [
+    ("off", "Off", ContextSpeech::Off),
+    ("observe", "Test", ContextSpeech::Observe),
+    ("suggest", "Suggest", ContextSpeech::Suggest),
+    ("on", "On", ContextSpeech::On),
+];
 
 fn matching_key(threshold: f64) -> &'static str {
     MATCHING
         .iter()
         .min_by(|a, b| (a.2 - threshold).abs().total_cmp(&(b.2 - threshold).abs()))
         .map_or("normal", |m| m.0)
+}
+
+fn following_key(words_left: f64) -> &'static str {
+    FOLLOWING
+        .iter()
+        .min_by(|a, b| {
+            (a.2 - words_left)
+                .abs()
+                .total_cmp(&(b.2 - words_left).abs())
+        })
+        .map_or("normal", |f| f.0)
 }
 
 fn clearing_key(a: &ScriptureAutomation) -> &'static str {
@@ -1039,6 +1385,34 @@ fn automation_panel(
                 )
             }
         });
+    let following = a.follow_along;
+    let speed = segmented(
+        ids::AUTO_SPEED,
+        "Next verse speed",
+        FOLLOWING
+            .iter()
+            .map(|f| SegmentOption::new(f.0, f.1))
+            .collect(),
+        following_key(a.follow_words_left),
+    )
+    .on_change({
+        let booth = booth.clone();
+        move |key, _, cx| {
+            if !following {
+                return;
+            }
+            if let Some(f) = FOLLOWING.iter().find(|f| f.0 == key.as_ref()) {
+                save(
+                    &booth,
+                    ScriptureAutomation {
+                        follow_words_left: f.2,
+                        ..a
+                    },
+                    cx,
+                );
+            }
+        }
+    });
     let clearing = segmented(
         ids::AUTO_CLEAR,
         "Clear when finished",
@@ -1065,6 +1439,58 @@ fn automation_panel(
             save(&booth, next, cx);
         }
     });
+    let instructions = segmented(
+        ids::AUTO_INSTRUCTIONS,
+        "Spoken instructions",
+        INSTRUCTIONS
+            .iter()
+            .map(|i| SegmentOption::new(i.0, i.1))
+            .collect(),
+        INSTRUCTIONS
+            .iter()
+            .find(|i| i.2 == a.context_speech)
+            .map_or("on", |i| i.0),
+    )
+    .on_change({
+        let booth = booth.clone();
+        move |key, _, cx| {
+            if let Some(i) = INSTRUCTIONS.iter().find(|i| i.0 == key.as_ref()) {
+                save(
+                    &booth,
+                    ScriptureAutomation {
+                        context_speech: i.2,
+                        ..a
+                    },
+                    cx,
+                );
+            }
+        }
+    });
+    let context = Switch::new(ids::AUTO_CONTEXT)
+        .checked(a.context_requests)
+        .accessibility_label("Send recent readings to AI")
+        .on_change({
+            let booth = booth.clone();
+            move |on: &bool, _, cx| {
+                save(
+                    &booth,
+                    ScriptureAutomation {
+                        context_requests: *on,
+                        ..a
+                    },
+                    cx,
+                )
+            }
+        });
+    let preacher = option_group(
+        "Following the preacher",
+        None,
+        [
+            option_row("Spoken instructions", instructions, cx),
+            option_row("Send recent readings to AI", context, cx),
+        ],
+        cx,
+    );
     let show = option_group(
         "Show detected verses",
         (!presenting).then_some("Automation is off"),
@@ -1081,6 +1507,7 @@ fn automation_panel(
         None,
         [
             option_row("Follow the reading", follow, cx),
+            option_row("Next verse speed", speed, cx).when(!following, |r| r.opacity(0.45)),
             option_row("Clear when finished", clearing, cx),
         ],
         cx,
@@ -1092,6 +1519,8 @@ fn automation_panel(
         .child(show)
         .child(div().h_px().w_full().bg(k.surface_menu_line))
         .child(on_screen)
+        .child(div().h_px().w_full().bg(k.surface_menu_line))
+        .child(preacher)
         .into_any_element()
 }
 

@@ -225,6 +225,8 @@ pub enum ShellRequest {
     ToggleMedia,
     /// Check for updates.
     CheckForUpdates,
+    /// App menu → About Kairo: the platform's About panel.
+    ShowAbout,
     /// Download the available update.
     DownloadUpdate,
     /// Quit and install the downloaded update.

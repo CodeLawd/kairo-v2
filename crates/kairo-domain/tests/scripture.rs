@@ -465,7 +465,68 @@ fn passage_follow_holds_until_the_sentence_ends() {
 }
 
 #[test]
-fn strict_follow_waits_for_most_of_the_verse() {
+fn strict_follow_recovers_the_opening_after_commentary() {
+    let cards = [
+        suggestion(
+            "v3",
+            "John",
+            11.,
+            3.,
+            "Therefore the sisters sent to Him, saying, Lord, behold, he whom You love is sick.",
+            Some(("reading", 0.)),
+        ),
+        suggestion(
+            "v4",
+            "John",
+            11.,
+            4.,
+            "When Jesus heard that, He said",
+            Some(("reading", 1.)),
+        ),
+    ];
+    let step = |progress: &PassageFollowState, words: &str| {
+        update_passage_follow_strict(progress, words, &cards, true, 2, 0).0
+    };
+    let mut progress = state("reading", 0.);
+    for phrase in [
+        "Brothers and sisters, I want",
+        "God is not confused about him.",
+        "very particular, and he knows it. So it was that Mary",
+        "her brother",
+        "was sick.",
+        "Please let's read on.",
+        "Let's read on.",
+    ] {
+        let update = step(&progress, phrase);
+        assert!(update.next_suggestion_id.is_none());
+        progress = update.state;
+    }
+    assert_eq!(progress.read_to, Some(0.));
+    // Also recover a cursor already stranded at the end with sparse evidence.
+    for mut progress in [
+        progress,
+        PassageFollowState {
+            read_to: Some(12.),
+            heard_count: Some(4.),
+            ..state("reading", 0.)
+        },
+    ] {
+        for phrase in ["Therefore, the sister sent", "to him saying, Lord, be"] {
+            let update = step(&progress, phrase);
+            assert!(update.next_suggestion_id.is_none());
+            progress = update.state;
+        }
+        assert_eq!(
+            step(&progress, "behold, the one whom you love is sick.")
+                .next_suggestion_id
+                .as_deref(),
+            Some("v4")
+        );
+    }
+}
+
+#[test]
+fn strict_follow_moves_on_with_two_words_left() {
     let matthew: Vec<_> = [
         "Blessed are the poor in spirit, For theirs is the kingdom of heaven.",
         "Blessed are those who mourn, For they shall be comforted.",
@@ -486,7 +547,7 @@ fn strict_follow_waits_for_most_of_the_verse() {
     let start = state("matt-5-3-4", 0.0);
     let next = |text: &str, strict: bool, final_text: bool| {
         let update = if strict {
-            update_passage_follow_strict(&start, text, &matthew, final_text)
+            update_passage_follow_strict(&start, text, &matthew, final_text, 2, 0).0
         } else {
             update_passage_follow(&start, text, &matthew, final_text)
         };
@@ -512,10 +573,55 @@ fn strict_follow_waits_for_most_of_the_verse() {
     // "seven"), the next verse's first words move on, live text too.
     let misheard = "Blessed are the poor in spirit for theirs is the kingdom of seven. Blessed are";
     assert_eq!(next(misheard, true, false).as_deref(), Some("matt-5-4"));
-    // Stopping before the last words to explain is not finishing the verse.
-    let paused = "Blessed are the poor in spirit for theirs is the kingdom";
-    assert_eq!(next(paused, false, true).as_deref(), Some("matt-5-4"));
-    assert_eq!(next(paused, true, true), None);
+    // With "of heaven" still to be said the next verse goes up, live text
+    // too; a word sooner it does not.
+    let two_left = "Blessed are the poor in spirit for theirs is the kingdom";
+    assert_eq!(next(two_left, true, false).as_deref(), Some("matt-5-4"));
+    let three_left = "Blessed are the poor in spirit for theirs is the";
+    assert_eq!(next(three_left, true, false), None);
+    // The operator can ask for the last word, or for more lead.
+    let at = |text: &str, words_left: usize| {
+        update_passage_follow_strict(&start, text, &matthew, false, words_left, 0)
+            .0
+            .next_suggestion_id
+            .is_some()
+    };
+    assert!(!at(two_left, 0));
+    assert!(at(whole, 0));
+    assert!(at("Blessed are the poor in spirit for theirs is", 4));
+}
+
+#[test]
+fn an_utterance_counts_towards_one_verse_at_a_time() {
+    // Psalm 136 repeats itself: the words that finished one verse, heard
+    // again as live text grows, must not finish the next.
+    let psalm: Vec<_> = [
+        "O give thanks unto the LORD; for he is good: for his mercy endureth for ever.",
+        "O give thanks unto the God of gods: for his mercy endureth for ever.",
+        "O give thanks to the Lord of lords: for his mercy endureth for ever.",
+    ]
+    .iter()
+    .enumerate()
+    .map(|(i, t)| {
+        suggestion(
+            &format!("ps-{}", i + 1),
+            "Psalms",
+            136.0,
+            (i + 1) as f64,
+            t,
+            Some(("ps", i as f64)),
+        )
+    })
+    .collect();
+    let said = "O give thanks unto the LORD for he is good for his mercy endureth";
+    let (first, used) = update_passage_follow_strict(&state("ps", 0.0), said, &psalm, false, 2, 0);
+    assert_eq!(first.next_suggestion_id.as_deref(), Some("ps-2"));
+    let grown = format!("{said} for ever");
+    let (same, still) = update_passage_follow_strict(&first.state, &grown, &psalm, false, 2, used);
+    assert_eq!(same.next_suggestion_id, None);
+    let grown = format!("{grown} O give thanks unto the God of gods for his mercy endureth");
+    let (second, _) = update_passage_follow_strict(&same.state, &grown, &psalm, false, 2, still);
+    assert_eq!(second.next_suggestion_id.as_deref(), Some("ps-3"));
 }
 
 #[test]

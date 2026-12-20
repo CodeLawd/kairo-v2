@@ -1,11 +1,14 @@
-//! Brings a ProPresenter library into Kairo: what is new is offered, what is
-//! ticked is added. Nothing already in Kairo is replaced, so running it again
+//! Brings another presentation app's library into Kairo: ProPresenter 7
+//! (songs, playlists, themes, media, timers, messages) or the songs and
+//! playlists of ProPresenter 6, EasyWorship, FreeShow, OpenLP and OpenSong.
+//! What is new is offered, what is ticked is added. Nothing already in Kairo is replaced, so running it again
 //! only adds what is missing.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use kairo_core::dialogs::{DialogKind, dialog_request};
 use kairo_domain::collections::{SETLIST_MAX, SetlistCommand};
 use kairo_domain::lyrics::LyricsImportSource;
 use kairo_domain::media::MediaLibrary;
@@ -17,38 +20,162 @@ use kairo_domain::program::{
 use kairo_domain::settings::AppSettings;
 use kairo_domain::theme_library::create_custom_theme;
 use kairo_propresenter::{Library, MediaPlaylist, Song, Theme, TimerLength};
+use kairo_switch::App;
 use kairo_ui_kit::components::PlaylistPick;
 use ui_theme::ops::Op;
 use ui_transfer::Reply;
-use ui_transfer::propresenter::{Choice, Found, Group, GroupKind, Item, ProPresenterBackend};
+use ui_transfer::propresenter::{
+    Choice, Found, From, Group, GroupKind, Item, ProPresenterBackend, Source,
+};
 
 use crate::services::ApplicationServices;
 use crate::transfer::{ServicesTransfer, TransferCommitted};
 
 impl ProPresenterBackend for ServicesTransfer {
-    fn find(&self, reply: Reply<Option<Found>>) {
+    fn sources(&self, reply: Reply<Vec<Source>>) {
         let services = self.services.clone();
         self.services.spawn(async move {
-            reply(find(&services).await);
+            reply(
+                services
+                    .core
+                    .blocking(sources)
+                    .await
+                    .map_err(|e| e.to_string()),
+            );
         });
     }
 
-    fn import(&self, choice: Choice, playlist: PlaylistPick, reply: Reply<String>) {
+    fn find(&self, from: From, reply: Reply<Option<Found>>) {
         let services = self.services.clone();
         self.services.spawn(async move {
-            reply(import(&services, choice, playlist).await);
+            reply(find(&services, &from).await);
+        });
+    }
+
+    fn import(&self, from: From, choice: Choice, playlist: PlaylistPick, reply: Reply<String>) {
+        let services = self.services.clone();
+        self.services.spawn(async move {
+            reply(import(&services, &from, choice, playlist).await);
+        });
+    }
+
+    fn choose_folder(&self, reply: Reply<Option<PathBuf>>) {
+        let services = self.services.clone();
+        self.services.spawn(async move {
+            let picked = services
+                .actions()
+                .dialogs
+                .pick(dialog_request(DialogKind::ImportLibrary, None))
+                .await
+                .map(|folders| folders.into_iter().next());
+            reply(picked.map_err(|e| e.to_string()));
         });
     }
 }
 
-async fn library(services: &ApplicationServices) -> Result<Option<Library>, String> {
+/// ProPresenter 7 and 22, read by `kairo_propresenter`; the rest by
+/// `kairo_switch`.
+const PROPRESENTER: &str = "propresenter";
+
+/// Every app, ProPresenter first; each says whether its library is here.
+fn sources() -> Vec<Source> {
+    let mut out = vec![Source {
+        app: PROPRESENTER.into(),
+        name: "ProPresenter".into(),
+        found: kairo_propresenter::find_workspace().is_some(),
+        icon: icon(PROPRESENTER, &["ProPresenter.app", "ProPresenter 7.app"]),
+    }];
+    out.extend(
+        [
+            App::ProPresenter6,
+            App::EasyWorship,
+            App::FreeShow,
+            App::OpenLp,
+            App::OpenSong,
+        ]
+        .into_iter()
+        .map(|app| Source {
+            app: app.id().into(),
+            name: app.name().into(),
+            found: app.find().is_some(),
+            icon: icon(app.id(), &[&format!("{}.app", app.name())]),
+        }),
+    );
+    out
+}
+
+/// The installed app's own icon, saved once as a PNG Kairo can draw.
+fn icon(app: &str, bundles: &[&str]) -> Option<PathBuf> {
+    let home = dirs::home_dir();
+    let bundle = bundles.iter().find_map(|name| {
+        [
+            Some(PathBuf::from("/Applications")),
+            home.as_ref().map(|h| h.join("Applications")),
+        ]
+        .into_iter()
+        .flatten()
+        .map(|dir| dir.join(name))
+        .find(|path| path.is_dir())
+    })?;
+    let out = std::env::temp_dir()
+        .join("kairo-app-icons")
+        .join(format!("{app}.png"));
+    if out.is_file() {
+        return Some(out);
+    }
+    std::fs::create_dir_all(out.parent()?).ok()?;
+    // The app itself, so a link to it does not get a shortcut badge.
+    let png = icon_png(&bundle.canonicalize().ok()?)?;
+    std::fs::write(&out, png).ok()?;
+    Some(out)
+}
+
+#[cfg(target_os = "macos")]
+fn icon_png(bundle: &Path) -> Option<Vec<u8>> {
+    use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep, NSWorkspace};
+    use objc2_foundation::{NSDictionary, NSSize, NSString};
+    let image =
+        NSWorkspace::sharedWorkspace().iconForFile(&NSString::from_str(&bundle.to_string_lossy()));
+    image.setSize(NSSize::new(64., 64.));
+    let tiff = image.TIFFRepresentation()?;
+    let rep = NSBitmapImageRep::imageRepWithData(&tiff)?;
+    // SAFETY: an empty dictionary of the type the method asks for.
+    let png = unsafe {
+        rep.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new())
+    }?;
+    Some(png.to_vec())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn icon_png(_: &Path) -> Option<Vec<u8>> {
+    None
+}
+
+fn app_name(app: &str) -> &'static str {
+    App::from_id(app).map_or("ProPresenter", App::name)
+}
+
+async fn library(services: &ApplicationServices, from: &From) -> Result<Option<Library>, String> {
+    let from = from.clone();
     services
         .core
-        .blocking(|| {
-            kairo_propresenter::find_workspace()
-                .map(|workspace| kairo_propresenter::read(&workspace))
-                .transpose()
-                .map_err(|e| e.to_string())
+        .blocking(move || {
+            let folder = from.folder.as_deref();
+            match App::from_id(&from.app) {
+                None => folder
+                    .map_or_else(
+                        kairo_propresenter::find_workspace,
+                        kairo_propresenter::workspace_in,
+                    )
+                    .map(|workspace| kairo_propresenter::read(&workspace))
+                    .transpose()
+                    .map_err(|e| e.to_string()),
+                Some(app) => folder
+                    .map_or_else(|| app.find(), |f| app.library_in(f))
+                    .map(|path| app.read(&path))
+                    .transpose()
+                    .map_err(|e| e.to_string()),
+            }
         })
         .await
         .map_err(|e| e.to_string())?
@@ -133,8 +260,9 @@ fn counted(name: &str, count: usize, unit: &str) -> String {
 
 const LOOK: &str = "look";
 
-async fn find(services: &ApplicationServices) -> Result<Option<Found>, String> {
-    let Some(library) = library(services).await? else {
+async fn find(services: &ApplicationServices, from: &From) -> Result<Option<Found>, String> {
+    let name = app_name(&from.app);
+    let Some(library) = library(services, from).await? else {
         return Ok(None);
     };
     let here = songs_here(services, &library.songs).await?;
@@ -211,9 +339,11 @@ async fn find(services: &ApplicationServices) -> Result<Option<Found>, String> {
     let mut left = Vec::new();
     match library.other_presentations {
         0 => {}
-        1 => left.push("1 presentation isn’t a song, so it stays in ProPresenter.".to_owned()),
+        1 => left.push(format!(
+            "1 presentation isn’t a song, so it stays in {name}."
+        )),
         n => left.push(format!(
-            "{n} presentations aren’t songs, so they stay in ProPresenter."
+            "{n} presentations aren’t songs, so they stay in {name}."
         )),
     }
     if library.unreadable > 0 {
@@ -233,14 +363,16 @@ async fn find(services: &ApplicationServices) -> Result<Option<Found>, String> {
 /// the rest still comes in.
 async fn import(
     services: &Arc<ApplicationServices>,
+    from: &From,
     choice: Choice,
     playlist: PlaylistPick,
 ) -> Result<String, String> {
-    let library = library(services)
+    let name = app_name(&from.app);
+    let library = library(services, from)
         .await?
-        .ok_or("ProPresenter’s library is no longer on this computer.")?;
+        .ok_or(format!("{name}’s library is no longer where it was."))?;
     let wants = |kind: GroupKind, id: &str| choice.contains(&(kind, id.to_owned()));
-    let mut report = Report::default();
+    let mut report = Report::new(name);
 
     let mut ids = songs_here(services, &library.songs).await?;
     let songs: Vec<&Song> = library
@@ -276,7 +408,7 @@ async fn import(
         .filter_map(|s| ids.get(&s.path).cloned())
         .collect();
     if !new.is_empty() {
-        add_to_playlist(services, playlist, &new, &mut report);
+        add_to_playlist(services, playlist, &new, name, &mut report);
     }
     let mut lists = 0;
     for (i, list) in library.playlists.iter().enumerate() {
@@ -389,6 +521,7 @@ fn add_to_playlist(
     services: &ApplicationServices,
     playlist: PlaylistPick,
     songs: &[String],
+    name: &str,
     report: &mut Report,
 ) {
     let list_id = match playlist {
@@ -398,7 +531,7 @@ fn add_to_playlist(
     };
     let added = services
         .setlist
-        .add_songs(list_id.as_deref(), "ProPresenter songs", songs);
+        .add_songs(list_id.as_deref(), &format!("{name} songs"), songs);
     let state = match added {
         Ok(state) => state,
         Err(error) => return report.failed("the songs to your playlist", &error.to_string()),
@@ -544,14 +677,23 @@ fn kairo_now() -> f64 {
 }
 
 /// What to tell the user.
-#[derive(Default)]
 struct Report {
+    from: &'static str,
     done: Vec<String>,
     failed: Vec<String>,
     notes: Vec<String>,
 }
 
 impl Report {
+    fn new(from: &'static str) -> Self {
+        Self {
+            from,
+            done: Vec::new(),
+            failed: Vec::new(),
+            notes: Vec::new(),
+        }
+    }
+
     fn added(&mut self, count: usize, unit: &str) {
         match count {
             0 => {}
@@ -568,9 +710,13 @@ impl Report {
     fn line(self) -> String {
         let mut line = match self.done.split_last() {
             None => "Nothing was imported.".to_owned(),
-            Some((last, [])) => format!("Imported {last} from ProPresenter."),
+            Some((last, [])) => format!("Imported {last} from {}.", self.from),
             Some((last, rest)) => {
-                format!("Imported {} and {last} from ProPresenter.", rest.join(", "))
+                format!(
+                    "Imported {} and {last} from {}.",
+                    rest.join(", "),
+                    self.from
+                )
             }
         };
         match &self.failed[..] {
@@ -593,8 +739,8 @@ mod tests {
 
     #[test]
     fn the_result_names_what_came_in_and_what_did_not() {
-        assert_eq!(Report::default().line(), "Nothing was imported.");
-        let mut report = Report::default();
+        assert_eq!(Report::new("ProPresenter").line(), "Nothing was imported.");
+        let mut report = Report::new("ProPresenter");
         report.added(4, "song");
         report.added(0, "playlist");
         report.added(1, "timer");
@@ -602,13 +748,13 @@ mod tests {
             report.line(),
             "Imported 4 songs and 1 timer from ProPresenter."
         );
-        let mut report = Report::default();
+        let mut report = Report::new("EasyWorship");
         report.added(2, "theme");
         report.failed("Sunday", "x");
         report.failed("Evening", "x");
         assert_eq!(
             report.line(),
-            "Imported 2 themes from ProPresenter. Couldn’t import Sunday and 1 more."
+            "Imported 2 themes from EasyWorship. Couldn’t import Sunday and 1 more."
         );
     }
 }

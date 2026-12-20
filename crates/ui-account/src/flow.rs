@@ -76,7 +76,7 @@ impl AccountFlow {
         flow
     }
 
-    /// Lets setup offer a ProPresenter library found on this computer.
+    /// Lets setup offer another app's library found on this computer.
     pub fn set_import(&mut self, backend: Arc<dyn ProPresenterBackend>, cx: &mut Context<Self>) {
         if let Some((wizard, _)) = &self.wizard {
             offer_import(wizard, &backend, cx);

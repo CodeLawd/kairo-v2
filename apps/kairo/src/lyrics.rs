@@ -210,10 +210,10 @@ impl LyricsBackend for ServicesLyrics {
             })
         };
         let import = {
-            let mut requests = services.core.watch::<crate::services::ImportRequested>();
+            let mut requests = services.core.stream::<crate::services::ImportRequested>();
             let sink = sink.clone();
             services.runtime().spawn(async move {
-                while let Some(request) = requests.next().await {
+                while let Some(request) = requests.event().await {
                     if request.0 == kairo_domain::import_menu::ImportKind::Lyrics {
                         sink(LyricsFeed::OpenImport);
                     }
@@ -222,11 +222,11 @@ impl LyricsBackend for ServicesLyrics {
         };
         // A `.kairo` import changed the library (`commitKairoImport`).
         let committed = {
-            let mut done = services.core.watch::<crate::transfer::TransferCommitted>();
+            let mut done = services.core.stream::<crate::transfer::TransferCommitted>();
             let sink = sink.clone();
             let services = services.clone();
             services.clone().runtime().spawn(async move {
-                while done.next().await.is_some() {
+                while done.event().await.is_some() {
                     match services.lyrics.get_library().await {
                         Ok(library) => sink(LyricsFeed::Songs(library)),
                         Err(error) => tracing::error!(%error, "[Lyrics] library read failed"),

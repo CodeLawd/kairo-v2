@@ -197,11 +197,13 @@ fn resume_wording_alone_resumes_the_newest_main_reading() {
 #[test]
 fn resume_continues_after_the_last_verse_heard_read() {
     let mut service = Service::luke_then_romans();
-    service.0.note_shown(&citation("Luke", 1.0, 65.0), 100_000);
+    service
+        .0
+        .note_shown(&citation("Luke", 1.0, 65.0), None, 100_000);
     service.0.note_read("Luke", 1.0, 65.0, 101_000);
     service
         .0
-        .note_shown(&citation("Romans", 8.0, 28.0), 110_000);
+        .note_shown(&citation("Romans", 8.0, 28.0), None, 110_000);
     assert_eq!(
         refs(service.say(130, "Let's pick up where we left off.")),
         ["Luke 1:66"]
@@ -314,6 +316,7 @@ fn a_resume_no_rule_places_goes_to_the_model_with_the_readings() {
         reference: citation(book, chapter, verse),
         detection_type: DetectionType::Partial,
         confidence: 0.8,
+        action: None,
     };
     let found = service.0.publish_model_result(
         &work,

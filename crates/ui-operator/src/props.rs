@@ -1141,7 +1141,7 @@ pub fn hex_hsla(value: &str) -> Option<Hsla> {
     let full: String = match d.len() {
         6 => d.to_owned(),
         3 => d.chars().flat_map(|c| [c, c]).collect(),
-        8 => d[..6].to_owned(),
+        8 => d.get(..6)?.to_owned(),
         _ => return None,
     };
     if !full.chars().all(|c| c.is_ascii_hexdigit()) {
@@ -2746,6 +2746,8 @@ mod tests {
         assert_eq!(hex_or("red", "#ffffff"), "#ffffff");
         assert!(hex_hsla("#ff0000").is_some());
         assert!(hex_hsla("rgba(0,0,0,1)").is_none());
+        // Eight bytes, and the sixth is inside the "é".
+        assert!(hex_hsla("#12345é7").is_none());
         let mut t = new_object(Tool::Text, None).unwrap();
         if let PropObject::Text { text, .. } = &mut t {
             text.clear();

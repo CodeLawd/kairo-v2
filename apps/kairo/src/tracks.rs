@@ -185,10 +185,10 @@ pub fn install(
         });
     })
     .detach();
-    let mut requests = services.core.watch::<crate::services::ImportRequested>();
+    let mut requests = services.core.stream::<crate::services::ImportRequested>();
     let weak = panel.downgrade();
     cx.spawn(async move |cx| {
-        while let Some(request) = requests.next().await {
+        while let Some(request) = requests.event().await {
             if request.0 == kairo_domain::import_menu::ImportKind::Audio
                 && weak.update(cx, |p, cx| p.import_request(cx)).is_err()
             {

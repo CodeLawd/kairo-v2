@@ -177,6 +177,29 @@ fn watch_replays_latest_and_stream_reports_ordered_gap() {
 }
 
 #[test]
+fn emitted_events_reach_streams_only_and_event_skips_a_gap() {
+    block_on(async {
+        let core = core();
+        let pub_ = core.publisher();
+        let mut watch = core.watch::<u32>();
+        let mut stream = core.stream::<u32>();
+        // 70 events overflow the 64-slot buffer; `event` steps over the gap.
+        for value in 0_u32..70 {
+            pub_.emit(value);
+        }
+        assert_eq!(stream.event().await.as_deref(), Some(&6));
+        // `emit` never touches the snapshot a `watch` reads (the File → Import bug).
+        assert_eq!(watch.latest(), None);
+        drop(pub_);
+        drop(core);
+        for value in 7..70 {
+            assert_eq!(stream.event().await.as_deref(), Some(&value));
+        }
+        assert_eq!(stream.event().await, None);
+    });
+}
+
+#[test]
 #[ignore = "round-trip measurement"]
 fn call_round_trip() {
     block_on(async {

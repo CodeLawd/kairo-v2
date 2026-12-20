@@ -5,7 +5,7 @@ use kairo_domain::scripture::plan::verse_key;
 use kairo_domain::scripture::spoken_translations::find_spoken_translations;
 use kairo_domain::transcript::{InterimResult, TranscriptResult};
 use kairo_orchestrator::detector::{
-    Detector, DetectorEvent, LiveDetector, ReadingPassage, ScriptureReference,
+    Detector, DetectorEvent, LiveDetector, PausedReading, ReadingPassage, ScriptureReference,
 };
 use kairo_orchestrator::voice::BoxFuture;
 use kairo_scripture::live_detector::{ScriptureResolver, TranscriptKind};
@@ -300,6 +300,16 @@ impl QuoteDetector {
             }
             return;
         }
+        // Keep parallel accounts together, with the active chapter first.
+        // Preserve ambiguity so ranking alone never authorises projection.
+        if matches.len() > 1
+            && let Some(reading) = state.reading.as_ref()
+        {
+            matches.sort_by_key(|m| {
+                !(m.candidate.book.eq_ignore_ascii_case(&reading.book)
+                    && m.candidate.chapter == reading.chapter)
+            });
+        }
         let candidates = matches
             .iter()
             .map(|m| m.candidate.clone())
@@ -355,6 +365,7 @@ impl QuoteDetector {
         let refs = matches
             .into_iter()
             .map(|m| ScriptureReference {
+                intent: Default::default(),
                 book: m.candidate.book,
                 chapter: m.candidate.chapter,
                 verse_start: m.candidate.verse,
@@ -376,9 +387,19 @@ impl QuoteDetector {
                 provisional: search.provisional,
                 quote_evidence: Some(search.evidence.clone()),
                 translations: translations.clone(),
+                joins: false,
+                action: Default::default(),
+                request: 0,
+                turn: self.local.turn(),
             })
-            .collect();
+            .collect::<Vec<_>>();
         drop(state);
+        if let [quote] = refs.as_slice()
+            && !quote.ambiguous
+            && !quote.provisional
+        {
+            self.local.note_quoted(quote);
+        }
         let _ = self.events.send(DetectorEvent::Detection(refs));
     }
 }
@@ -486,13 +507,28 @@ impl Detector for QuoteDetector {
         self.local.set_reading_passage(passage.clone());
         lock(&self.state).reading = passage;
     }
-    fn note_shown(&self, book: &str, chapter: f64, verse: f64) {
-        self.local.note_shown(book, chapter, verse);
+    fn note_shown(&self, book: &str, chapter: f64, verse: f64, translation: &str) {
+        self.local.note_shown(book, chapter, verse, translation);
     }
     fn note_read(&self, book: &str, chapter: f64, verse: f64) {
         self.local.note_read(book, chapter, verse);
     }
-    fn paused_reading(&self) -> Option<(String, f64, f64)> {
+    fn operator_took_over(&self) {
+        self.local.operator_took_over();
+    }
+    fn turn(&self) -> u64 {
+        self.local.turn()
+    }
+    fn handled_instruction(&self) -> bool {
+        self.local.handled_instruction()
+    }
+    fn instruction_open(&self) -> bool {
+        self.local.instruction_open()
+    }
+    fn set_context(&self, speech: kairo_domain::settings::ContextSpeech, requests: bool) {
+        self.local.set_context(speech, requests);
+    }
+    fn paused_reading(&self) -> Option<PausedReading> {
         self.local.paused_reading()
     }
     fn is_general_quote_current(&self, reference: &ScriptureReference) -> bool {
@@ -623,6 +659,23 @@ mod tests {
         assert!(detector.is_general_quote_current(&refs[0]));
         source.allowed.store(false, Ordering::Relaxed);
         assert!(!detector.is_general_quote_current(&refs[0]));
+        detector.destroy();
+    }
+    /// "Next verse" after a quote nobody named means the verse after it.
+    #[tokio::test]
+    async fn the_verse_after_a_quote_can_be_asked_for() {
+        let (detector, _, mut events) = detector();
+        detector.on_final(&final_result(
+            "give and it shall be given unto you good measure pressed down",
+        ));
+        assert_eq!(detection(&mut events).await[0].verse_start, 38.);
+        detector.on_final(&final_result("Next verse, verse thirty nine."));
+        let refs = detection(&mut events).await;
+        assert_eq!(
+            (refs[0].book.as_str(), refs[0].chapter, refs[0].verse_start),
+            ("Luke", 6., 39.)
+        );
+        assert!(!refs[0].suggestion_only);
         detector.destroy();
     }
     #[tokio::test]

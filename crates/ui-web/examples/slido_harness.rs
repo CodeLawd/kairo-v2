@@ -25,6 +25,9 @@ use ui_web::{HostOptions, SlidoWebHost};
 
 const SELECTORS: &str = include_str!("../../kairo-audience/src/slido/selectors.js");
 
+/// Nothing listens here, so the load fails.
+const REFUSED: &str = "http://127.0.0.1:49151/";
+
 const FIXTURE: &str = r#"<!doctype html><meta charset=utf-8><body>
 <div class="question-item" data-qid="7"><div data-testid="question-author">Anna</div><div data-testid="question-text">A visible question?</div><button class="score__btn--plus"><span>12</span></button></div>
 <div class="question-item" data-qid="8" hidden><div data-testid="question-text">Hidden must stay hidden</div><button class="score__btn--plus"><span>99</span></button></div>
@@ -163,7 +166,7 @@ fn fixture_options(dir: PathBuf, port: u16) -> HostOptions {
     let mut options = HostOptions::new(dir);
     let origin = format!("http://127.0.0.1:{port}/");
     options.navigation = Some(Arc::new(move |url| {
-        url.starts_with(&origin) || allowed_slido_frame_navigation(url)
+        url.starts_with(&origin) || url == REFUSED || allowed_slido_frame_navigation(url)
     }));
     options
 }
@@ -279,6 +282,16 @@ async fn fixture(host: SlidoWebHost, port: u16) {
         result["host"]
     );
     probe.window.destroy();
+
+    // 4. No connection: the address poll must survive a page without an address.
+    let offline = open(&host, String::new(), REFUSED.into(), false).await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    check!(
+        offline.window.current_url() == REFUSED,
+        "a page that cannot load keeps its address ({})",
+        offline.window.current_url()
+    );
+    offline.window.destroy();
 
     println!("fixture: all checks passed");
 }

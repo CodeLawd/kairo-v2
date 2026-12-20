@@ -175,6 +175,8 @@ async fn engine_client_follows_program_surface_rules() {
     );
     assert_eq!(shown.theme, theme, "the theme survives the trip");
 
+    verify_scripture_frames(&engine).await;
+
     let page = |n: f64| DocumentSlide {
         id: "deck".into(),
         page: n,
@@ -320,5 +322,96 @@ async fn a_card_output_without_its_card_still_composes() {
             .wait_frame("card", sent.seq, Duration::from_secs(5))
             .await,
         "the slide reaches a composed frame"
+    );
+
+    // What a scripture trace waits for (plan 012): a push to its frame.
+    assert!(!surfaces.slide_frame("none".into()).await);
+    let mut waits = Vec::new();
+    for verse in 1..=100 {
+        let pushed = std::time::Instant::now();
+        assert!(
+            surfaces
+                .show_slide(
+                    "card".into(),
+                    format!("John 3:{verse}"),
+                    format!("Verse {verse}: for God so loved the world"),
+                    DEFAULT_OVERLAY_THEME.clone(),
+                    None,
+                )
+                .await
+        );
+        assert!(surfaces.slide_frame("card".into()).await, "verse {verse}");
+        waits.push(pushed.elapsed());
+    }
+    waits.sort();
+    eprintln!(
+        "push to frame: p50 {:?} p95 {:?} p99 {:?}",
+        waits[49], waits[94], waits[98]
+    );
+}
+
+/// Use the rehearsal display above. Wait for each individual command so a
+/// transient wrong slide cannot disappear behind the final correct frame.
+async fn verify_scripture_frames(engine: &EngineHandle) {
+    use kairo_orchestrator::detector::{Detector, DetectorEvent, LiveDetector, can_auto_present};
+    let detector = LiveDetector::new(None, Default::default(), None, std::sync::Arc::new(|| None));
+    let mut notices = detector.subscribe();
+    let mut frames = engine.subscribe();
+    let mut transitions = Vec::new();
+    for (index, phrase) in [
+        "Don't show 1 Corinthians 13:4 yet",
+        "Put it up now",
+        "We'll turn to Romans 8:28 later",
+        "John three sixteen, sorry, seventeen",
+    ]
+    .iter()
+    .enumerate()
+    {
+        detector.on_final(
+            &serde_json::from_value(serde_json::json!({
+                "id": index.to_string(), "text": phrase, "words": [],
+                "timestamp": index, "duration": 1, "isFinal": true
+            }))
+            .unwrap(),
+        );
+        while !notices.is_empty() {
+            let DetectorEvent::Detection(refs) = notices.try_recv().unwrap() else {
+                continue;
+            };
+            for r in refs.iter().filter(|r| can_auto_present(r)) {
+                let reference = format!("{} {}:{}", r.book, r.chapter, r.verse_start);
+                let sent = engine.command(Command::ShowSlide {
+                    output: "screen".into(),
+                    source: "screen".into(),
+                    slide: SlideContent {
+                        reference: reference.clone(),
+                        text: reference.clone(),
+                        theme: Json::encode(&*DEFAULT_OVERLAY_THEME),
+                        colored_lines: None,
+                    },
+                    instant: true,
+                });
+                assert!(sent.accepted);
+                tokio::time::timeout(Duration::from_secs(5), async {
+                    loop {
+                        if let EngineEvent::Engine(Event::FrameCommitted { output, seq }) =
+                            frames.recv().await.unwrap()
+                            && output == "screen"
+                            && seq == sent.seq
+                        {
+                            break;
+                        }
+                    }
+                })
+                .await
+                .expect("scripture command reached the rehearsal display");
+                transitions.push((index, reference));
+            }
+        }
+    }
+    detector.destroy();
+    assert_eq!(
+        transitions,
+        [(1, "1 Corinthians 13:4".into()), (3, "John 3:17".into())]
     );
 }

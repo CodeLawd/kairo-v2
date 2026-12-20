@@ -195,12 +195,12 @@ fn enum_value_lists_match() {
         (
             "import-menu.IMPORT_OPTIONS",
             Some("kind"),
-            // The ProPresenter library is native only.
+            // The ProPresenter library and the combined Slides item are native only.
             strings(
                 &ImportKind::ALL
                     .iter()
                     .copied()
-                    .filter(|kind| *kind != ImportKind::ProPresenter)
+                    .filter(|kind| !matches!(kind, ImportKind::ProPresenter | ImportKind::Slides))
                     .collect::<Vec<_>>(),
                 ImportKind::as_str,
             ),

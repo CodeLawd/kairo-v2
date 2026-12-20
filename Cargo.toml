@@ -15,6 +15,7 @@ members = [
     "crates/kairo-stt",
     "crates/kairo-lyrics",
     "crates/kairo-propresenter",
+    "crates/kairo-switch",
     "crates/kairo-media",
     "crates/kairo-orchestrator",
     "crates/kairo-output",

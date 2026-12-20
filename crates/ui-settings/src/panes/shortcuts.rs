@@ -13,7 +13,9 @@ use gpui_kit::{
     Role, SharedString, StatefulInteractiveElement, Styled, Subscription, Window, div,
     prelude::FluentBuilder, px,
 };
-use kairo_domain::keyboard_shortcuts::{SHORTCUT_COMMANDS, bindings_for, shortcut_label};
+use kairo_domain::keyboard_shortcuts::{
+    SHORTCUT_COMMANDS, bindings_for, shortcut_label, uses_function_keys,
+};
 use kairo_domain::settings::{AppSettings, ShortcutBindings, ShortcutCommand};
 use kairo_ui_kit::KairoThemeExt;
 use kairo_ui_kit::tokens::{TextStep, radius, text};
@@ -326,6 +328,14 @@ impl SettingsWindow {
                     .text_color(k.text(TextStep::T400))
                     .child("Shortcuts work while Kairo is focused. Click a binding and press a key combination. Live commands pause while typing or using a dialog."),
             )
+            .when(cfg!(target_os = "macos") && uses_function_keys(&pane.draft), |this| {
+                this.child(
+                    div()
+                        .text_size(text::LABEL.size)
+                        .text_color(k.text(TextStep::T400))
+                        .child("Function keys work without fn while Kairo is in front. Hold fn for brightness and volume."),
+                )
+            })
             .children(groups)
             .when_some(pane.error.clone(), |this, error| {
                 this.child(

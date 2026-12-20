@@ -181,11 +181,11 @@ impl ScriptureBackend for ServicesScripture {
             }));
         }
         {
-            let mut done = core.watch::<crate::transfer::TransferCommitted>();
+            let mut done = core.stream::<crate::transfer::TransferCommitted>();
             let sink = sink.clone();
             let services = services.clone();
             tasks.push(runtime.spawn(async move {
-                while done.next().await.is_some() {
+                while done.event().await.is_some() {
                     sink(ScriptureFeed::Plans(services.plans.list_plans()));
                 }
             }));

@@ -144,11 +144,18 @@ pub struct OrchestratorConfig {
     pub confidence_threshold: f64,
     pub auto_present_delay_sec: f64,
     /// Detected passages (ranges) auto-present their first verse too.
-    #[serde(default)]
+    #[serde(default = "crate::settings::default_true")]
     pub auto_present_passages: bool,
     /// The screen moves on as a passage is read aloud.
-    #[serde(default)]
+    #[serde(default = "crate::settings::default_true")]
     pub follow_along: bool,
+    /// Words of a verse still to be read when it does.
+    #[serde(default = "crate::settings::default_follow_words_left")]
+    pub follow_words_left: f64,
+    #[serde(default)]
+    pub context_speech: crate::settings::ContextSpeech,
+    #[serde(default)]
+    pub context_requests: bool,
     /// Scripture clears once its passage has been read through.
     #[serde(default)]
     pub auto_clear: bool,

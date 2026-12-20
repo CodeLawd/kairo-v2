@@ -88,10 +88,10 @@ impl ui_transfer::TransferBackend for ServicesTransfer {
         let runtime = services.runtime();
         let mut tasks = Vec::new();
         tasks.push(runtime.spawn({
-            let mut opened = services.core.watch::<KairoOpened>();
+            let mut opened = services.core.stream::<KairoOpened>();
             let sink = sink.clone();
             async move {
-                while let Some(value) = opened.next().await {
+                while let Some(value) = opened.event().await {
                     sink(match &*value {
                         KairoOpened::Preview(preview) => TransferFeed::Opened(preview.clone()),
                         KairoOpened::Error { error, file_name } => {
@@ -102,30 +102,30 @@ impl ui_transfer::TransferBackend for ServicesTransfer {
             }
         }));
         tasks.push(runtime.spawn({
-            let mut notices = services.core.watch::<TransferNotice>();
+            let mut notices = services.core.stream::<TransferNotice>();
             let sink = sink.clone();
             async move {
-                while let Some(value) = notices.next().await {
+                while let Some(value) = notices.event().await {
                     sink(TransferFeed::Notice(value.0.clone()));
                 }
             }
         }));
         tasks.push(runtime.spawn({
-            let mut picks = services.core.watch::<PickSongs>();
+            let mut picks = services.core.stream::<PickSongs>();
             let sink = sink.clone();
             async move {
-                while let Some(value) = picks.next().await {
+                while let Some(value) = picks.event().await {
                     sink(TransferFeed::PickSongs(value.0.clone()));
                 }
             }
         }));
         // File → Import → Kairo file (`useImportRequest(['kairo'])`).
         tasks.push(runtime.spawn({
-            let mut requests = services.core.watch::<ImportRequested>();
+            let mut requests = services.core.stream::<ImportRequested>();
             let services = services.clone();
             let sink = sink.clone();
             async move {
-                while let Some(request) = requests.next().await {
+                while let Some(request) = requests.event().await {
                     match request.0 {
                         ImportKind::Kairo => pick(&services).await,
                         ImportKind::ProPresenter => sink(TransferFeed::ProPresenter),
@@ -135,10 +135,10 @@ impl ui_transfer::TransferBackend for ServicesTransfer {
             }
         }));
         tasks.push(runtime.spawn({
-            let mut committed = services.core.watch::<TransferCommitted>();
+            let mut committed = services.core.stream::<TransferCommitted>();
             let services = services.clone();
             async move {
-                while committed.next().await.is_some() {
+                while committed.event().await.is_some() {
                     if let Ok(songs) = services.lyrics.get_library().await {
                         sink(TransferFeed::Songs(rows(songs)));
                     }

@@ -418,8 +418,8 @@ impl TransferHost {
         let frame = cx.new(|cx| {
             MovableDialog::new(
                 "propresenter-import",
-                "Import from ProPresenter",
-                dialog_size(window, 512., 640.),
+                "Import from another app",
+                dialog_size(window, 512., 600.),
                 window,
                 cx,
             )
@@ -465,18 +465,26 @@ impl TransferHost {
     ) -> Option<AnyElement> {
         let open = self.propresenter.as_ref()?;
         let (chooser, frame) = (open.chooser.clone(), open.frame.clone());
-        let (some, busy, nothing) = {
+        let (some, busy, nothing, label, title) = {
             let c = chooser.read(cx);
-            (c.has_something(), c.busy(), c.choice().is_empty())
+            let title: SharedString = c.source_name().map_or_else(
+                || "Import from another app".into(),
+                |n| format!("Import from {n}").into(),
+            );
+            (
+                c.has_something(),
+                c.busy(),
+                c.choice().is_empty(),
+                c.import_label(),
+                title,
+            )
         };
         let handle = frame.update(cx, |f, cx| f.drag_handle("propresenter-import-drag", cx));
-        let header = handle
-            .modal_header("Import from ProPresenter", cx)
-            .child(Self::close_button(
-                ids::PROPRESENTER_CLOSE,
-                cx,
-                Self::close_propresenter,
-            ));
+        let header = handle.modal_header(title, cx).child(Self::close_button(
+            ids::PROPRESENTER_CLOSE,
+            cx,
+            Self::close_propresenter,
+        ));
         let footer = h_flex()
             .justify_end()
             .gap_2()
@@ -494,7 +502,7 @@ impl TransferHost {
             .when(some, |footer| {
                 let chooser = chooser.clone();
                 footer.child(
-                    primary_button(ids::PROPRESENTER, "Import", cx)
+                    primary_button(ids::PROPRESENTER, label, cx)
                         .loading(busy)
                         .disabled(busy || nothing)
                         .on_click(move |_, _, cx| chooser.update(cx, |c, cx| c.run(cx))),

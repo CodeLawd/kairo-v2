@@ -1,0 +1,161 @@
+// One scenario a line: what the preacher says (finals, in order) and the
+// references that must reach the screen, in order. "(KJV)" is implied unless
+// a translation is given. `offer` names an expected reading offer; `known`
+// marks a gap that is reported but not failed.
+//
+// ── negatives: numbers and names that are not scripture ──
+{"tag":"negative","say":["There were twenty-eight people here last week"],"show":[]}
+{"tag":"negative","say":["John is a good friend of mine"],"show":[]}
+{"tag":"negative","say":["Matthew, can you come up here please"],"show":[]}
+{"tag":"negative","say":["Mark my words, three things will happen"],"show":[]}
+{"tag":"negative","say":["We will sing hymn number 316"],"show":[]}
+{"tag":"negative","say":["Service starts at 10:30"],"show":[]}
+{"tag":"negative","say":["I lost my job 2 years ago"],"show":[]}
+{"tag":"negative","say":["Luke and James are the ushers today"],"show":[]}
+{"tag":"negative","say":["Our offering this morning came to 3,000"],"show":[]}
+{"tag":"negative","say":["Peter, Paul and Mary were singers"],"show":[]}
+{"tag":"negative","say":["In 1999 I gave my life to Christ"],"show":[]}
+{"tag":"negative","say":["Brother Daniel is 40 years old"],"show":[]}
+{"tag":"negative","say":["Please call 0803 555 1234"],"show":[]}
+{"tag":"negative","say":["We have three services, at 7, 9 and 11"],"show":[]}
+{"tag":"negative","say":["Chapter one of my life was difficult"],"show":[]}
+{"tag":"negative","say":["Page 12 of the bulletin has the announcements"],"show":[]}
+{"tag":"negative","say":["Let's sing the second verse again"],"show":[]}
+{"tag":"negative","say":["Verse two of the song says it beautifully"],"show":[]}
+{"tag":"negative","say":["Jonah and his wife just had twins"],"show":[]}
+{"tag":"negative","say":["Esther, thank you for the flowers"],"show":[]}
+{"tag":"negative","say":["Ruth 2 is my daughter's favourite netball team"],"show":[]}
+{"tag":"negative","say":["The Acts of kindness committee meets at 5"],"show":[]}
+{"tag":"negative","say":["Amos 2 times a week goes to the gym"],"show":[]}
+{"tag":"negative","say":["Number one, God is faithful. Number two, God is good"],"show":[]}
+{"tag":"negative","say":["Psalms are songs of praise"],"show":[]}
+{"tag":"negative","say":["Genesis means beginning"],"show":[]}
+{"tag":"negative","say":["Revelation knowledge comes from God"],"show":[]}
+{"tag":"negative","say":["Romans were the rulers in those days"],"show":[]}
+{"tag":"negative","say":["Job well done to the choir"],"show":[]}
+{"tag":"negative","say":["James 5 minutes please, we are running late"],"show":[]}
+//
+// ── invalid references ──
+{"tag":"invalid","say":["John 3:99"],"show":[]}
+{"tag":"invalid","say":["Jude 2:1"],"show":[]}
+{"tag":"invalid","say":["Psalm 151:1"],"show":[]}
+{"tag":"invalid","say":["Genesis 51:1"],"show":[]}
+{"tag":"invalid","say":["Obadiah 1:22"],"show":[]}
+//
+// ── hold: named, but not for the screen yet ──
+{"tag":"hold","say":["Don't put it on the screen yet, Romans 12:1"],"show":[]}
+{"tag":"hold","say":["Don't show Romans 12:1 yet"],"show":[]}
+{"tag":"hold","say":["Do not put up John 3:16"],"show":[]}
+{"tag":"hold","say":["Hold Romans 8:28 for me"],"show":[]}
+{"tag":"hold","say":["Let's not put Psalm 23:1 on the screen"],"show":[]}
+{"tag":"hold","say":["Don't put it up yet. John 3:16"],"show":[]}
+{"tag":"hold","say":["Before we put it up, hold on, Romans 12:1"],"show":[],"known":"\"hold on\" is often filler before a verse"}
+//
+// ── defer: coming later ──
+{"tag":"defer","say":["I will come to John 3:16 later, don't worry"],"show":[]}
+{"tag":"defer","say":["We will get to Romans 12:1 in a moment"],"show":[]}
+{"tag":"defer","say":["Later on we will look at Hebrews 11:6"],"show":[]}
+{"tag":"defer","say":["I'm going to read Isaiah 53:5 before we close"],"show":[]}
+{"tag":"defer","say":["Next week we will study Acts 2:38"],"show":[]}
+{"tag":"defer","say":["We shall come back to Psalm 91:1 shortly"],"show":[]}
+//
+// ── mention: in passing or another day ──
+{"tag":"mention","say":["Last week we read Acts 2:38"],"show":[]}
+{"tag":"mention","say":["Yesterday we studied Romans 8:28"],"show":[]}
+{"tag":"mention","say":["Last Sunday I preached from John 3:16"],"show":[]}
+//
+// ── show: asked for now ──
+{"tag":"show","say":["Show us John 3:16"],"show":["John 3:16"]}
+{"tag":"show","say":["Put up Romans 8:28 please"],"show":["Romans 8:28"]}
+{"tag":"show","say":["Let's go to Psalm 23 verse 1"],"show":["Psalms 23:1"]}
+{"tag":"show","say":["Bring up Isaiah 40:31"],"show":["Isaiah 40:31"]}
+{"tag":"show","say":["Can we have Jeremiah 29:11 on the screen"],"show":["Jeremiah 29:11"]}
+{"tag":"show","say":["Our text today is Hebrews 11:1"],"show":["Hebrews 11:1"]}
+{"tag":"show","say":["The Bible says in Proverbs 3:5, trust in the Lord"],"show":["Proverbs 3:5"]}
+{"tag":"show","say":["We read in Romans 10:9"],"show":["Romans 10:9"]}
+{"tag":"show","say":["Okay, so, John 14:6"],"show":["John 14:6"]}
+{"tag":"show","say":["Um, uh, Ephesians 2:8"],"show":["Ephesians 2:8"]}
+//
+// ── correction ──
+{"tag":"correction","say":["John 3:16, sorry, John 3:17"],"show":["John 3:17"]}
+{"tag":"correction","say":["Romans 8:28, I mean verse 29"],"show":["Romans 8:29"]}
+{"tag":"correction","say":["Matthew 5:3, sorry, 6:33"],"show":["Matthew 6:33"]}
+{"tag":"correction","say":["John 3:16, correction, Luke 4:18"],"show":["Luke 4:18"]}
+{"tag":"correction","say":["Psalm 23:1, no, Psalm 24:1"],"show":["Psalms 24:1"]}
+{"tag":"correction","say":["Matthew 5:3","I'm sorry, I meant Matthew 6:33"],"show":["Matthew 5:3","Matthew 6:33"]}
+{"tag":"correction","say":["Isaiah 40:31, make that 40:29"],"show":["Isaiah 40:29"]}
+//
+// ── follow-up within a passage ──
+{"tag":"follow-up","say":["John 3:16","the next verse"],"show":["John 3:16","John 3:17"]}
+{"tag":"follow-up","say":["John 3:16","verse 17"],"show":["John 3:16","John 3:17"]}
+{"tag":"follow-up","say":["Romans 8:28","now drop down to verse 31"],"show":["Romans 8:28","Romans 8:31"]}
+{"tag":"follow-up","say":["Romans 8:31","go back to verse 28"],"show":["Romans 8:31","Romans 8:28"]}
+{"tag":"follow-up","say":["Psalm 23:1","verse 4"],"show":["Psalms 23:1","Psalms 23:4"]}
+{"tag":"follow-up","say":["Ephesians 6:10","look at verse eleven"],"show":["Ephesians 6:10","Ephesians 6:11"]}
+{"tag":"follow-up","say":["Genesis 1:1","and then verse 3"],"show":["Genesis 1:1","Genesis 1:3"]}
+{"tag":"follow-up","say":["Hebrews 11:1","verse 6 says"],"show":["Hebrews 11:1","Hebrews 11:6"]}
+//
+// ── split across finals ──
+{"tag":"split","say":["Ephesians chapter two","verse eight"],"show":["Ephesians 2:8"]}
+{"tag":"split","say":["Open your Bible to Luke chapter one","Look at verse five"],"show":["Luke 1:5"]}
+{"tag":"split","say":["John chapter 3","16"],"show":["John 3:16"]}
+{"tag":"split","say":["Turn to Romans","chapter 12","verse 1"],"show":["Romans 12:1"]}
+{"tag":"split","say":["Psalm","91","verse 1"],"show":["Psalms 91:1"]}
+{"tag":"split","say":["Let's go to the book of Isaiah","chapter 53 verse 5"],"show":["Isaiah 53:5"]}
+{"tag":"split","say":["First Corinthians","thirteen verse four"],"show":["1 Corinthians 13:4"]}
+//
+// ── ranges: first verse goes up ──
+{"tag":"range","say":["Genesis 1:1-3"],"show":["Genesis 1:1"]}
+{"tag":"range","say":["Philippians 4 verses 6 and 7"],"show":["Philippians 4:6"]}
+{"tag":"range","say":["Ecclesiastes 3 verses 1 through 8"],"show":["Ecclesiastes 3:1"]}
+{"tag":"range","say":["Ezekiel 37 verse one to ten"],"show":["Ezekiel 37:1"]}
+{"tag":"range","say":["Romans 8:28 and 29"],"show":["Romans 8:28"]}
+{"tag":"range","say":["Isaiah 53 verses 3 to 5"],"show":["Isaiah 53:3"]}
+{"tag":"range","say":["Matthew 6 from verse 25 to verse 34"],"show":["Matthew 6:25"]}
+{"tag":"range","say":["Psalm 23 one to six"],"show":["Psalms 23:1"]}
+//
+// ── translation named ──
+{"tag":"translation","say":["Isaiah 40:31 in the New King James Version"],"show":["Isaiah 40:31 (NKJV)"]}
+{"tag":"translation","say":["John 3:16 in the NIV"],"show":["John 3:16 (NIV)"]}
+{"tag":"translation","say":["Romans 8:28, New International Version"],"show":["Romans 8:28 (NIV)"]}
+{"tag":"translation","say":["Psalm 23:1 in the Amplified"],"show":["Psalms 23:1 (AMPC)"]}
+{"tag":"translation","say":["Read Hebrews 11:1 from the New Living Translation"],"show":["Hebrews 11:1 (NLT)"]}
+{"tag":"translation","say":["John 3:16 King James"],"show":["John 3:16"]}
+//
+// ── announced readings ──
+{"tag":"reading","say":["I will start my reading from John 11 and verse 1"],"show":["John 11:1"],"offer":"John 11:1"}
+{"tag":"reading","say":["Let's read from Luke chapter 1 verse 5"],"show":["Luke 1:5"],"offer":"Luke 1:5"}
+{"tag":"reading","say":["We will be reading from Acts chapter 2 starting from verse 1"],"show":["Acts 2:1"],"offer":"Acts 2:1"}
+{"tag":"reading","say":["Let's read Luke 1 verses 5 to 7"],"show":["Luke 1:5"]}
+{"tag":"reading","say":["John 3:16"],"show":["John 3:16"]}
+//
+// ── speech-to-text spellings ──
+{"tag":"stt","say":["Philippines 4:13"],"show":["Philippians 4:13"]}
+{"tag":"stt","say":["Roman 8:28"],"show":["Romans 8:28"]}
+{"tag":"stt","say":["Hebrew 11:6"],"show":["Hebrews 11:6"]}
+{"tag":"stt","say":["Proverb 3:5"],"show":["Proverbs 3:5"]}
+{"tag":"stt","say":["Number 6:24"],"show":["Numbers 6:24"]}
+{"tag":"stt","say":["Revelations 21:4"],"show":["Revelation 21:4"]}
+{"tag":"stt","say":["Salms 23:1"],"show":["Psalms 23:1"]}
+{"tag":"stt","say":["Colossian 3:23"],"show":["Colossians 3:23"]}
+{"tag":"stt","say":["Galatian 5:22"],"show":["Galatians 5:22"]}
+{"tag":"stt","say":["John 3 16"],"show":["John 3:16"]}
+{"tag":"stt","say":["John 3, 16"],"show":["John 3:16"]}
+{"tag":"stt","say":["Mathew 5:3"],"show":["Matthew 5:3"]}
+{"tag":"stt","say":["Isaiah forty, thirty one"],"show":["Isaiah 40:31"]}
+{"tag":"stt","say":["Acts 2 38"],"show":["Acts 2:38"]}
+{"tag":"stt","say":["Ecclesiastics 3:1"],"show":["Ecclesiastes 3:1"]}
+{"tag":"stt","say":["Duteronomy 28:1"],"show":["Deuteronomy 28:1"]}
+//
+// ── ordinals and old forms ──
+{"tag":"ordinal","say":["Give me the sixteenth verse of the third chapter of John"],"show":["John 3:16"]}
+{"tag":"ordinal","say":["The book of Romans, chapter 12, the first verse"],"show":["Romans 12:1"]}
+{"tag":"ordinal","say":["Chapter 5 of Matthew, verse 3"],"show":["Matthew 5:3"]}
+{"tag":"ordinal","say":["The second epistle of Paul to Timothy chapter one verse seven"],"show":["2 Timothy 1:7"]}
+{"tag":"ordinal","say":["The first epistle of John chapter 4 verse 8"],"show":["1 John 4:8"]}
+{"tag":"ordinal","say":["The last verse of Romans eight"],"show":["Romans 8:39"]}
+{"tag":"ordinal","say":["The gospel according to John chapter 1 verse 1"],"show":["John 1:1"]}
+//
+// ── several references in one breath ──
+{"tag":"several","say":["Compare John 1:1 with Genesis 1:1"],"show":["Genesis 1:1"]}
+{"tag":"several","say":["John 3:16 and Romans 5:8 both show God's love"],"show":["John 3:16"],"known":"which one should go up is undecided"}

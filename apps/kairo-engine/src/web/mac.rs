@@ -456,6 +456,8 @@ impl Page {
     }
 
     pub fn location(&self) -> Option<String> {
+        // Wry's `url` panics when there is none, as after a first load that failed.
+        unsafe { self.view.webview().URL() }?;
         self.view.url().ok().as_deref().and_then(address)
     }
 

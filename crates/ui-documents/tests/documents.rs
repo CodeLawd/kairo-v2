@@ -302,12 +302,17 @@ fn an_empty_library_offers_import(cx: &mut TestAppContext) {
     assert!(read(cx, &o, |p| p.import_progress().is_none()
         && p.error().is_none()));
     // File → Import → PDF opens the PDF picker.
-    core.feed(DocumentsFeed::Import(ImportKind::Pdf));
+    core.feed(DocumentsFeed::Import(Some(ImportKind::Pdf)));
     draw(cx, &o);
     assert_eq!(
         core.0.lock().unwrap().imports[1].kind,
         Some(ImportKind::Pdf)
-    );
+    ); // File → Import → Slides offers PDF and PowerPoint in one picker.
+    core.finish(1, Ok(ImportOutcome::NotPicked));
+    draw(cx, &o);
+    core.feed(DocumentsFeed::Import(None));
+    draw(cx, &o);
+    assert_eq!(core.0.lock().unwrap().imports[2].kind, None);
 }
 
 #[gpui_kit::test]
@@ -398,7 +403,7 @@ fn cancel_stops_between_pages_without_an_error(cx: &mut TestAppContext) {
 fn a_failed_import_offers_choose_again_or_close(cx: &mut TestAppContext) {
     let core = Core::new(vec![]);
     let o = open(cx, core.clone());
-    core.feed(DocumentsFeed::Import(ImportKind::Powerpoint));
+    core.feed(DocumentsFeed::Import(Some(ImportKind::Powerpoint)));
     draw(cx, &o);
     core.finish(
         0,

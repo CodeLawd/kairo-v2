@@ -463,6 +463,21 @@ fn shortcuts_stand_down_while_the_operator_types(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_function_key_shortcut_runs_its_command(cx: &mut TestAppContext) {
+    let mut snapshot = base();
+    snapshot.shortcuts.clear = Some(vec!["F2".into()]);
+    let core = Core::new(snapshot);
+    let opened = open(cx, core.clone());
+    let used = cx.update(|cx| {
+        opened.booth().update(cx, |b, cx| {
+            b.handle_key("f2", Default::default(), false, cx)
+        })
+    });
+    assert!(used);
+    assert!(core.calls().contains(&BoothCall::ClearText));
+}
+
+#[gpui_kit::test]
 fn an_auto_present_countdown_lands_on_screen(cx: &mut TestAppContext) {
     let core = Core::new(base());
     let opened = open(cx, core.clone());
@@ -600,6 +615,27 @@ fn listening(core: &Core) {
 }
 
 #[gpui_kit::test]
+fn idle_engine_respects_the_saved_automation_setting(cx: &mut TestAppContext) {
+    for enabled in [true, false] {
+        let mut snapshot = base();
+        snapshot.automation.auto_mode = enabled;
+        let idle = serde_json::from_value(json!({
+            "running": false, "autoMode": !enabled, "health": [], "totalPresentations": 0
+        }))
+        .unwrap();
+        snapshot.status = Some(idle);
+        let core = Core::new(snapshot.clone());
+        let opened = open(cx, core.clone());
+        core.push(BoothFeed::Status(snapshot.status.unwrap()));
+        draw(cx, &opened);
+        assert_eq!(cx.read(|cx| opened.booth().read(cx).auto_mode()), enabled);
+        listening(&core);
+        draw(cx, &opened);
+        assert!(!cx.read(|cx| opened.booth().read(cx).auto_mode()));
+    }
+}
+
+#[gpui_kit::test]
 fn a_degraded_stt_shows_reconnecting(cx: &mut TestAppContext) {
     let core = Core::new(base());
     let opened = open(cx, core.clone());
@@ -706,7 +742,7 @@ fn listening_without_transcription_asks_for_activation_then_starts(cx: &mut Test
         .position(|c| *c == BoothCall::Service(ServiceCommand::Start));
     let listen = calls
         .iter()
-        .position(|c| matches!(c, BoothCall::StartListening { .. }));
+        .position(|c| matches!(c, BoothCall::StartListening { auto_mode: true }));
     assert!(
         start.is_some() && listen > start,
         "a service opens before listening: {calls:?}"
@@ -792,6 +828,41 @@ fn search_results_stage_once_and_present_verse_by_verse(cx: &mut TestAppContext)
         Some("John 1:2".to_owned()),
         "the second verse goes up alone"
     );
+}
+
+/// Enter before the live suggestions arrive: the hits come back inside the
+/// booth's own update, and staging them there crashed Kairo.
+#[gpui_kit::test]
+fn a_submitted_queue_search_stages_its_hits(cx: &mut TestAppContext) {
+    let core = Core::new(base());
+    let hit = ScriptureResult {
+        reference: "Psalm 103:8".into(),
+        translation: "NKJV".into(),
+        verses: vec![verse("Psalm", 103.0, 8.0, "The Lord is merciful")],
+    };
+    core.script(move |call| match call {
+        BoothCall::Search { .. } => Some(Ok(BoothAnswer::Results(vec![hit.clone()]))),
+        _ => Some(Ok(BoothAnswer::Done)),
+    });
+    let opened = open(cx, core);
+    let search = cx.read(|cx| {
+        opened
+            .views
+            .toolbox
+            .read(cx)
+            .queue()
+            .read(cx)
+            .search()
+            .clone()
+    });
+    cx.update_window(opened.handle, |_, window, cx| {
+        search.update(cx, |s, cx| s.run("compassionate".into(), window, cx))
+    })
+    .unwrap();
+    draw(cx, &opened);
+    let queue = cx.read(|cx| opened.booth().read(cx).queue().to_vec());
+    assert_eq!(queue.len(), 1);
+    assert_eq!(queue[0].reference, "Psalm 103:8");
 }
 
 #[gpui_kit::test]
@@ -985,6 +1056,70 @@ fn progress(index: f64, read_to: Option<f64>) -> BoothFeed {
 }
 
 #[gpui_kit::test]
+fn the_reading_prompt_is_scoped_to_the_current_passage(cx: &mut TestAppContext) {
+    let core = Core::new(base());
+    let opened = open(cx, core.clone());
+    let [first, _] = passage();
+    core.push(BoothFeed::Suggestion(first));
+    let mut offer = kairo_domain::scripture::live_progress::ReadingOffer {
+        passage_id: "prov-5".into(),
+        reference: "Proverbs 5:15".into(),
+        upcoming: vec![
+            verse("Proverbs", 5., 16., VERSE_TWO),
+            verse("Proverbs", 5., 17., "Next words"),
+        ],
+        approved: false,
+    };
+    core.push(BoothFeed::Reading(Some(offer.clone())));
+    draw(cx, &opened);
+    assert_eq!(cx.read(|cx| opened.booth().read(cx).suggestions().len()), 1);
+    click(cx, &opened, detected::ids::FOLLOW_READING);
+    assert!(core.calls().contains(&BoothCall::ChooseReading {
+        passage: "prov-5".into(),
+        follow: true
+    }));
+    offer.approved = true;
+    core.push(BoothFeed::Reading(Some(offer)));
+    draw(cx, &opened);
+    assert!(!exists(cx, &opened, detected::ids::FOLLOW_READING));
+    click(cx, &opened, detected::ids::STAY);
+    assert!(core.calls().contains(&BoothCall::ChooseReading {
+        passage: "prov-5".into(),
+        follow: false
+    }));
+    click(cx, &opened, detected::ids::CLEAR_READING);
+    assert!(core.calls().contains(&BoothCall::ClearText));
+    core.push(BoothFeed::Reading(None));
+    draw(cx, &opened);
+    assert!(!exists(cx, &opened, "reading-offer"));
+}
+
+#[gpui_kit::test]
+fn loading_then_following_a_single_verse_updates_the_same_row(cx: &mut TestAppContext) {
+    let core = Core::new(base());
+    let opened = open(cx, core.clone());
+    core.push(BoothFeed::LookingUp(Some("Proverbs 5:15  ·  NKJV".into())));
+    draw(cx, &opened);
+    assert!(exists(cx, &opened, detected::ids::LOOKUP));
+    assert!(!exists(cx, &opened, detected::ids::EMPTY));
+    let [mut first, mut next] = passage();
+    first.passage_length = Some(1.0);
+    next.source = kairo_domain::scripture::SuggestionSource::Manual;
+    next.passage_reference = Some("Proverbs 5:15-16".into());
+    core.push(BoothFeed::LookingUp(None));
+    core.push(BoothFeed::Suggestion(first));
+    core.push(progress(0.0, None));
+    draw(cx, &opened);
+    assert!(!exists(cx, &opened, detected::ids::LOOKUP));
+    core.push(progress(1.0, None));
+    core.push(BoothFeed::Suggestion(next));
+    draw(cx, &opened);
+    assert!(exists(cx, &opened, &detected::ids::verse_text("p16")));
+    assert!(exists(cx, &opened, &detected::ids::chip("p15")));
+    assert_eq!(cx.read(|cx| opened.booth().read(cx).groups().len()), 1);
+}
+
+#[gpui_kit::test]
 fn follow_progress_comes_from_the_core(cx: &mut TestAppContext) {
     let core = Core::new(base());
     let opened = open(cx, core.clone());
@@ -1085,5 +1220,367 @@ fn retry_now_restarts_listening_from_the_notice(cx: &mut TestAppContext) {
             .iter()
             .any(|c| matches!(c, BoothCall::StartListening { .. })),
         "{calls:?}"
+    );
+}
+
+#[gpui_kit::test]
+fn the_speed_of_the_next_verse_is_an_automation_option(cx: &mut TestAppContext) {
+    use kairo_domain::settings::ScriptureAutomation;
+    let core = Core::new(BoothSnapshot {
+        automation: ScriptureAutomation::default(),
+        ..base()
+    });
+    let opened = open(cx, core.clone());
+    click(cx, &opened, detected::ids::AUTOMATION_OPTIONS);
+    cx.update_window(opened.handle, |_, window, cx| {
+        let fast = gpui_kit::ElementId::NamedChild(
+            Arc::new(detected::ids::AUTO_SPEED.into()),
+            "fast".into(),
+        );
+        window.click(fast, cx)
+    })
+    .unwrap();
+    draw(cx, &opened);
+    let saved = ScriptureAutomation {
+        follow_words_left: 4.0,
+        ..Default::default()
+    };
+    assert!(core.calls().contains(&BoothCall::SetAutomation(saved)));
+}
+
+#[gpui_kit::test]
+fn spoken_instructions_and_ai_context_are_automation_options(cx: &mut TestAppContext) {
+    use kairo_domain::settings::{ContextSpeech, ScriptureAutomation};
+    let core = Core::new(BoothSnapshot {
+        automation: ScriptureAutomation::default(),
+        ..base()
+    });
+    let opened = open(cx, core.clone());
+    click(cx, &opened, detected::ids::AUTOMATION_OPTIONS);
+    cx.update_window(opened.handle, |_, window, cx| {
+        let suggest = gpui_kit::ElementId::NamedChild(
+            Arc::new(detected::ids::AUTO_INSTRUCTIONS.into()),
+            "suggest".into(),
+        );
+        window.click(suggest, cx)
+    })
+    .unwrap();
+    draw(cx, &opened);
+    click(cx, &opened, detected::ids::AUTO_CONTEXT);
+    let saved: Vec<_> = core
+        .calls()
+        .into_iter()
+        .filter_map(|call| match call {
+            BoothCall::SetAutomation(a) => Some((a.context_speech, a.context_requests)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        saved,
+        [
+            (ContextSpeech::Suggest, false),
+            (ContextSpeech::Suggest, true)
+        ]
+    );
+}
+
+#[gpui_kit::test]
+fn ambiguous_quotes_share_one_review_and_leave_the_main_list_alone(cx: &mut TestAppContext) {
+    let core = Core::new(base());
+    let opened = open(cx, core.clone());
+    assert!(!exists(cx, &opened, "scripture-review"));
+    for (id, reference) in [("a", "Luke 8:28"), ("b", "Mark 5:7")] {
+        let mut s = detection(id, reference, "Son of the most high God");
+        s.ambiguous = Some(true);
+        s.quote_evidence = Some("line1".into());
+        s.suggestion_only = Some(true);
+        core.push(BoothFeed::Suggestion(s));
+    }
+    draw(cx, &opened);
+    // Wide enough to split: every match is listed, so no stepping button.
+    assert!(exists(cx, &opened, "review-choice-0"));
+    assert!(exists(cx, &opened, "review-choice-1"));
+    assert!(!exists(cx, &opened, "review-next"));
+    assert!(!exists(cx, &opened, "review-keys"));
+    assert!(!exists(cx, &opened, &detected::ids::row("a")));
+    click(cx, &opened, "review-choice-1");
+    // Picking a match selects the review, so its shortcuts are now named.
+    assert!(exists(cx, &opened, "review-keys"));
+    click(cx, &opened, "review-queue");
+    draw(cx, &opened);
+    assert!(!exists(cx, &opened, "scripture-review"));
+    assert_eq!(
+        opened
+            .booth()
+            .read_with(cx, |b, _| b.queue()[0].reference.clone()),
+        "Mark 5:7"
+    );
+    assert!(
+        !core
+            .calls()
+            .iter()
+            .any(|c| matches!(c, BoothCall::Approve(_) | BoothCall::PresentDirectly(_)))
+    );
+}
+
+#[gpui_kit::test]
+fn transcript_search_never_presents_until_approved(cx: &mut TestAppContext) {
+    let core = Core::new(base());
+    core.script(|call| match call {
+        BoothCall::ReviewSearch { .. } => Some(Ok(BoothAnswer::Results(vec![ScriptureResult {
+            reference: "Romans 8:28".into(),
+            verses: vec![verse("Romans", 8., 28., "All things")],
+            translation: "KJV".into(),
+        }]))),
+        BoothCall::PresentDirectly(_) => Some(Ok(BoothAnswer::Done)),
+        _ => None,
+    });
+    let opened = open(cx, core.clone());
+    core.push(BoothFeed::Transcript(transcript(
+        "speech",
+        "all things work together",
+    )));
+    draw(cx, &opened);
+    click(cx, &opened, "segment-speech");
+    draw(cx, &opened);
+    assert!(exists(cx, &opened, "review-present"));
+    assert!(
+        !core
+            .calls()
+            .iter()
+            .any(|c| matches!(c, BoothCall::PresentDirectly(_)))
+    );
+    click(cx, &opened, "review-present");
+    draw(cx, &opened);
+    assert!(!exists(cx, &opened, "scripture-review"));
+    assert!(
+        core.calls()
+            .iter()
+            .any(|c| matches!(c,BoothCall::PresentDirectly(s) if s.reference=="Romans 8:28"))
+    );
+}
+
+#[gpui_kit::test]
+fn an_unmatched_instruction_is_reviewable_then_dismissed(cx: &mut TestAppContext) {
+    let core = Core::new(base());
+    let opened = open(cx, core.clone());
+    core.push(BoothFeed::Transcript(transcript(
+        "unmatched",
+        "Give me verse seventeen.",
+    )));
+    draw(cx, &opened);
+    assert!(!exists(cx, &opened, "scripture-review"));
+    cx.executor().advance_clock(Duration::from_secs(2));
+    draw(cx, &opened);
+    assert!(exists(cx, &opened, "review-find"));
+    click(cx, &opened, "review-dismiss");
+    draw(cx, &opened);
+    assert!(!exists(cx, &opened, "scripture-review"));
+}
+
+#[gpui_kit::test]
+fn editing_a_guess_requires_a_new_preview_before_presentation(cx: &mut TestAppContext) {
+    let core = Core::new(base());
+    let opened = open(cx, core.clone());
+    let mut s = detection("guess", "Titus 2:11", "The grace of God");
+    s.ambiguous = Some(true);
+    core.push(BoothFeed::Suggestion(s));
+    draw(cx, &opened);
+    click(cx, &opened, "review-edit");
+    draw(cx, &opened);
+    assert!(!exists(cx, &opened, "review-present"));
+    assert!(exists(cx, &opened, "review-find"));
+    click(cx, &opened, "review-find");
+    draw(cx, &opened);
+    assert!(core.calls().iter().any(
+        |c| matches!(c,BoothCall::ReviewSearch{query,editing:true,..} if query=="Titus 2:11")
+    ));
+    assert!(
+        !core
+            .calls()
+            .iter()
+            .any(|c| matches!(c, BoothCall::PresentDirectly(_)))
+    );
+}
+
+#[gpui_kit::test]
+fn review_prefers_the_live_chapter_and_a_confirmed_verse_clears_it(cx: &mut TestAppContext) {
+    let core = Core::new(base());
+    let opened = open(cx, core.clone());
+    core.push(BoothFeed::Suggestion(detection(
+        "current", "Mark 5:6", "He ran",
+    )));
+    draw(cx, &opened);
+    cx.update(|cx| opened.booth().update(cx, |b, cx| b.approve("current", cx)));
+    for (id, reference) in [("other", "Luke 8:28"), ("here", "Mark 5:7")] {
+        let mut s = detection(id, reference, "Son of the most high God");
+        s.ambiguous = Some(true);
+        s.quote_evidence = Some("utterance".into());
+        s.suggestion_only = Some(true);
+        core.push(BoothFeed::Suggestion(s));
+    }
+    draw(cx, &opened);
+    click(cx, &opened, "review-queue");
+    draw(cx, &opened);
+    assert_eq!(
+        opened
+            .booth()
+            .read_with(cx, |b, _| b.queue()[0].reference.clone()),
+        "Mark 5:7"
+    );
+    let mut s = detection("maybe", "Romans 8:28", "All things");
+    s.ambiguous = Some(true);
+    core.push(BoothFeed::Suggestion(s));
+    draw(cx, &opened);
+    assert!(exists(cx, &opened, "scripture-review"));
+    core.push(BoothFeed::Suggestion(detection(
+        "certain",
+        "Romans 8:28",
+        "All things",
+    )));
+    draw(cx, &opened);
+    assert!(!exists(cx, &opened, "scripture-review"));
+}
+
+#[gpui_kit::test]
+fn review_shortcuts_stay_scoped_to_the_focused_panel(cx: &mut TestAppContext) {
+    let core = Core::new(base());
+    let opened = open(cx, core.clone());
+    let mut item = detection("choice", "Luke 1:57", "Time came");
+    item.ambiguous = Some(true);
+    core.push(BoothFeed::Suggestion(item));
+    draw(cx, &opened);
+    press(cx, &opened, "enter");
+    assert!(
+        !core
+            .calls()
+            .iter()
+            .any(|c| matches!(c, BoothCall::PresentDirectly(_)))
+    );
+    click(cx, &opened, "review-heard");
+    draw(cx, &opened);
+    press(cx, &opened, "escape");
+    draw(cx, &opened);
+    assert!(!exists(cx, &opened, "scripture-review"));
+}
+
+#[gpui_kit::test]
+fn review_search_result_from_an_old_service_cannot_replace_the_next_one(cx: &mut TestAppContext) {
+    let core = Core::new(base());
+    core.script(|_| None);
+    let opened = open(cx, core.clone());
+    core.push(BoothFeed::Transcript(transcript(
+        "delayed",
+        "all things work together",
+    )));
+    draw(cx, &opened);
+    click(cx, &opened, "segment-delayed");
+    draw(cx, &opened);
+    core.push(BoothFeed::Services(service("new", "live")));
+    draw(cx, &opened);
+    let (_, reply) = core.0.lock().unwrap().waiting.pop().unwrap();
+    reply(Ok(BoothAnswer::Results(vec![])));
+    draw(cx, &opened);
+    assert!(!exists(cx, &opened, "scripture-review"));
+}
+
+#[gpui_kit::test]
+fn two_confirmations_influence_only_same_service_review_searches(cx: &mut TestAppContext) {
+    let core = Core::new(base());
+    core.script(|call| match call {
+        BoothCall::ReviewSearch { .. } => Some(Ok(BoothAnswer::Results(vec![ScriptureResult {
+            reference: "Titus 2:11".into(),
+            verses: vec![verse("Titus", 2., 11., "The grace of God")],
+            translation: "KJV".into(),
+        }]))),
+        _ => Some(Ok(BoothAnswer::Done)),
+    });
+    let opened = open(cx, core.clone());
+    for i in 0..4 {
+        if i == 3 {
+            core.push(BoothFeed::Services(service("different", "live")));
+            draw(cx, &opened);
+        }
+        core.push(BoothFeed::Transcript(transcript(
+            &format!("speech-{i}"),
+            "Titers to eleven",
+        )));
+        draw(cx, &opened);
+        click(cx, &opened, &format!("segment-speech-{i}"));
+        draw(cx, &opened);
+        let query = core
+            .calls()
+            .into_iter()
+            .rev()
+            .find_map(|c| match c {
+                BoothCall::ReviewSearch { query, .. } => Some(query),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(
+            query,
+            if i == 2 {
+                "Titus 2:11"
+            } else {
+                "Titers to eleven"
+            }
+        );
+        if i < 2 {
+            click(cx, &opened, "review-edit");
+            draw(cx, &opened);
+            click(cx, &opened, "review-find");
+            draw(cx, &opened);
+            click(cx, &opened, "review-queue");
+        } else {
+            click(cx, &opened, "review-dismiss");
+        }
+        draw(cx, &opened);
+    }
+    assert!(
+        !core
+            .calls()
+            .iter()
+            .any(|c| matches!(c, BoothCall::PresentDirectly(_)))
+    );
+}
+
+/// Preloading the next verse adds it to the row; the pick and the preview
+/// stay on the verse the operator was looking at.
+#[gpui_kit::test]
+fn preloading_a_verse_leaves_the_pick_alone(cx: &mut TestAppContext) {
+    let core = Core::new(base());
+    let next = ScriptureResult {
+        reference: "John 3:17".into(),
+        translation: "KJV".into(),
+        verses: vec![verse("John", 3.0, 17.0, "For God sent not his Son")],
+    };
+    core.script(move |call| match call {
+        BoothCall::Search { .. } => Some(Ok(BoothAnswer::Results(vec![next.clone()]))),
+        _ => Some(Ok(BoothAnswer::Done)),
+    });
+    let opened = open(cx, core.clone());
+    core.push(BoothFeed::Suggestion(detection(
+        "j316",
+        "John 3:16",
+        "For God so loved the world",
+    )));
+    draw(cx, &opened);
+    cx.update(|cx| opened.booth().update(cx, |b, cx| b.select("j316", cx)));
+    let group = cx.read(|cx| opened.booth().read(cx).groups()[0].id.clone());
+    cx.update(|cx| {
+        opened.booth().update(cx, |b, cx| {
+            b.load_adjacent(&group, kairo_domain::scripture::query::Direction::Next, cx)
+        })
+    });
+    draw(cx, &opened);
+    assert!(
+        core.calls()
+            .iter()
+            .any(|c| matches!(c, BoothCall::Register(s) if s.reference == "John 3:17")),
+        "the next verse was preloaded"
+    );
+    assert_eq!(
+        cx.read(|cx| opened.booth().read(cx).selected().map(str::to_owned)),
+        Some("j316".into())
     );
 }

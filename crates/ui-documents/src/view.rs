@@ -39,7 +39,7 @@ use kairo_domain::documents::{
     documents_error_message, normalize_document_name, normalize_documents_settings,
 };
 use kairo_domain::keyboard_shortcuts::{
-    ShortcutKeyEvent, command_for_shortcut, shortcut_from_event,
+    ShortcutKeyEvent, browser_key, command_for_shortcut, shortcut_from_event,
 };
 use kairo_domain::media::format_media_clock;
 use kairo_domain::settings::{ShortcutBindings, ShortcutCommand};
@@ -165,31 +165,13 @@ fn clean(error: &str) -> String {
     documents_error_message(error).to_owned()
 }
 
-/// GPUI key names as the browser's `KeyboardEvent.key`.
-fn dom_key(key: &str) -> String {
-    match key {
-        "left" => "ArrowLeft".into(),
-        "right" => "ArrowRight".into(),
-        "up" => "ArrowUp".into(),
-        "down" => "ArrowDown".into(),
-        "pageup" => "PageUp".into(),
-        "pagedown" => "PageDown".into(),
-        "space" => " ".into(),
-        "enter" => "Enter".into(),
-        "escape" => "Escape".into(),
-        "home" => "Home".into(),
-        "end" => "End".into(),
-        other => other.into(),
-    }
-}
-
 /// The clicker's step for a key under the operator's bindings.
 pub fn clicker_step(event: &KeyDownEvent, bindings: &ShortcutBindings) -> Option<isize> {
     let k = &event.keystroke;
     if k.modifiers.function && k.key.is_empty() {
         return None;
     }
-    let key = dom_key(&k.key);
+    let key = browser_key(&k.key);
     let shortcut = shortcut_from_event(&ShortcutKeyEvent {
         key: &key,
         meta_key: k.modifiers.platform,
@@ -545,7 +527,7 @@ impl DocumentsPage {
             DocumentsFeed::Shortcuts(bindings) => self.shortcuts = bindings,
             DocumentsFeed::Import(kind) => {
                 if !self.busy {
-                    self.ask_import(Some(kind), cx);
+                    self.ask_import(kind, cx);
                 }
             }
             DocumentsFeed::Converter(status) => self.set_converter(status, cx),

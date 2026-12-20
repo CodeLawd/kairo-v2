@@ -1130,7 +1130,7 @@ fn gate_waits_for_initial_session_before_opening(cx: &mut TestAppContext) {
 mod propresenter {
     use super::*;
     use kairo_ui_kit::components::PlaylistPick;
-    use ui_transfer::propresenter::{Choice, Found, Group, GroupKind, Item, ids};
+    use ui_transfer::propresenter::{Choice, Found, From, Group, GroupKind, Item, Source, ids};
     use ui_transfer::{ProPresenterBackend, Reply};
 
     struct Library {
@@ -1142,10 +1142,21 @@ mod propresenter {
     }
 
     impl ProPresenterBackend for Library {
-        fn find(&self, reply: Reply<Option<Found>>) {
+        fn sources(&self, reply: Reply<Vec<Source>>) {
+            reply(Ok(vec![Source {
+                app: "propresenter".into(),
+                name: "ProPresenter".into(),
+                found: self.found.is_some(),
+                icon: None,
+            }]))
+        }
+        fn find(&self, _: From, reply: Reply<Option<Found>>) {
             reply(Ok(self.found.clone()));
         }
-        fn import(&self, choice: Choice, playlist: PlaylistPick, reply: Reply<String>) {
+        fn choose_folder(&self, reply: Reply<Option<std::path::PathBuf>>) {
+            reply(Ok(None))
+        }
+        fn import(&self, _: From, choice: Choice, playlist: PlaylistPick, reply: Reply<String>) {
             self.asked.lock().unwrap().push(choice);
             *self.playlist.lock().unwrap() = playlist;
             reply(self.answers.lock().unwrap().remove(0));
@@ -1211,6 +1222,10 @@ mod propresenter {
         click(cx, &opened, wizard_ids::CONTINUE);
         assert!(shows(cx, &opened, wizard_ids::SKIP_IMPORT));
         // One song left out, then a whole group.
+        assert!(
+            shows(cx, &opened, ids::SUMMARY),
+            "every kind, ready to untick"
+        );
         press(cx, &opened, ids::OPEN, 0);
         press(cx, &opened, ids::ITEM, 1);
         press(cx, &opened, ids::GROUP, 1);

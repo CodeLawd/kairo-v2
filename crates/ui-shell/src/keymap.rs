@@ -14,7 +14,7 @@
 use gpui_kit::{Action, App, KeyBinding, Keystroke, actions};
 use kairo_domain::import_menu::ImportKind;
 use kairo_domain::keyboard_shortcuts::{
-    ShortcutKeyEvent, command_for_shortcut, shortcut_from_event,
+    ShortcutKeyEvent, browser_key, command_for_shortcut, shortcut_from_event,
 };
 use kairo_domain::settings::{ShortcutBindings, ShortcutCommand};
 
@@ -175,34 +175,6 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("ctrl-,", OpenSettings, None),
         KeyBinding::new("f11", ToggleFullScreen, None),
     ]);
-}
-
-/// The browser `KeyboardEvent.key` for a GPUI key name, so presses match the
-/// strings stored in `display.shortcuts`.
-pub fn browser_key(key: &str) -> String {
-    match key {
-        "left" => "ArrowLeft".into(),
-        "right" => "ArrowRight".into(),
-        "up" => "ArrowUp".into(),
-        "down" => "ArrowDown".into(),
-        "pageup" => "PageUp".into(),
-        "pagedown" => "PageDown".into(),
-        "space" => " ".into(),
-        "enter" => "Enter".into(),
-        "escape" => "Escape".into(),
-        "backspace" => "Backspace".into(),
-        "delete" => "Delete".into(),
-        "tab" => "Tab".into(),
-        "home" => "Home".into(),
-        "end" => "End".into(),
-        key if key.starts_with('f')
-            && key.len() > 1
-            && key[1..].chars().all(|c| c.is_ascii_digit()) =>
-        {
-            key.to_uppercase()
-        }
-        key => key.into(),
-    }
 }
 
 /// The stored shortcut string for a key press (`shortcutFromEvent`), or

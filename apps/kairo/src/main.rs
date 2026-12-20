@@ -34,6 +34,7 @@ pub mod dialogs;
 mod display_reporting;
 mod dock;
 mod documents;
+mod function_keys;
 pub mod handlers;
 mod imagine;
 mod lyrics;
@@ -184,6 +185,7 @@ fn handle_request(
                 tracing::warn!(%error, "[Shell] could not record What's New as seen");
             }
         }
+        ShellRequest::ShowAbout => dock::show_about(),
         // Handled beside the account flow in `open_operator_window`.
         ShellRequest::ShowTips | ShellRequest::SignOut => {}
         ShellRequest::FeaturePanicked { route, message } => {
@@ -748,6 +750,7 @@ fn open_operator_window(
             return;
         }
     };
+    function_keys::follow_shell(&shell, cx);
     let requests_services = services.clone();
     cx.subscribe(&shell, move |_, request: &ShellRequest, cx| {
         handle_request(request, &requests_services, cx)
@@ -853,6 +856,7 @@ fn install_settings(
         let view = cx.new(|cx| {
             ui_settings::SettingsWindow::new(backend, account, initial, frame, window, cx)
         });
+        function_keys::follow_settings(&view, cx);
         let target = target.clone();
         let flow = flow.clone();
         cx.subscribe(
@@ -1004,6 +1008,15 @@ fn watch_services(events: std::sync::mpsc::Receiver<services::UiEvent>, cx: &mut
                 .timer(Duration::from_millis(16))
                 .await;
             while let Ok(event) = events.try_recv() {
+                // A native file panel runs its own event loop, in which macOS
+                // asks the app to validate its menus: the app must be free.
+                let event = match event {
+                    services::UiEvent::MainThread(job) => {
+                        job();
+                        continue;
+                    }
+                    event => event,
+                };
                 cx.update(|cx| match event {
                     services::UiEvent::OpenWindow { services, ready } => {
                         let paths = services.paths().clone();
@@ -1029,7 +1042,7 @@ fn watch_services(events: std::sync::mpsc::Receiver<services::UiEvent>, cx: &mut
                             let _ = ready.send(Err("The operator window did not open.".into()));
                         }
                     }
-                    services::UiEvent::MainThread(job) => job(),
+                    services::UiEvent::MainThread(_) => unreachable!("run above"),
                     services::UiEvent::State(state) => {
                         if let Some(shell) = cx
                             .default_global::<OperatorWindow>()
@@ -1215,6 +1228,7 @@ fn main() {
             ui_shell::Route::Operator,
         ));
         dock::set_icon(include_bytes!("../resources/icon.png"));
+        function_keys::observe(cx);
 
         let core = match kairo_core::AppCore::new() {
             Ok(core) => core,

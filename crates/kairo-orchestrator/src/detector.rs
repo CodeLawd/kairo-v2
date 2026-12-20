@@ -11,11 +11,12 @@
 use futures_util::future::BoxFuture as ModelFuture;
 use kairo_domain::cloud::ManagedRequest;
 use kairo_domain::scripture::plan::SermonPlanIndex;
+use kairo_domain::settings::ContextSpeech;
 use kairo_domain::transcript::{InterimResult, TranscriptResult};
 use kairo_scripture::citation::ExplicitCitation;
 use kairo_scripture::live_detector::{
     CitationEmission, LiveCitationDetector, LocalEvidence, ReadingKind, ScriptureResolver,
-    TranscriptEvent, TranscriptKind,
+    SpeechAction, TranscriptEvent, TranscriptKind,
 };
 use kairo_scripture::model_detector::{
     DetectionType, ManagedDetectorTransport, ManagedModelDetector, ModelConfig, ModelError,
@@ -28,9 +29,37 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::{broadcast, watch};
 
+/// Only an explicit starting cue invites continuous, early advancement.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ReadingIntent {
+    #[default]
+    Citation,
+    Read,
+    Start,
+}
+
+fn reading_intent(text: &str) -> ReadingIntent {
+    use std::sync::LazyLock;
+    static START: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(
+        r"(?i)\b(?:(?:start|begin|starting|beginning|commence)(?:\s+(?:my|our|the|to|by))?\s+read(?:ing)?(?:\s+(?:from|at|in|with))?|read(?:ing)?\s+(?:from|starting|beginning)|(?:start|begin|starting|beginning)\s+(?:from|at|with)\s+verse)\b"
+    ).unwrap()
+    });
+    static READ: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(r"(?i)\bread(?:ing)?\b").unwrap());
+    if START.is_match(text) {
+        ReadingIntent::Start
+    } else if READ.is_match(text) {
+        ReadingIntent::Read
+    } else {
+        ReadingIntent::Citation
+    }
+}
+
 /// One detected reference, as the orchestrator handles it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ScriptureReference {
+    pub intent: ReadingIntent,
     pub book: String,
     pub chapter: f64,
     pub verse_start: f64,
@@ -51,11 +80,25 @@ pub struct ScriptureReference {
     pub quote_evidence: Option<String>,
     /// Translations named with the reference, in spoken order.
     pub translations: Vec<String>,
+    /// Named in a list after another verse: it waits its turn behind it.
+    pub joins: bool,
+    /// What the preacher wants done with it.
+    pub action: SpeechAction,
+    /// Names the request in [`DetectorEvent::Withdrawn`]; 0 for quotes.
+    pub request: u64,
+    /// [`Detector::turn`] when it was heard. Automation acts only on the
+    /// current turn.
+    pub turn: u64,
 }
 
 impl ScriptureReference {
-    pub fn from_emission(e: &CitationEmission, epoch_ms: f64) -> Self {
+    pub fn from_emission(e: &CitationEmission, epoch_ms: f64, turn: u64) -> Self {
         Self {
+            intent: ReadingIntent::Citation,
+            joins: e.joins,
+            action: e.action,
+            request: e.id,
+            turn,
             book: e.reference.book.to_owned(),
             chapter: e.reference.chapter,
             verse_start: e.reference.verse_start,
@@ -94,15 +137,24 @@ fn canonical_book(book: &str) -> Option<&'static str> {
 
 /// `canAutoPresentScriptureReference`.
 pub fn can_auto_present(reference: &ScriptureReference) -> bool {
-    reference.detection_type != DetectionType::Partial
+    reference.action == SpeechAction::Display
+        && reference.detection_type != DetectionType::Partial
         && !reference.superseded
         && !reference.suggestion_only
+        && !reference.ambiguous
+        && !reference.provisional
         && is_valid_scripture_reference(
             &reference.book,
             reference.chapter,
             reference.verse_start,
             reference.verse_end,
         )
+}
+
+/// The passage the service is in now, shown or not: playlist progress and
+/// spoken steps follow it, and nothing less certain.
+pub fn is_confirmed(reference: &ScriptureReference) -> bool {
+    can_auto_present(reference) && !reference.ambiguous && !reference.provisional
 }
 
 /// A reference spoken in full ("John 3:16") and read by the local parser, or
@@ -132,9 +184,14 @@ pub struct ReadingPassage {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum DetectorEvent {
+    ChapterNamed(&'static str, f64),
     Detection(Vec<ScriptureReference>),
     /// A provisional general quote was withdrawn; evidence key.
     QuoteRetracted(String),
+    /// Requests a correction or a revised final took back.
+    Withdrawn(Vec<u64>),
+    /// "Not yet": nothing pending may go up by itself.
+    StandDown,
     PlanProgress {
         reference: String,
         item_id: String,
@@ -147,6 +204,15 @@ pub enum DetectorEvent {
     RequestSuccess,
 }
 
+/// Where the main reading paused.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PausedReading {
+    pub book: String,
+    pub chapter: f64,
+    pub verse: f64,
+    pub translation: Option<String>,
+}
+
 pub trait Detector: Send + Sync {
     fn on_final(&self, result: &TranscriptResult);
     fn on_interim(&self, result: &InterimResult);
@@ -154,11 +220,25 @@ pub trait Detector: Send + Sync {
     fn release(&self, book: &str, chapter: f64, verse_start: f64);
     fn set_reading_passage(&self, passage: Option<ReadingPassage>);
     /// This verse went on screen: the reading it belongs to has got here.
-    fn note_shown(&self, book: &str, chapter: f64, verse: f64);
+    fn note_shown(&self, book: &str, chapter: f64, verse: f64, translation: &str);
     /// Follow-along heard this verse read to its end.
     fn note_read(&self, book: &str, chapter: f64, verse: f64);
     /// Where the main reading paused, while an aside is the newest reading.
-    fn paused_reading(&self) -> Option<(String, f64, f64)>;
+    fn paused_reading(&self) -> Option<PausedReading>;
+    /// The operator put something else up: speech heard before it may still
+    /// be suggested, but not shown by itself.
+    fn operator_took_over(&self);
+    /// Changes with every takeover and spoken "not yet"; no two detectors
+    /// share a turn.
+    fn turn(&self) -> u64;
+    /// "Don't go to the…" was cut off, so what comes next is not a command.
+    fn instruction_open(&self) -> bool;
+    /// The current utterance belongs to the instruction parser, not follow-along.
+    fn handled_instruction(&self) -> bool;
+    /// How far spoken instructions are trusted, and whether the model gets
+    /// the readings with unplaced speech. Switched mid-service; work begun
+    /// under the old setting goes no further.
+    fn set_context(&self, speech: ContextSpeech, requests: bool);
     fn is_general_quote_current(&self, reference: &ScriptureReference) -> bool;
     fn set_fallback_mode(&self, on: bool);
     fn subscribe(&self) -> broadcast::Receiver<DetectorEvent>;
@@ -182,12 +262,116 @@ impl ManagedDetectorTransport for SharedTransport {
     }
 }
 
+/// The rules not in charge, hearing the same service. Nothing they decide
+/// leaves this file.
+struct Shadow {
+    rules: LiveCitationDetector,
+    /// This utterance's decisions, from the rules in charge and from these.
+    acted: Vec<String>,
+    shadowed: Vec<String>,
+}
+
+fn decision(e: &CitationEmission) -> String {
+    let r = &e.reference;
+    let end = r
+        .verse_end
+        .map_or_else(String::new, |end| format!("-{end}"));
+    let action = if e.displays() || e.action != SpeechAction::Display {
+        format!("{:?}", e.action)
+    } else {
+        "Suggest".into()
+    };
+    format!("{action} {} {}:{}{end}", r.book, r.chapter, r.verse_start)
+}
+
 struct State {
+    reading_cue: Option<u64>,
     live: LiveCitationDetector,
+    speech: ContextSpeech,
+    /// Kept while observing, or while only suggesting.
+    shadow: Option<Shadow>,
+    /// Utterances the two sets of rules decided differently.
+    differences: u64,
+    context_requests: bool,
     queue: ModelQueue,
     fallback_mode: bool,
     model_busy: bool,
     destroyed: bool,
+    turn: u64,
+}
+
+impl State {
+    /// Both sets of rules hear what happens around the speech.
+    fn each(&mut self, mut tell: impl FnMut(&mut LiveCitationDetector)) {
+        tell(&mut self.live);
+        if let Some(shadow) = &mut self.shadow {
+            tell(&mut shadow.rules);
+        }
+    }
+
+    /// Lets the shadow hear the event the rules in charge just answered with
+    /// `found`: observing logs where it would differ, suggesting leaves to
+    /// the operator what only the new rules would show.
+    fn compare(
+        &mut self,
+        found: &mut [CitationEmission],
+        ended: bool,
+        hear: impl FnOnce(&mut LiveCitationDetector) -> Vec<CitationEmission>,
+    ) {
+        let Some(shadow) = &mut self.shadow else {
+            return;
+        };
+        let also = hear(&mut shadow.rules);
+        let waits = shadow.rules.take_stand_down();
+        shadow.rules.take_withdrawn();
+        shadow.rules.take_unresolved();
+        shadow.rules.take_plan_progress();
+        shadow.shadowed.extend(also.iter().map(decision));
+        if waits {
+            shadow.shadowed.push("Wait".into());
+        }
+        for emission in found {
+            let decided = decision(emission);
+            if self.speech == ContextSpeech::Suggest && !shadow.shadowed.contains(&decided) {
+                emission.superseded = true;
+            }
+            shadow.acted.push(decided);
+        }
+        if ended {
+            let acted = std::mem::take(&mut shadow.acted);
+            let shadowed = std::mem::take(&mut shadow.shadowed);
+            if acted != shadowed {
+                self.differences += 1;
+                // References and decisions only: speech stays out of the log.
+                tracing::info!(
+                    target: "scripture",
+                    event = "scripture.context.compared",
+                    mode = ?self.speech,
+                    ?acted,
+                    ?shadowed,
+                );
+            }
+        }
+    }
+
+    /// What changed about earlier requests, to send before new ones.
+    fn notices(&mut self) -> Vec<DetectorEvent> {
+        let mut notices = Vec::new();
+        if self.live.take_stand_down() {
+            self.turn = next_turn();
+            notices.push(DetectorEvent::StandDown);
+        }
+        let withdrawn = self.live.take_withdrawn();
+        if !withdrawn.is_empty() {
+            notices.push(DetectorEvent::Withdrawn(withdrawn));
+        }
+        notices
+    }
+}
+
+fn next_turn() -> u64 {
+    static TURN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    TURN.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
 /// The production detector.
@@ -219,11 +403,17 @@ impl LiveDetector {
         let (cancel, cancel_rx) = watch::channel(false);
         let detector = Arc::new(Self {
             state: Arc::new(Mutex::new(State {
+                reading_cue: None,
                 live: LiveCitationDetector::default(),
+                speech: ContextSpeech::default(),
+                shadow: None,
+                differences: 0,
+                context_requests: false,
                 queue: ModelQueue::default(),
                 fallback_mode: false,
                 model_busy: false,
                 destroyed: false,
+                turn: next_turn(),
             })),
             events,
             evidence,
@@ -291,13 +481,33 @@ impl LiveDetector {
         self.started.elapsed().as_millis() as u64
     }
 
-    fn emit(&self, emissions: Vec<CitationEmission>) {
+    fn emit(
+        &self,
+        notices: Vec<DetectorEvent>,
+        emissions: Vec<CitationEmission>,
+        turn: u64,
+        intent: ReadingIntent,
+    ) {
+        for notice in notices {
+            let _ = self.events.send(notice);
+        }
         if emissions.is_empty() {
             return;
         }
         let refs = emissions
             .iter()
-            .map(|e| ScriptureReference::from_emission(e, self.epoch_ms))
+            .map(|e| {
+                let mut r = ScriptureReference::from_emission(e, self.epoch_ms, turn);
+                if emissions.len() == 1
+                    && !r.joins
+                    && r.verse_end.is_none()
+                    && is_confirmed(&r)
+                    && r.detection_type == DetectionType::Explicit
+                {
+                    r.intent = intent;
+                }
+                r
+            })
             .collect();
         let _ = self.events.send(DetectorEvent::Detection(refs));
     }
@@ -308,9 +518,13 @@ impl LiveDetector {
         cancel: watch::Receiver<bool>,
     ) {
         let now = self.now();
-        let (due, work) = {
+        let (due, notices, turn, work) = {
             let mut state = self.lock();
-            let due = state.live.advance_to(now);
+            let mut due = state.live.advance_to(now);
+            state.compare(&mut due, false, |rules| rules.advance_to(now));
+            if !due.is_empty() {
+                state.queue.clear();
+            }
             let work = if state.fallback_mode || model.is_none() {
                 state.queue.take_fallback(now).map(|w| (w, true))
             } else if state.model_busy {
@@ -318,17 +532,18 @@ impl LiveDetector {
             } else {
                 state.queue.take_ready(now).map(|w| (w, false))
             };
-            (due, work)
+            (due, state.notices(), state.turn, work)
         };
-        self.emit(due);
+        self.emit(notices, due, turn, ReadingIntent::Citation);
         let Some((work, fallback)) = work else { return };
         if fallback {
-            let found = {
+            let (found, notices, turn) = {
                 let mut state = self.lock();
                 state.queue.complete();
-                state.live.run_regex_fallback(&work, self.now())
+                let found = state.live.run_regex_fallback(&work, self.now());
+                (found, state.notices(), state.turn)
             };
-            self.emit(found);
+            self.emit(notices, found, turn, ReadingIntent::Citation);
             return;
         }
         let Some(model) = model else { return };
@@ -355,12 +570,13 @@ impl LiveDetector {
             match outcome {
                 ModelOutcome::Parsed(detections) => {
                     let found = s.live.publish_model_result(&work, detections, &[], now);
+                    let turn = s.turn;
                     drop(s);
                     let _ = events.send(DetectorEvent::RequestSuccess);
                     if !found.is_empty() {
                         let refs = found
                             .iter()
-                            .map(|e| ScriptureReference::from_emission(e, epoch))
+                            .map(|e| ScriptureReference::from_emission(e, epoch, turn))
                             .collect();
                         let _ = events.send(DetectorEvent::Detection(refs));
                     }
@@ -390,7 +606,7 @@ impl LiveDetector {
         let now = self.now();
         let plan = (self.plan)();
         let evidence = self.evidence.clone();
-        let (found, progress, work, claimed) = {
+        let (found, notices, turn, progress, work, claimed, intent) = {
             let mut state = self.lock();
             if state.destroyed {
                 return (false, None);
@@ -402,12 +618,12 @@ impl LiveDetector {
                 text,
                 audio_epoch: epoch.map(|e| e as u64),
             };
-            let found = match &evidence {
+            let hear = |rules: &mut LiveCitationDetector| match &evidence {
                 Some(source) => {
                     let mut chapter =
                         |book: &str, chapter: f64| source.chapter_verses(book, chapter);
                     let mut quote = |phrase: &str| source.quote_candidates(phrase);
-                    state.live.process_with_evidence(
+                    rules.process_with_evidence(
                         event,
                         LocalEvidence {
                             chapter: Some(&mut chapter),
@@ -416,7 +632,7 @@ impl LiveDetector {
                         },
                     )
                 }
-                None => state.live.process_with_evidence(
+                None => rules.process_with_evidence(
                     event,
                     LocalEvidence {
                         chapter: None,
@@ -425,8 +641,34 @@ impl LiveDetector {
                     },
                 ),
             };
+            let mut found = hear(&mut state.live);
+            if kind == TranscriptKind::Final
+                && let Some((book, chapter)) = state.live.pending_chapter()
+            {
+                let _ = self.events.send(DetectorEvent::ChapterNamed(book, chapter));
+            }
+            state.compare(&mut found, kind == TranscriptKind::Final, hear);
+            if state.live.generation() != generation_before {
+                state.queue.clear();
+            }
             let progress = state.live.take_plan_progress();
-            let unresolved = state.live.take_unresolved();
+            let mut unresolved = state.live.take_unresolved();
+            if state.context_requests
+                && let Some(speech) = &mut unresolved
+            {
+                let mut context = state.live.model_context();
+                let alike = evidence.iter().flat_map(|e| e.quote_candidates(text));
+                for verse in alike {
+                    let name = format!("{} {}:{}", verse.book, verse.chapter, verse.verse);
+                    if !context.candidates.contains(&name) {
+                        context.candidates.push(name);
+                    }
+                    if context.candidates.len() == 3 {
+                        break;
+                    }
+                }
+                speech.context = Some(context);
+            }
             let work = unresolved.map(|transcript| ModelWork {
                 transcript,
                 generation: state.live.generation(),
@@ -434,9 +676,40 @@ impl LiveDetector {
             if submit_model && let Some(work) = &work {
                 state.queue.submit(work.clone());
             }
-            let claimed =
-                state.live.generation() != generation_before || state.live.next_due_ms().is_some();
-            (found, progress, work, claimed)
+            let claimed = state.live.handled_instruction()
+                || state.live.generation() != generation_before
+                || state.live.next_due_ms().is_some();
+            let notices = state.notices();
+            // The citation parser strips the words that distinguish a reading
+            // from a reference. Use the original speech before emitting it.
+            let mut intent = ReadingIntent::Citation;
+            if !found.is_empty() || kind == TranscriptKind::Final {
+                intent = reading_intent(text);
+                if !found.is_empty()
+                    && state
+                        .reading_cue
+                        .is_some_and(|at| now.saturating_sub(at) < 12_000)
+                {
+                    intent = ReadingIntent::Start;
+                }
+                if kind == TranscriptKind::Final {
+                    let incomplete = state.live.pending_chapter().is_some()
+                        || text.split_whitespace().next_back().is_some_and(|last| {
+                            ["from", "at", "in", "with", "reading", "read"]
+                                .iter()
+                                .any(|w| last.trim_end_matches([',', '.']).eq_ignore_ascii_case(w))
+                        });
+                    state.reading_cue =
+                        if found.is_empty() && incomplete && intent == ReadingIntent::Start {
+                            Some(now)
+                        } else if found.is_empty() && state.live.pending_chapter().is_some() {
+                            state.reading_cue
+                        } else {
+                            None
+                        };
+                }
+            }
+            (found, notices, state.turn, progress, work, claimed, intent)
         };
         self.wake.notify_one();
         if let Some((reference, item_id)) = progress {
@@ -445,7 +718,7 @@ impl LiveDetector {
                 .send(DetectorEvent::PlanProgress { reference, item_id });
         }
         let claimed = claimed || !found.is_empty();
-        self.emit(found);
+        self.emit(notices, found, turn, intent);
         (claimed, work)
     }
 
@@ -469,6 +742,20 @@ impl LiveDetector {
             false,
         )
         .0
+    }
+
+    /// The corpus search recognised this verse from its words.
+    pub fn note_quoted(&self, reference: &ScriptureReference) {
+        let now = self.now();
+        if let Some(verse) = reference.citation() {
+            self.lock()
+                .each(|rules| rules.note_quoted(verse.clone(), now));
+        }
+    }
+
+    /// Utterances so far that the rules kept in the shadow decided otherwise.
+    pub fn differences(&self) -> u64 {
+        self.lock().differences
     }
 
     /// A final search may complete after newer local speech. Such work must
@@ -505,13 +792,8 @@ impl Detector for LiveDetector {
         let Some(book) = canonical_book(book) else {
             return;
         };
-        self.lock().live.release(&ExplicitCitation {
-            book,
-            chapter,
-            verse_start,
-            verse_end: None,
-            source_text: String::new(),
-        });
+        let verse = ExplicitCitation::placed(book, chapter, verse_start, None);
+        self.lock().each(|rules| rules.release(&verse));
     }
 
     fn set_reading_passage(&self, passage: Option<ReadingPassage>) {
@@ -525,25 +807,19 @@ impl Detector for LiveDetector {
                 source_text: String::new(),
             })
         });
-        self.lock().live.set_reading_passage(citation, now);
+        self.lock()
+            .each(|rules| rules.set_reading_passage(citation.clone(), now));
         self.wake.notify_one();
     }
 
-    fn note_shown(&self, book: &str, chapter: f64, verse: f64) {
+    fn note_shown(&self, book: &str, chapter: f64, verse: f64, translation: &str) {
         let Some(book) = canonical_book(book) else {
             return;
         };
         let now = self.now();
-        self.lock().live.note_shown(
-            &ExplicitCitation {
-                book,
-                chapter,
-                verse_start: verse,
-                verse_end: None,
-                source_text: String::new(),
-            },
-            now,
-        );
+        let shown = ExplicitCitation::placed(book, chapter, verse, None);
+        self.lock()
+            .each(|rules| rules.note_shown(&shown, Some(translation), now));
     }
 
     fn note_read(&self, book: &str, chapter: f64, verse: f64) {
@@ -551,17 +827,68 @@ impl Detector for LiveDetector {
             return;
         };
         let now = self.now();
-        self.lock().live.note_read(book, chapter, verse, now);
+        self.lock()
+            .each(|rules| rules.note_read(book, chapter, verse, now));
     }
 
-    fn paused_reading(&self) -> Option<(String, f64, f64)> {
+    fn operator_took_over(&self) {
+        let mut state = self.lock();
+        state.reading_cue = None;
+        state.each(LiveCitationDetector::operator_took_over);
+        state.queue.clear();
+        state.turn = next_turn();
+    }
+
+    fn turn(&self) -> u64 {
+        self.lock().turn
+    }
+
+    fn handled_instruction(&self) -> bool {
+        self.lock().live.handled_instruction()
+    }
+
+    fn instruction_open(&self) -> bool {
+        let now = self.now();
+        self.lock().live.instruction_open(now)
+    }
+
+    fn set_context(&self, speech: ContextSpeech, requests: bool) {
+        let mut state = self.lock();
+        if (state.speech, state.context_requests) == (speech, requests) {
+            return;
+        }
+        (state.speech, state.context_requests) = (speech, requests);
+        state.live.drop_model_work();
+        state.queue.clear();
+        state.turn = next_turn();
+        state
+            .live
+            .set_context_aware(matches!(speech, ContextSpeech::Suggest | ContextSpeech::On));
+        state.shadow =
+            matches!(speech, ContextSpeech::Observe | ContextSpeech::Suggest).then(|| {
+                let mut rules = state.live.clone();
+                rules.set_context_aware(speech == ContextSpeech::Observe);
+                Shadow {
+                    rules,
+                    acted: Vec::new(),
+                    shadowed: Vec::new(),
+                }
+            });
+    }
+
+    fn paused_reading(&self) -> Option<PausedReading> {
         let state = self.lock();
         let memory = state.live.memory();
         if memory.newest()?.kind != ReadingKind::Aside {
             return None;
         }
         let main = memory.newest_main()?;
-        Some((main.book.to_owned(), main.chapter, main.resume_verse()))
+        Some(PausedReading {
+            book: main.book.to_owned(),
+            chapter: main.chapter,
+            verse: main.resume_verse(),
+            translation: main.translation.clone(),
+        })
     }
 
     /// General-corpus quotes are not produced by this composition, so any

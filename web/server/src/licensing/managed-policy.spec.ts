@@ -23,6 +23,14 @@ describe('managed feature routing', () => {
     expect(validateManagedRequest({ ...llm, purpose: 'translation' }).feature).toBe('translation')
     expect(() => validateManagedRequest(llm)).toThrow()
   })
+  it('accepts scripture detection with its context from both providers', () => {
+    const user = { role: 'user', content: JSON.stringify({ speech: 'that same chapter, verse thirty one', context: { active: 'Romans 8:28-30, at verse 29', recent: [], pending: null, candidates: [] } }) }
+    const system = 'x'.repeat(5000)
+    const deepseek = { model: 'deepseek-flash', max_tokens: 1024, temperature: 0, thinking: { type: 'disabled' }, response_format: { type: 'json_object' }, messages: [{ role: 'system', content: system }, user] }
+    const anthropic = { model: 'claude-haiku-4-5', max_tokens: 1024, temperature: 0, system, messages: [user] }
+    expect(validateManagedRequest({ ...llm, body: deepseek, purpose: 'scripture' }).feature).toBe('scripture')
+    expect(validateManagedRequest({ provider: 'anthropic', path: '/v1/messages', method: 'POST', body: anthropic, purpose: 'scripture' }).feature).toBe('scripture')
+  })
   it('prevents purpose overrides for dedicated APIs', () => {
     expect(() => validateManagedRequest({ provider: 'bible', path: '/v1/bibles', method: 'GET', purpose: 'summaries' })).toThrow()
     expect(() => validateManagedRequest({ provider: 'deepseek', path: '/v1/tools/search', method: 'POST', purpose: 'translation', body: { query: 'song', count: 5, need_content: false } })).toThrow()

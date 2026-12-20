@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 128 128">
+  <defs>
+    <clipPath id="tri">
+      <path d="M22 10 Q12 4 12 16 L12 112 Q12 124 22 118 L114 70 Q122 64 114 58 Z"/>
+    </clipPath>
+  </defs>
+  <g clip-path="url(#tri)">
+    <rect x="0" y="0" width="128" height="128" fill="#0ba0cb"/>
+    <path d="M0 0 L54 46 L44 74 L30 100 L0 128 Z" fill="#40c8f4"/>
+    <path d="M30 100 L44 74 L86 58 L128 64 L40 128 Z" fill="#0061b0"/>
+    <path d="M44 74 L54 46 L86 58 Z" fill="#1a92d0"/>
+    <path d="M0 128 L30 100 L40 128 Z" fill="#0ba0cb"/>
+  </g>
+</svg>

@@ -95,11 +95,26 @@ pub struct ScriptureSettings {
     // Native-only options, written only when changed so settings files keep
     // Electron's shape.
     /// Detected passages (ranges) auto-present their first verse too.
-    #[serde(default, skip_serializing_if = "is_false")]
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
     pub auto_present_passages: bool,
     /// The screen moves to the next verse as a passage is read aloud.
     #[serde(default = "default_true", skip_serializing_if = "is_true")]
     pub follow_along: bool,
+    /// Words of a verse still to be read when the screen moves on.
+    #[serde(
+        default = "default_follow_words_left",
+        skip_serializing_if = "is_default_follow_words_left"
+    )]
+    pub follow_words_left: f64,
+    /// How far spoken holds, deferrals and corrections in the next breath
+    /// ("not yet", "we'll come to that later", "sorry, 17") are trusted. A
+    /// correction inside one sentence is read at every stage.
+    #[serde(default, skip_serializing_if = "is_default_context_speech")]
+    pub context_speech: ContextSpeech,
+    /// Speech no local rule places goes to the model with the readings it
+    /// may refer to. Off sends the speech alone.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub context_requests: bool,
     /// Scripture leaves the screens once its passage has been read through.
     #[serde(default, skip_serializing_if = "is_false")]
     pub auto_clear: bool,
@@ -113,8 +128,26 @@ pub struct ScriptureSettings {
     pub extra: Extra,
 }
 
-fn default_true() -> bool {
+pub(crate) fn default_true() -> bool {
     true
+}
+
+/// The stages spoken instructions are rolled out in.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ContextSpeech {
+    /// References only.
+    Off,
+    /// Compared in the log with what happens; nothing else changes.
+    Observe,
+    /// Held verses wait; a verse only these rules found is a card.
+    Suggest,
+    #[default]
+    On,
+}
+
+fn is_default_context_speech(value: &ContextSpeech) -> bool {
+    *value == ContextSpeech::default()
 }
 
 fn is_true(value: &bool) -> bool {
@@ -128,6 +161,17 @@ fn is_zero(value: &u16) -> bool {
 fn is_false(value: &bool) -> bool {
     !*value
 }
+
+fn is_default_follow_words_left(value: &f64) -> bool {
+    *value == DEFAULT_FOLLOW_WORDS_LEFT
+}
+
+pub(crate) fn default_follow_words_left() -> f64 {
+    DEFAULT_FOLLOW_WORDS_LEFT
+}
+
+/// Early enough that the next verse is up by the time it is read.
+pub const DEFAULT_FOLLOW_WORDS_LEFT: f64 = 2.0;
 
 fn is_default_auto_clear_delay(value: &f64) -> bool {
     *value == DEFAULT_AUTO_CLEAR_DELAY_SEC
@@ -149,6 +193,9 @@ pub struct ScriptureAutomation {
     pub confidence_threshold: f64,
     pub auto_present_passages: bool,
     pub follow_along: bool,
+    pub follow_words_left: f64,
+    pub context_speech: ContextSpeech,
+    pub context_requests: bool,
     pub auto_clear: bool,
     pub auto_clear_delay_sec: f64,
 }
@@ -161,6 +208,9 @@ impl ScriptureAutomation {
             confidence_threshold: settings.confidence_threshold,
             auto_present_passages: settings.auto_present_passages,
             follow_along: settings.follow_along,
+            follow_words_left: settings.follow_words_left,
+            context_speech: settings.context_speech,
+            context_requests: settings.context_requests,
             auto_clear: settings.auto_clear,
             auto_clear_delay_sec: settings.auto_clear_delay_sec,
         }
@@ -184,8 +234,11 @@ impl Default for ScriptureSettings {
             debounce_interval: 8.0,
             context_window_size: 90.0,
             offline_download_bible_ids: Vec::new(),
-            auto_present_passages: false,
+            auto_present_passages: true,
             follow_along: true,
+            follow_words_left: DEFAULT_FOLLOW_WORDS_LEFT,
+            context_speech: ContextSpeech::default(),
+            context_requests: false,
             auto_clear: false,
             auto_clear_delay_sec: DEFAULT_AUTO_CLEAR_DELAY_SEC,
             extra: Extra::new(),

@@ -37,11 +37,7 @@ pub fn chromium_label(name: &str, unique_id: &str) -> String {
 /// The vendor and product id at the end of an AVFoundation unique id
 /// (`0x14100000046d085e` becomes `046d:085e`).
 pub fn model_id(unique_id: &str) -> Option<String> {
-    let bytes = unique_id.as_bytes();
-    if bytes.len() < 8 {
-        return None;
-    }
-    let tail = &unique_id[unique_id.len() - 8..];
+    let tail = unique_id.get(unique_id.len().checked_sub(8)?..)?;
     if !tail.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
@@ -137,6 +133,8 @@ mod tests {
             "Cam"
         );
         assert_eq!(chromium_label("Cam", "1234567890"), "Cam");
+        // Eight bytes from the end is inside the "é".
+        assert_eq!(chromium_label("Cam", "0xé1234567"), "Cam");
     }
 
     #[test]

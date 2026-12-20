@@ -31,30 +31,27 @@ export function AuthSplit({
         className="mc-auth-panel relative isolate hidden overflow-hidden lg:flex lg:flex-col lg:justify-between lg:p-12 xl:p-16"
         aria-hidden="true"
       >
-        {/* Blended sanctuary photograph + architectural blue wash */}
+        {/* Blended sanctuary photograph + flat dark scrim */}
         <Image
           src="/images/kairo-worship-hero.webp"
           alt=""
           fill
           priority
           sizes="50vw"
-          className="-z-2 object-cover opacity-35 mix-blend-luminosity"
+          className="-z-2 object-cover opacity-35"
         />
-        <div
-          className="pointer-events-none absolute inset-0 -z-1 bg-[linear-gradient(180deg,rgba(4,9,32,0.72)_0%,rgba(9,27,86,0.52)_52%,rgba(20,86,246,0.82)_100%)]"
-        />
+        <div className="pointer-events-none absolute inset-0 -z-1 bg-[#081030]/70" />
 
-        <Logo href="/" height={23} tone="light" priority />
+        <Logo href="/" height={24} tone="light" priority />
 
         <div className="relative z-1 max-w-[460px]">
-          <p className="text-[clamp(36px,3.4vw,54px)] leading-[1.06] font-medium tracking-[-.036em] text-white">
-            Every screen in sync.
-            <br />
-            Every verse on cue.
+          <p className="landing-display text-[clamp(34px,3.2vw,48px)] leading-[1.06] font-semibold tracking-[-0.032em] text-white">
+            Presentation software that runs the whole room.
           </p>
-          <p className="mt-5 max-w-[38ch] text-[16px] leading-[1.6] text-white/85">
-            Live Scripture detection, multi-screen outputs, Imagine visuals, and
-            browser Q&amp;A from one booth computer.
+          <p className="mt-5 max-w-[40ch] text-[16px] leading-[1.6] text-[#B1BFE2]">
+            Lyrics, slides, multi-screen SDI and NDI outputs, live Scripture
+            detection, motion visuals, and audience Q&amp;A from one booth
+            computer.
           </p>
         </div>
       </aside>

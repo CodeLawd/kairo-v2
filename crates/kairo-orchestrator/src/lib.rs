@@ -11,5 +11,6 @@ pub mod dispatch;
 pub mod engine;
 pub mod live_plan;
 pub mod orchestrator;
+mod reading_activity;
 pub(crate) mod suggestion;
 pub mod voice;

@@ -24,6 +24,8 @@ pub enum DialogKind {
     ImportPdf,
     ImportPowerpoint,
     ImportSlides,
+    /// Another presentation app's library folder.
+    ImportLibrary,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FileFilter {
@@ -70,6 +72,12 @@ pub fn dialog_request(kind: DialogKind, default_path: Option<PathBuf>) -> Dialog
             if matches!(kind, Workspace | MediaFolder | TracksFolder) {
                 request.button_label = Some("Use this folder");
             }
+            &[]
+        }
+        ImportLibrary => {
+            request.directory = true;
+            request.title = Some("Choose the folder with your songs");
+            request.button_label = Some("Import from this folder");
             &[]
         }
         SermonNotes => &[("Sermon notes", &["docx", "pdf", "txt", "md", "rtf"])],

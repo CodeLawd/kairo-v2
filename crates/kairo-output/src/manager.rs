@@ -493,7 +493,7 @@ impl SurfaceManager {
                     output.id.clone(),
                     OutputState::new(false, "No display chosen"),
                 );
-                self.park(&output.id);
+                self.preview_only(output);
                 continue;
             };
             let binding = DisplayBinding {
@@ -514,7 +514,7 @@ impl SurfaceManager {
                         },
                     ),
                 );
-                self.park(&output.id);
+                self.preview_only(output);
                 continue;
             };
             if display.id != display_id {
@@ -535,11 +535,7 @@ impl SurfaceManager {
             );
             let spec = SurfaceSpec {
                 output: output.id.clone(),
-                label: if output.name.is_empty() {
-                    "Screen".into()
-                } else {
-                    output.name.clone()
-                },
+                label: screen_label(output),
                 sink: SinkSpec::Display(proto::DisplaySink {
                     binding: proto_binding(Some(display.id), &binding),
                     rehearsal: display.hosts_main_window,
@@ -574,6 +570,20 @@ impl SurfaceManager {
     /// Files a screen's surface by its source. Switching source keeps the
     /// same surface: into a lobby it gains a playlist player; back to the
     /// service it drops the player and the last playlist item.
+    /// A screen with no display to show on is still drawn offscreen, so the
+    /// operator's monitor shows what it would. Its state still says why it
+    /// is not on a display.
+    fn preview_only(&mut self, output: &OverlayOutput) {
+        let spec = SurfaceSpec {
+            output: output.id.clone(),
+            label: screen_label(output),
+            sink: SinkSpec::Preview,
+        };
+        self.open(spec, Role::Program(OverlayOutputKind::Screen));
+        self.file_screen(output);
+        self.restore(&output.id);
+    }
+
     fn file_screen(&mut self, output: &OverlayOutput) {
         let engine = self.engine.clone();
         let media = self.media.clone();
@@ -1663,5 +1673,13 @@ pub async fn list_ports(engine: &dyn OutputEngine) -> Vec<VideoPort> {
             .map(|s| s.ports)
             .unwrap_or_default(),
         _ => Vec::new(),
+    }
+}
+
+fn screen_label(output: &OverlayOutput) -> String {
+    if output.name.is_empty() {
+        "Screen".into()
+    } else {
+        output.name.clone()
     }
 }

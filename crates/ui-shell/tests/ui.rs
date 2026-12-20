@@ -9,8 +9,8 @@ use gpui_kit::{
 use kairo_domain::import_menu::ImportKind;
 use kairo_domain::settings::{ShortcutBindings, ShortcutCommand};
 use ui_shell::keymap::{
-    ActualSize, Import, ImportKindValue, Quit, SongSearch, ToggleScreens, WorkspaceCommand, ZoomIn,
-    ZoomOut,
+    About, ActualSize, Import, ImportKindValue, Quit, SongSearch, ToggleScreens, WorkspaceCommand,
+    ZoomIn, ZoomOut,
 };
 use ui_shell::state::{AccountView, UpdateState};
 use ui_shell::{Overlay, Route, Shell, ShellOptions, ShellRequest, ShellState};
@@ -159,6 +159,43 @@ fn imports_wait_for_the_ui_then_open_their_workspace(cx: &mut TestAppContext) {
         requests(cx).last(),
         Some(&ShellRequest::Import(ImportKind::Kairo))
     );
+}
+
+#[gpui_kit::test]
+fn menu_commands_reach_the_shell_when_nothing_is_focused(cx: &mut TestAppContext) {
+    setup(cx);
+    let (handle, shell) = open(cx, "1.0.0");
+    ready(cx, handle, &shell);
+    // As after launch, or once a focused dialog closes.
+    cx.update_window(handle, |_, window, cx| {
+        window.blur(cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    dispatch(
+        cx,
+        handle,
+        Import(ImportKindValue(ImportKind::ProPresenter)),
+    );
+    assert_eq!(
+        requests(cx).last(),
+        Some(&ShellRequest::Import(ImportKind::ProPresenter))
+    );
+}
+
+#[gpui_kit::test]
+fn about_asks_for_the_about_panel_not_whats_new(cx: &mut TestAppContext) {
+    setup(cx);
+    let (handle, shell) = open(cx, "1.0.0");
+    ready(cx, handle, &shell);
+    cx.update_window(handle, |_, window, cx| {
+        shell.read(cx).focus_handle(cx).focus(window, cx)
+    })
+    .unwrap();
+    dispatch(cx, handle, About);
+    if cfg!(target_os = "macos") {
+        assert_eq!(requests(cx).last(), Some(&ShellRequest::ShowAbout));
+    }
 }
 
 #[gpui_kit::test]

@@ -91,6 +91,15 @@ fn build_patterns() -> Vec<SpokenPattern> {
             case_insensitive: !word_id,
             name_ending: false,
         });
+        // The Amplified is usually asked for as "AMP"; "amp" is a word.
+        if entry.id == "AMPC" {
+            patterns.push(SpokenPattern {
+                id: entry.id,
+                regex: js_regex(r"\bAMP\b"),
+                case_insensitive: false,
+                name_ending: false,
+            });
+        }
         // Letter by letter ("n l t", "N.I.V.").
         if (2..=5).contains(&id.len()) && id.chars().all(|c| c.is_ascii_uppercase()) {
             let spelled = id

@@ -33,6 +33,8 @@ pub struct Reading {
     /// Last verse put on screen.
     pub last_shown: f64,
     pub kind: ReadingKind,
+    /// The translation it was last shown in.
+    pub translation: Option<String>,
     pub touched_at: u64,
 }
 
@@ -109,6 +111,7 @@ impl ReadingMemory {
                 last_read: None,
                 last_shown: reference.verse_start,
                 kind,
+                translation: None,
                 touched_at: now,
             },
         );
@@ -116,10 +119,13 @@ impl ReadingMemory {
     }
 
     /// A verse went on screen.
-    pub fn shown(&mut self, reference: &ExplicitCitation, now: u64) {
+    pub fn shown(&mut self, reference: &ExplicitCitation, translation: Option<&str>, now: u64) {
         self.cite(reference, false, now);
         if let Some(reading) = self.touch(reference.book, reference.chapter, now) {
             reading.last_shown = reference.verse_start;
+            if let Some(translation) = translation {
+                reading.translation = Some(translation.to_owned());
+            }
         }
     }
 
@@ -134,6 +140,18 @@ impl ReadingMemory {
         if verse > reading.start {
             reading.kind = ReadingKind::Main;
         }
+    }
+
+    pub fn of_chapter(&self, book: &str, chapter: f64) -> Option<&Reading> {
+        self.readings
+            .iter()
+            .find(|r| r.book == book && r.chapter == chapter)
+    }
+
+    /// A reading heard only in live speech that the final took back.
+    pub fn forget(&mut self, book: &str, chapter: f64) {
+        self.readings
+            .retain(|r| r.book != book || r.chapter != chapter);
     }
 
     /// Moves the reading of this chapter to the front.
@@ -234,12 +252,12 @@ mod tests {
     fn resume_continues_after_the_last_verse_read() {
         let mut memory = ReadingMemory::default();
         memory.cite(&cite("Luke", 1.0, 57.0, Some(80.0)), true, 0);
-        memory.shown(&cite("Luke", 1.0, 65.0, None), 1);
+        memory.shown(&cite("Luke", 1.0, 65.0, None), None, 1);
         assert_eq!(memory.newest().unwrap().resume_verse(), 65.0);
         memory.read("Luke", 1.0, 65.0, 2);
         assert_eq!(memory.newest().unwrap().resume_verse(), 66.0);
         memory.read("Luke", 1.0, 80.0, 3);
-        memory.shown(&cite("Luke", 1.0, 80.0, None), 4);
+        memory.shown(&cite("Luke", 1.0, 80.0, None), None, 4);
         assert_eq!(memory.newest().unwrap().resume_verse(), 80.0, "chapter end");
     }
 

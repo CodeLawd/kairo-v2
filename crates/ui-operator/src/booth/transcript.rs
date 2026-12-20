@@ -168,10 +168,21 @@ impl TranscriptPanel {
             k.text(TextStep::T500)
         };
         let (string, runs) = styled_runs(&build_runs(&segment.text, &segment.highlights), base, &k);
+        let heard = segment.text.clone();
         div()
             .id(SharedString::from(format!("segment-{}", segment.id)))
             .rounded_md()
             .py_1()
+            .test_support()
+            .cursor_pointer()
+            .hover(|s| s.bg(k.surface_elevated))
+            .tooltip(super::widgets::tip(
+                "Find scripture from this line".to_owned(),
+            ))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.booth
+                    .update(cx, |b, cx| b.review_line(heard.clone(), cx))
+            }))
             .child(StyledText::new(string).with_runs(runs))
             .into_any_element()
     }

@@ -12,13 +12,13 @@ use kairo_domain::status::{OrchestratorConfig, SttProvider};
 use kairo_domain::transcript::TranscriptResult;
 use kairo_orchestrator::clients::*;
 use kairo_orchestrator::detector::{
-    Detector, DetectorEvent, LiveDetector, ReadingPassage, ScriptureReference,
+    Detector, DetectorEvent, LiveDetector, PausedReading, ReadingPassage, ScriptureReference,
 };
 use kairo_orchestrator::live_plan::{LivePlanService, PlanSource};
 use kairo_orchestrator::orchestrator::{MANAGED, NO_ACTIVE_SERVICE, Orchestrator, Services};
 use kairo_orchestrator::voice::{BoxFuture, LiveScriptureContext};
 use kairo_scripture::model_detector::DetectionType;
-use kairo_scripture::model_detector::ModelConfig;
+use kairo_scripture::model_detector::{ManagedDetectorTransport, ModelConfig, ModelError};
 use serde_json::json;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -53,6 +53,8 @@ struct Engine {
     outputs: Vec<OverlayOutput>,
     shown_at: Arc<Mutex<Vec<tokio::time::Instant>>>,
     shown: Mutex<Option<ShownText>>,
+    /// The screens refuse every slide.
+    refuse: std::sync::atomic::AtomicBool,
 }
 
 impl EngineClient for Engine {
@@ -80,7 +82,14 @@ impl EngineClient for Engine {
             colored,
             theme,
         });
-        Box::pin(async { true })
+        let took = !self.refuse.load(std::sync::atomic::Ordering::SeqCst);
+        Box::pin(async move { took })
+    }
+    fn slide_frame(&self, _output_id: String) -> BoxFuture<'static, bool> {
+        Box::pin(async {
+            tokio::time::sleep(Duration::from_millis(40)).await;
+            true
+        })
     }
     fn shown_text(&self, _id: &str) -> Option<ShownText> {
         self.shown.lock().unwrap().clone()
@@ -212,6 +221,8 @@ struct Scripture {
     gate: Mutex<Option<Arc<tokio::sync::Notify>>>,
     /// Searches for this book wait for its gate; others answer at once.
     slow: Mutex<Option<(String, Arc<tokio::sync::Notify>)>>,
+    /// Translations nothing is found in.
+    missing: Mutex<Vec<String>>,
 }
 
 /// Verses with real words, so reading them aloud can be followed.
@@ -246,6 +257,42 @@ const READ: &[(&str, f64, f64, &str)] = &[
         7.0,
         "And they had no child because that Elisabeth was barren",
     ),
+    (
+        "2 Chronicles",
+        8.0,
+        16.0,
+        "Now all the work of Solomon was prepared unto the day of the foundation of the house of the LORD",
+    ),
+    (
+        "2 Chronicles",
+        8.0,
+        17.0,
+        "Then went Solomon to Eziongeber and to Eloth at the sea side in the land of Edom",
+    ),
+    (
+        "2 Chronicles",
+        8.0,
+        18.0,
+        "And Huram sent him by the hands of his servants ships and servants that had knowledge of the sea",
+    ),
+    (
+        "John",
+        11.0,
+        1.0,
+        "Now a certain man was sick, named Lazarus, of Bethany, the town of Mary and her sister Martha.",
+    ),
+    (
+        "John",
+        11.0,
+        2.0,
+        "(It was that Mary which anointed the Lord with ointment, and wiped his feet with her hair, whose brother Lazarus was sick.)",
+    ),
+    (
+        "John",
+        11.0,
+        3.0,
+        "Therefore his sisters sent unto him, saying, Lord, behold, he whom thou lovest is sick.",
+    ),
 ];
 
 fn verse_text(book: &str, chapter: f64, verse: f64) -> String {
@@ -271,6 +318,8 @@ impl ScriptureClient for Scripture {
         };
         let chapter: f64 = chapter.parse().unwrap();
         let range: Vec<f64> = match verses {
+            // Romans 7 at its real length, for steps across a chapter end.
+            None if (book, chapter) == ("Romans", 7.0) => (1..=25).map(f64::from).collect(),
             None => (1..=30).map(f64::from).collect(),
             Some(v) => {
                 let (s, e) = v.split_once('-').unwrap_or((&v, &v));
@@ -279,8 +328,10 @@ impl ScriptureClient for Scripture {
                     .collect()
             }
         };
+        let missing = self.missing.lock().unwrap().contains(&translation);
         let verses = range
             .into_iter()
+            .filter(|_| !missing)
             .map(|n| serde_json::from_value(json!({ "book": book, "chapter": chapter, "verse": n, "text": verse_text(book, chapter, n) })).unwrap())
             .collect();
         let result = serde_json::from_value(
@@ -474,13 +525,28 @@ impl Detector for AsQuote {
     fn set_reading_passage(&self, passage: Option<ReadingPassage>) {
         self.inner.set_reading_passage(passage)
     }
-    fn note_shown(&self, book: &str, chapter: f64, verse: f64) {
-        self.inner.note_shown(book, chapter, verse)
+    fn note_shown(&self, book: &str, chapter: f64, verse: f64, translation: &str) {
+        self.inner.note_shown(book, chapter, verse, translation)
     }
     fn note_read(&self, book: &str, chapter: f64, verse: f64) {
         self.inner.note_read(book, chapter, verse)
     }
-    fn paused_reading(&self) -> Option<(String, f64, f64)> {
+    fn operator_took_over(&self) {
+        self.inner.operator_took_over()
+    }
+    fn turn(&self) -> u64 {
+        self.inner.turn()
+    }
+    fn handled_instruction(&self) -> bool {
+        self.inner.handled_instruction()
+    }
+    fn instruction_open(&self) -> bool {
+        self.inner.instruction_open()
+    }
+    fn set_context(&self, speech: kairo_domain::settings::ContextSpeech, requests: bool) {
+        self.inner.set_context(speech, requests);
+    }
+    fn paused_reading(&self) -> Option<PausedReading> {
         self.inner.paused_reading()
     }
     fn is_general_quote_current(&self, reference: &ScriptureReference) -> bool {
@@ -507,6 +573,15 @@ fn harness_with(service: bool, quotes: bool) -> Harness {
 }
 
 fn harness_with_backgrounds(service: bool, quotes: bool, backgrounds: bool) -> Harness {
+    build(service, quotes, backgrounds, None)
+}
+
+fn build(
+    service: bool,
+    quotes: bool,
+    backgrounds: bool,
+    model: Option<Arc<dyn ManagedDetectorTransport>>,
+) -> Harness {
     let calls: Calls = Arc::default();
     let engine_log = Arc::new(Log::default());
     let program_log = Arc::new(Log::default());
@@ -537,6 +612,7 @@ fn harness_with_backgrounds(service: bool, quotes: bool, backgrounds: bool) -> H
         outputs: vec![screen],
         shown_at: shown_at.clone(),
         shown: Mutex::default(),
+        refuse: Default::default(),
     });
     let settings = Arc::new(Settings(Mutex::new(overlay)));
     let services = Services {
@@ -557,7 +633,7 @@ fn harness_with_backgrounds(service: bool, quotes: bool, backgrounds: bool) -> H
         detector: Arc::new(move |_cfg| {
             let plan = plan_for_detector.clone();
             let d: Arc<dyn Detector> = LiveDetector::new(
-                None,
+                model.clone(),
                 ModelConfig::default(),
                 None,
                 Arc::new(move || plan.index()),
@@ -597,7 +673,10 @@ fn config(auto: bool) -> OrchestratorConfig {
 
 impl Harness {
     async fn say(&self, text: &str) {
-        let id = format!("final-{text}");
+        self.say_as(&format!("final-{text}"), text).await;
+    }
+
+    async fn say_as(&self, id: &str, text: &str) {
         let result: TranscriptResult = serde_json::from_value(json!({
             "id": id, "text": text, "words": [], "timestamp": 0, "duration": 1, "isFinal": true
         }))
@@ -609,6 +688,27 @@ impl Harness {
         settle().await;
     }
 
+    async fn interim(&self, text: &str) {
+        let result = serde_json::from_value(json!({
+            "text": text, "stability": 0.5, "timestamp": 0
+        }))
+        .unwrap();
+        self.transcripts
+            .send(TranscriptEvent::Interim(result))
+            .unwrap();
+        settle().await;
+    }
+
+    /// References (with translation) that reached the screens since last asked.
+    fn shown(&self) -> Vec<String> {
+        self.engine_log
+            .take()
+            .iter()
+            .filter_map(|line| line.strip_prefix("ShowSlide screen "))
+            .map(|line| line.split(" | ").next().unwrap().to_owned())
+            .collect()
+    }
+
     fn cards(&self) -> Vec<String> {
         self.scripture
             .cards
@@ -618,12 +718,6 @@ impl Harness {
             .map(|c| c.reference.clone())
             .collect()
     }
-}
-
-/// Follow-along's pause before the next verse goes up.
-async fn hold() {
-    tokio::time::sleep(Duration::from_secs(2)).await;
-    settle().await;
 }
 
 async fn settle() {
@@ -777,7 +871,7 @@ async fn an_auto_detection_is_traced_from_receipt_to_presenter_request() {
     assert_eq!(trace.correlation_id, id);
     assert_eq!(trace.reference.as_deref(), Some("John 3:16"));
     assert_eq!(trace.status, TraceStatus::Presented);
-    assert_eq!(trace.confirmation, Some(ConfirmationLevel::RequestAccepted));
+    assert_eq!(trace.confirmation, Some(ConfirmationLevel::VisibleState));
     for (stage, at) in [
         ("lookup", trace.bible_lookup_completed_at),
         ("published", trace.suggestion_published_at),
@@ -797,6 +891,8 @@ async fn a_slow_lookup_neither_blocks_a_newer_citation_nor_overrides_it() {
     *h.scripture.slow.lock().unwrap() = Some(("John".into(), gate.clone()));
     h.orchestrator.start_from_ui(config(true)).await.unwrap();
     h.say("John 3:16").await;
+    let lookup = h.orchestrator.subscribe_lookup();
+    assert_eq!(lookup.borrow().as_ref().unwrap().label, "John 3:16  ·  KJV");
     assert!(h.cards().is_empty(), "John's lookup is still out");
     h.say("Romans 8:28").await;
     assert_eq!(
@@ -804,6 +900,7 @@ async fn a_slow_lookup_neither_blocks_a_newer_citation_nor_overrides_it() {
         ["Romans 8:28"],
         "the newer citation is not held up"
     );
+    assert!(lookup.borrow().is_none());
     gate.notify_one();
     settle().await;
     assert_eq!(h.cards(), ["Romans 8:28", "John 3:16"]);
@@ -895,6 +992,7 @@ fn following(auto_clear: bool) -> OrchestratorConfig {
     let mut config = config(true);
     config.auto_present_passages = true;
     config.follow_along = true;
+    config.follow_words_left = 2.0;
     config.auto_clear = auto_clear;
     config.auto_clear_delay_sec = 4.0;
     config
@@ -910,11 +1008,6 @@ async fn with_no_booth_a_read_passage_advances_then_clears() {
     assert_eq!(h.engine_log.take().len(), 1, "the first verse goes up");
     h.say(READ[0].3).await;
     settle().await;
-    assert!(
-        h.engine_log.take().is_empty(),
-        "the next verse waits a moment"
-    );
-    hold().await;
     assert_eq!(
         h.engine_log.take(),
         [format!(
@@ -950,18 +1043,251 @@ async fn reading_on_past_the_detected_verse_is_followed() {
     settle().await;
     assert!(h.engine_log.take().is_empty(), "the end of the passage");
     h.say("And they were both righteous before God").await;
-    hold().await;
+    settle().await;
     assert_eq!(
         h.engine_log.take(),
         [format!("ShowSlide screen Luke 1:6 (KJV) | {}", READ[3].3)],
         "its opening words carry the screen on"
     );
     h.say(&format!("{} {}", READ[3].3, READ[4].3)).await;
-    hold().await;
+    settle().await;
     assert_eq!(
         h.engine_log.take(),
         [format!("ShowSlide screen Luke 1:7 (KJV) | {}", READ[4].3)]
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn chapter_named_early_can_finish_before_or_during_a_slow_verse_lookup() {
+    for overlap in [false, true] {
+        let h = harness(true);
+        let gate = Arc::new(tokio::sync::Notify::new());
+        h.orchestrator.start_from_ui(config(true)).await.unwrap();
+        if overlap {
+            *h.scripture.gate.lock().unwrap() = Some(gate.clone());
+        }
+        h.say("John chapter number eleven").await;
+        settle().await;
+        assert!(h.cards().is_empty());
+        assert!(h.shown().is_empty());
+        *h.scripture.gate.lock().unwrap() = Some(Arc::new(tokio::sync::Notify::new()));
+        h.say("I will start to read from verse number one.").await;
+        if overlap {
+            assert!(h.shown().is_empty());
+            gate.notify_one();
+        }
+        settle().await;
+        assert_eq!(h.shown(), ["John 11:1 (KJV)"]);
+        assert_eq!(h.cards(), ["John 11:1"]);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn open_reading_follows_the_spoken_translation_without_an_end_number() {
+    let h = harness(true);
+    let mut cfg = following(false);
+    cfg.auto_present_passages = false;
+    h.orchestrator.start_from_ui(cfg).await.unwrap();
+    h.say("John chapter number eleven").await;
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    h.say("I will start to read from verse number one. This is a long read")
+        .await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    settle().await;
+    assert_eq!(
+        h.engine_log.take(),
+        [format!("ShowSlide screen John 11:1 (KJV) | {}", READ[8].3)]
+    );
+    let offers = h.orchestrator.subscribe_reading();
+    let offer = offers.borrow().clone().expect("open reading prompt");
+    assert!(!offer.approved);
+    assert_eq!(
+        offer.upcoming.iter().map(|v| v.verse).collect::<Vec<_>>(),
+        [2., 3.]
+    );
+    h.orchestrator.choose_reading(&offer.passage_id, true).await;
+    assert!(offers.borrow().as_ref().unwrap().approved);
+    for phrase in [
+        "but old",
+        "see what we can learn from this.",
+        "Now a certain man was sick.",
+        "Lazarus of Bethany,",
+        "the tongue of Mary",
+    ] {
+        h.say(phrase).await;
+        assert!(h.engine_log.take().is_empty());
+    }
+    h.interim("and her sister Martha").await;
+    settle().await;
+    assert_eq!(
+        h.engine_log.take(),
+        [format!("ShowSlide screen John 11:2 (KJV) | {}", READ[9].3)]
+    );
+    {
+        let cards = h.scripture.cards.lock().unwrap();
+        let [fallback, withdrawn, first, second] = cards.as_slice() else {
+            panic!(
+                "expected fallback replacement and two reading cards: {:?}",
+                cards
+                    .iter()
+                    .map(|s| (&s.reference, s.retracted))
+                    .collect::<Vec<_>>()
+            )
+        };
+        assert_eq!(fallback.id, withdrawn.id);
+        assert_eq!(withdrawn.retracted, Some(true));
+        assert_eq!(first.reference, "John 11:1");
+        assert_eq!(second.reference, "John 11:2");
+        assert_eq!(first.passage_id, second.passage_id);
+        assert_eq!(second.passage_reference.as_deref(), Some("John 11:1-2"));
+    }
+    h.say("and her sister Martha.").await;
+    h.say("It was that Mary who anointed the Lord with fragrant")
+        .await;
+    assert!(h.shown().is_empty());
+    h.say("oil and wiped his feet with her hair whose brother Lazarus was sick")
+        .await;
+    assert_eq!(
+        h.engine_log.take(),
+        [format!("ShowSlide screen John 11:3 (KJV) | {}", READ[10].3)]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_citation_is_not_an_invitation_to_follow() {
+    let h = harness(true);
+    h.orchestrator.start_from_ui(config(true)).await.unwrap();
+    h.say("John 11:1").await;
+    assert_eq!(h.shown(), ["John 11:1 (KJV)"]);
+    assert!(h.orchestrator.subscribe_reading().borrow().is_none());
+    h.say(READ[8].3).await;
+    h.say(READ[9].3).await;
+    assert!(h.shown().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn open_reading_needs_consent_and_clear_revokes_it() {
+    for choice in [None, Some(false), Some(true)] {
+        let h = harness(true);
+        h.orchestrator.start_from_ui(config(true)).await.unwrap();
+        let offers = h.orchestrator.subscribe_reading();
+        h.say("I will start my reading from John 11 and verse 1")
+            .await;
+        settle().await;
+        assert_eq!(h.shown(), ["John 11:1 (KJV)"]);
+        let offer = offers.borrow().clone().expect("offer");
+        h.orchestrator.choose_reading("old-passage", true).await;
+        assert!(!offers.borrow().as_ref().unwrap().approved);
+        if let Some(yes) = choice {
+            h.orchestrator.choose_reading(&offer.passage_id, yes).await;
+            if yes {
+                h.orchestrator.clear_text().await;
+                h.engine_log.take();
+            }
+            assert!(offers.borrow().is_none());
+        }
+        h.say(READ[8].3).await;
+        h.say(READ[9].3).await;
+        assert!(h.shown().is_empty());
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn reading_approval_does_not_follow_a_change_of_passage() {
+    let h = harness(true);
+    h.orchestrator.start_from_ui(config(true)).await.unwrap();
+    let offers = h.orchestrator.subscribe_reading();
+    h.say("I will start my reading from").await;
+    h.say("Luke 1:5").await;
+    let offer = offers.borrow().clone().unwrap();
+    h.orchestrator.choose_reading(&offer.passage_id, true).await;
+    assert!(offers.borrow().as_ref().unwrap().approved);
+    h.say("John 11:1").await;
+    assert!(offers.borrow().is_none());
+    h.say(READ[8].3).await;
+    assert_eq!(h.shown(), ["Luke 1:5 (KJV)", "John 11:1 (KJV)"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_explicit_end_keeps_the_regular_range_controls() {
+    let h = harness(true);
+    h.orchestrator.start_from_ui(config(true)).await.unwrap();
+    h.say("I will start reading from Luke chapter one verses five to six")
+        .await;
+    assert!(h.orchestrator.subscribe_reading().borrow().is_none());
+    h.say(READ[2].3).await;
+    h.say(READ[3].3).await;
+    h.say(READ[4].3).await;
+    assert_eq!(h.shown(), ["Luke 1:5 (KJV)", "Luke 1:6 (KJV)"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn commentary_holds_a_completed_verse_and_resume_steps_once() {
+    let h = harness(true);
+    h.orchestrator.start_from_ui(config(true)).await.unwrap();
+    h.say("Luke 1:5-7").await;
+    assert_eq!(h.shown(), ["Luke 1:5 (KJV)"]);
+    h.say(&format!("{}. Let me explain this.", READ[2].3)).await;
+    h.say("Brothers and sisters, consider what happened").await;
+    h.say("Let me read that again").await;
+    h.say(READ[2].3).await;
+    assert!(h.shown().is_empty());
+    h.say("Please let's read on.").await;
+    h.say("Let's read on.").await;
+    assert_eq!(h.shown(), ["Luke 1:6 (KJV)"]);
+    h.say(READ[3].3).await;
+    assert_eq!(h.shown(), ["Luke 1:7 (KJV)"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn explanation_and_repeated_opening_do_not_consume_the_rest_of_a_verse() {
+    let h = harness(true);
+    h.orchestrator.start_from_ui(config(true)).await.unwrap();
+    h.say("Luke 1:5-6").await;
+    h.shown();
+    h.say("There was in the days of Herod").await;
+    h.say("There was in the days of Herod").await;
+    h.say("Notice how the king of Judaea had a certain priest named Zacharias")
+        .await;
+    assert!(h.shown().is_empty());
+    h.say("the king of Judaea a certain priest named Zacharias")
+        .await;
+    assert_eq!(h.shown(), ["Luke 1:6 (KJV)"]);
+}
+
+#[test]
+fn omitted_automation_fields_agree_with_new_install_settings() {
+    use kairo_domain::settings::{ContextSpeech, ScriptureSettings};
+    let settings = ScriptureSettings::default();
+    let cfg = config(settings.auto_mode);
+    assert!(cfg.auto_mode && cfg.follow_along && cfg.auto_present_passages);
+    assert_eq!(cfg.context_speech, ContextSpeech::On);
+    assert_eq!(cfg.follow_words_left, settings.follow_words_left);
+    assert!(!cfg.context_requests);
+    let mut stored = serde_json::to_value(settings).unwrap();
+    stored["autoPresentPassages"] = json!(false);
+    stored["followAlong"] = json!(false);
+    let opted_out: ScriptureSettings = serde_json::from_value(stored).unwrap();
+    assert!(!opted_out.follow_along && !opted_out.auto_present_passages);
+    let saved = serde_json::to_value(opted_out).unwrap();
+    assert_eq!(saved["autoPresentPassages"], false);
+    assert_eq!(saved["followAlong"], false);
+}
+
+#[tokio::test(start_paused = true)]
+async fn open_reading_waits_for_evidence_after_a_missed_last_word() {
+    let h = harness(true);
+    h.orchestrator.start_from_ui(config(true)).await.unwrap();
+    h.say("Let's read Luke chapter 1 verse 5.").await;
+    assert_eq!(h.shown(), ["Luke 1:5 (KJV)"]);
+    h.say("There was in the days of Herod the king of Judaea a certain priest named Zach")
+        .await;
+    h.say("Do we understand what it means to be righteous before God?")
+        .await;
+    h.interim("And they were both righteous before God").await;
+    assert!(h.shown().is_empty());
+    h.say("And they were both just before God").await;
+    assert_eq!(h.shown(), ["Luke 1:6 (KJV)"]);
 }
 
 #[tokio::test(start_paused = true)]
@@ -990,7 +1316,7 @@ async fn let_us_continue_after_an_aside_resumes_where_the_reading_stopped() {
     h.say("Let's read Luke chapter 1 verses 5 to 7.").await;
     settle().await;
     h.say(READ[2].3).await;
-    hold().await;
+    settle().await;
     assert_eq!(
         h.engine_log.take().last().unwrap(),
         &format!("ShowSlide screen Luke 1:6 (KJV) | {}", READ[3].3)
@@ -1041,7 +1367,7 @@ async fn next_verse_right_after_follow_along_moved_does_not_step_twice() {
     settle().await;
     assert!(h.engine_log.take().is_empty(), "already showing");
     // Later, the same words step on.
-    std::thread::sleep(Duration::from_millis(4100));
+    tokio::time::sleep(Duration::from_millis(4100)).await;
     h.say("Okay, next verse.").await;
     settle().await;
     assert_eq!(
@@ -1336,7 +1662,7 @@ async fn a_verse_the_operator_adds_to_the_row_is_followed_into() {
     .unwrap();
     h.orchestrator.register_suggestion(added).await;
     h.say(READ[2].3).await;
-    hold().await;
+    settle().await;
     assert_eq!(
         h.engine_log.take(),
         [format!("ShowSlide screen Luke 1:6 (KJV) | {}", READ[3].3)],
@@ -1358,13 +1684,13 @@ async fn verses_announced_after_the_passage_wait_their_turn() {
         "verse 9 joins the passage instead of jumping the screen"
     );
     h.say(READ[2].3).await;
-    hold().await;
+    settle().await;
     assert_eq!(
         h.engine_log.take(),
         [format!("ShowSlide screen Luke 1:6 (KJV) | {}", READ[3].3)]
     );
     h.say(READ[3].3).await;
-    hold().await;
+    settle().await;
     assert_eq!(
         h.engine_log.take(),
         ["ShowSlide screen Luke 1:9 (KJV) | Luke 1:9 text"],
@@ -1433,4 +1759,884 @@ async fn a_new_theme_reaches_the_text_already_on_air() {
     recolour("#333333");
     h.orchestrator.retheme(&screen).await;
     assert!(h.engine_log.take().is_empty(), "cleared text stays cleared");
+}
+
+// ─── Plan 012: following what the preacher wants ────────────────────────────
+
+/// Long enough for every countdown and chapter wait.
+async fn let_pass(seconds: u64) {
+    tokio::time::sleep(Duration::from_secs(seconds)).await;
+    settle().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_is_said_decides_what_goes_up() {
+    let passages = |on| {
+        let mut config = config(true);
+        config.auto_present_passages = on;
+        config
+    };
+    let cases: &[(&[&str], &[&str])] = &[
+        (
+            &["Give me the sixteenth verse of the third chapter of John"],
+            &["John 3:16 (KJV)"],
+        ),
+        (
+            &[
+                "Second epistle of Paul to Timothy",
+                "chapter one",
+                "pick it from seven",
+            ],
+            &["2 Timothy 1:7 (KJV)"],
+        ),
+        (
+            &["John three sixteen, sorry, seventeen"],
+            &["John 3:17 (KJV)"],
+        ),
+        (
+            &["Don't put John three sixteen up yet", "Put it up now"],
+            &["John 3:16 (KJV)"],
+        ),
+        (&["Don't put John three sixteen up yet"], &[]),
+        (&["Don't put", "John three sixteen up yet"], &[]),
+        (&["We'll come to Romans eight twenty-eight later"], &[]),
+        (
+            &["Don't show John, give me Mark 4:38"],
+            &["Mark 4:38 (KJV)"],
+        ),
+        (
+            &[
+                "Romans 8:28",
+                "There were twenty-eight people here last week",
+                "Do not be afraid",
+            ],
+            &["Romans 8:28 (KJV)"],
+        ),
+        (
+            &[
+                "Romans 8:28",
+                "Next verse… back two… give me that in Amplified",
+            ],
+            &[
+                "Romans 8:28 (KJV)",
+                "Romans 8:29 (KJV)",
+                "Romans 8:27 (KJV)",
+                "Romans 8:27 (AMPC)",
+            ],
+        ),
+        (
+            &[
+                "Turn to Romans 8:28",
+                "Back one",
+                "Give me that in the Amplified",
+                "John 3:16",
+                "Back to where we stopped in Romans",
+            ],
+            &[
+                "Romans 8:28 (KJV)",
+                "Romans 8:27 (KJV)",
+                "Romans 8:27 (AMPC)",
+                "John 3:16 (KJV)",
+                "Romans 8:27 (AMPC)",
+            ],
+        ),
+        (
+            &["Romans 8:1", "Go back two"],
+            &["Romans 8:1 (KJV)", "Romans 7:24 (KJV)"],
+        ),
+        (&["Show Romans 8:28-30"], &["Romans 8:28 (KJV)"]),
+        (&["John 3:99", "Next verse", "Put that up"], &[]),
+        (
+            &[
+                "Don't put John 3:16 up yet",
+                "Turn to Luke 1:5",
+                "Put that up",
+            ],
+            &["Luke 1:5 (KJV)"],
+        ),
+    ];
+    for (said, expected) in cases {
+        let h = harness(true);
+        h.orchestrator.start_from_ui(passages(true)).await.unwrap();
+        for text in *said {
+            h.say(text).await;
+        }
+        let_pass(8).await;
+        assert_eq!(h.shown(), *expected, "{said:?}");
+
+        // The same words with Auto Mode off change nothing by any route,
+        // and approving the last card still works.
+        let h = harness(true);
+        let mut manual = passages(true);
+        manual.auto_mode = false;
+        h.orchestrator.start_from_ui(manual).await.unwrap();
+        for text in *said {
+            h.say(text).await;
+        }
+        let_pass(8).await;
+        assert_eq!(h.shown(), [""; 0], "manual: {said:?}");
+        let last = h.orchestrator.pending_ids().await.pop();
+        if let Some(id) = last {
+            h.orchestrator.approve_suggestion(&id).await;
+            assert_eq!(h.shown().len(), 1, "approving: {said:?}");
+        }
+
+        // Stopped, nothing is heard at all.
+        let h = harness(true);
+        h.orchestrator.start_from_ui(passages(true)).await.unwrap();
+        h.orchestrator.stop().await;
+        for text in *said {
+            let _ = h.transcripts.send(TranscriptEvent::Final(
+                serde_json::from_value(json!({
+                    "id": text, "text": text, "words": [], "timestamp": 0, "duration": 1, "isFinal": true
+                }))
+                .unwrap(),
+            ));
+        }
+        let_pass(8).await;
+        assert_eq!(h.shown(), [""; 0], "stopped: {said:?}");
+    }
+    let h = harness(true);
+    h.orchestrator.start_from_ui(passages(false)).await.unwrap();
+    h.say("Show Romans 8:28-30").await;
+    assert_eq!(h.shown(), [""; 0]);
+    assert_eq!(h.cards(), ["Romans 8:28", "Romans 8:29", "Romans 8:30"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn live_speech_revised_by_its_final_leaves_one_verse() {
+    let h = harness(true);
+    h.orchestrator.start_from_ui(config(true)).await.unwrap();
+    h.interim("John three sixteen").await;
+    h.say("John three sixty").await;
+    assert_eq!(h.shown(), ["John 3:16 (KJV)"], "once");
+
+    // In manual mode the misheard card goes.
+    let h = harness(true);
+    h.orchestrator.start_from_ui(config(false)).await.unwrap();
+    h.interim("Romans 8:28").await;
+    assert_eq!(h.orchestrator.pending_ids().await.len(), 1);
+    h.say("Romans 8:38").await;
+    let cards = h.scripture.cards.lock().unwrap().clone();
+    let gone: Vec<_> = cards
+        .iter()
+        .filter(|c| c.retracted == Some(true))
+        .map(|c| c.reference.as_str())
+        .collect();
+    assert_eq!(gone, ["Romans 8:28"]);
+    assert_eq!(h.orchestrator.pending_ids().await.len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn waiting_stops_a_countdown_and_a_lookup() {
+    let h = harness_with(true, true);
+    h.orchestrator.start_from_ui(config(true)).await.unwrap();
+    h.say("John 3:16").await;
+    h.say("Hold on").await;
+    let_pass(3).await;
+    assert_eq!(h.shown(), [""; 0], "the countdown");
+    assert_eq!(h.orchestrator.pending_ids().await.len(), 1, "still offered");
+
+    let h = harness(true);
+    let gate = Arc::new(tokio::sync::Notify::new());
+    *h.scripture.slow.lock().unwrap() = Some(("John".into(), gate.clone()));
+    h.orchestrator.start_from_ui(config(true)).await.unwrap();
+    h.say("John 3:16").await;
+    h.say("Don't put that up yet").await;
+    gate.notify_one();
+    let_pass(3).await;
+    assert_eq!(h.shown(), [""; 0], "the lookup");
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_operator_wins_over_a_lookup_and_a_countdown() {
+    for action in ["approve", "lyrics", "clear", "auto off", "restart"] {
+        for quotes in [true, false] {
+            let h = harness_with(true, quotes);
+            h.orchestrator.start_from_ui(config(true)).await.unwrap();
+            h.orchestrator.set_auto_mode(false).await;
+            h.say("Mark 4:38").await;
+            let mark = h.orchestrator.pending_ids().await.pop().unwrap();
+            h.orchestrator.set_auto_mode(true).await;
+            let gate = Arc::new(tokio::sync::Notify::new());
+            if !quotes {
+                *h.scripture.slow.lock().unwrap() = Some(("John".into(), gate.clone()));
+            }
+            h.say("John 3:16").await;
+            match action {
+                "approve" => h.orchestrator.approve_suggestion(&mark).await,
+                "lyrics" => h
+                    .orchestrator
+                    .present_lyric_slide("Song", "la", None, None)
+                    .await
+                    .unwrap(),
+                "clear" => {
+                    h.orchestrator.clear_text().await;
+                }
+                "auto off" => h.orchestrator.set_auto_mode(false).await,
+                _ => {
+                    h.orchestrator.stop().await;
+                    h.orchestrator.start_from_ui(config(true)).await.unwrap();
+                }
+            }
+            gate.notify_one();
+            let_pass(5).await;
+            let john: Vec<_> = h
+                .shown()
+                .into_iter()
+                .filter(|s| s.starts_with("John"))
+                .collect();
+            assert_eq!(john, [""; 0], "{action}, quotes {quotes}");
+        }
+    }
+}
+
+/// The model answers "John 3:16, explicitly" once let go.
+struct SlowModel(Arc<tokio::sync::Notify>);
+
+impl ManagedDetectorTransport for SlowModel {
+    fn request(
+        &self,
+        _: kairo_domain::cloud::ManagedRequest,
+    ) -> BoxFuture<'_, Result<serde_json::Value, ModelError>> {
+        Box::pin(async {
+            self.0.notified().await;
+            let answer = json!([{
+                "book": "John", "chapter": 3, "verseStart": 16, "verseEnd": null,
+                "confidence": 0.95, "detectionType": "explicit", "sourceText": "John verse 16",
+            }]);
+            Ok(json!({"choices": [{"message": {"content": answer.to_string()}}]}))
+        })
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_model_answer_cannot_replace_what_the_operator_chose() {
+    for takes_over in [false, true] {
+        let gate = Arc::new(tokio::sync::Notify::new());
+        let h = build(true, false, true, Some(Arc::new(SlowModel(gate.clone()))));
+        h.orchestrator.start_from_ui(config(true)).await.unwrap();
+        h.say("Mark 4:38").await;
+        h.say("It is written that he loved the world").await;
+        let_pass(3).await;
+        if takes_over {
+            h.orchestrator
+                .present_lyric_slide("Song", "la", None, None)
+                .await
+                .unwrap();
+        }
+        h.shown();
+        gate.notify_one();
+        let_pass(5).await;
+        assert_eq!(h.cards().last().unwrap(), "John 3:16", "still offered");
+        let expected: &[&str] = if takes_over {
+            &[]
+        } else {
+            &["John 3:16 (KJV)"]
+        };
+        assert_eq!(h.shown(), expected, "operator {takes_over}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_next_verse_already_shown_is_used_up() {
+    let h = harness(true);
+    h.orchestrator.start_from_ui(config(true)).await.unwrap();
+    h.say("John 3:16").await;
+    h.shown();
+    h.orchestrator.note_follow_step();
+    h.say_as("a", "Next verse").await;
+    let_pass(5).await;
+    h.say_as("a", "Next verse").await;
+    assert_eq!(h.shown(), [""; 0], "a duplicate final");
+    h.say_as("b", "Next verse").await;
+    assert_eq!(h.shown(), ["John 3:17 (KJV)"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_translation_we_lack_waits_for_a_yes() {
+    let h = harness(true);
+    // "AMP" is the Classic edition in the catalogue.
+    h.scripture.missing.lock().unwrap().push("AMPC".into());
+    h.orchestrator.start_from_ui(config(true)).await.unwrap();
+    h.say("Give me John 3:16 in AMP").await;
+    let_pass(3).await;
+    assert_eq!(h.shown(), [""; 0]);
+    let card = h.scripture.cards.lock().unwrap()[0].clone();
+    assert_eq!(card.translation, "KJV");
+    assert_eq!(card.requested_translation.as_deref(), Some("AMPC"));
+    h.orchestrator.approve_suggestion(&card.id).await;
+    assert_eq!(h.shown(), ["John 3:16 (KJV)"]);
+    h.say("Give me that in AMP").await;
+    assert_eq!(h.shown(), [""; 0], "the verse stays as it is");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_verse_no_screen_took_goes_up_when_asked_again() {
+    use std::sync::atomic::Ordering;
+    let h = harness(true);
+    h.orchestrator.start_from_ui(config(true)).await.unwrap();
+    h.engine.refuse.store(true, Ordering::SeqCst);
+    h.say("John 3:16").await;
+    h.engine.refuse.store(false, Ordering::SeqCst);
+    h.shown();
+    h.say("John 3:16").await;
+    assert_eq!(h.shown(), ["John 3:16 (KJV)"]);
+    h.say("John 3:16").await;
+    assert_eq!(h.shown(), [""; 0], "now it is up");
+}
+
+#[tokio::test(start_paused = true)]
+async fn reading_on_keeps_a_held_verse_waiting() {
+    let h = harness(true);
+    h.orchestrator
+        .start_from_ui(following(false))
+        .await
+        .unwrap();
+    h.say("Proverbs 5:15-16").await;
+    h.say("Don't put John 3:16 up yet").await;
+    h.say(READ[0].3).await;
+    assert_eq!(
+        h.shown(),
+        ["Proverbs 5:15 (KJV)", "Proverbs 5:16 (KJV)"],
+        "the held verse does not move the reading"
+    );
+    h.say("Put it up now").await;
+    assert_eq!(h.shown(), ["John 3:16 (KJV)"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn switching_instructions_off_mid_service_keeps_the_screen() {
+    let h = harness(true);
+    h.orchestrator.start_from_ui(config(true)).await.unwrap();
+    h.say("Romans 8:28").await;
+    h.say("Don't put John 3:16 up yet").await;
+    h.shown();
+    let off = kairo_domain::settings::ScriptureAutomation {
+        context_speech: kairo_domain::settings::ContextSpeech::Off,
+        ..Default::default()
+    };
+    h.orchestrator.set_automation(off).await;
+    h.say("Put it up now").await;
+    let_pass(3).await;
+    assert!(h.engine_log.take().is_empty());
+    h.say("Mark 4:38").await;
+    assert_eq!(h.shown(), ["Mark 4:38 (KJV)"]);
+}
+
+fn staged(speech: kairo_domain::settings::ContextSpeech) -> OrchestratorConfig {
+    OrchestratorConfig {
+        context_speech: speech,
+        ..config(true)
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn each_stage_trusts_spoken_instructions_a_little_more() {
+    use kairo_domain::settings::ContextSpeech::*;
+    let hold: &[&str] = &["Don't put John 3:16 up yet", "Put it up now"];
+    let corrected: &[&str] = &["John 3:16", "Sorry, seventeen."];
+    let plain: &[&str] = &["Romans 8:28", "Next verse"];
+    let chain: &[&str] = &["Romans 8:28", "Go back two"];
+    let cases = [
+        // Off and observing answer alike: observing must change nothing.
+        (Off, hold, vec!["John 3:16 (KJV)"]),
+        (Observe, hold, vec!["John 3:16 (KJV)"]),
+        (Suggest, hold, vec![]),
+        (On, hold, vec!["John 3:16 (KJV)"]),
+        (Suggest, corrected, vec!["John 3:16 (KJV)"]),
+        (On, corrected, vec!["John 3:16 (KJV)", "John 3:17 (KJV)"]),
+        (
+            Suggest,
+            plain,
+            vec!["Romans 8:28 (KJV)", "Romans 8:29 (KJV)"],
+        ),
+        (Observe, chain, vec!["Romans 8:28 (KJV)"]),
+        (Suggest, chain, vec!["Romans 8:28 (KJV)"]),
+        (On, chain, vec!["Romans 8:28 (KJV)", "Romans 8:26 (KJV)"]),
+    ];
+    let mut quiet = Vec::new();
+    for (stage, said, expected) in cases {
+        let h = harness(true);
+        h.orchestrator.start_from_ui(staged(stage)).await.unwrap();
+        let mut shown = Vec::new();
+        for text in said {
+            h.say(text).await;
+            shown.extend(h.shown());
+        }
+        let_pass(8).await;
+        shown.extend(h.shown());
+        assert_eq!(shown, expected, "{stage:?}: {said:?}");
+        if said == hold && matches!(stage, Off | Observe) {
+            let pending = h.orchestrator.pending_ids().await.len();
+            let dismissed = h.scripture.dismissed.lock().unwrap().len();
+            quiet.push((h.cards(), dismissed, pending));
+        }
+        if stage == Suggest && said != plain && said != chain {
+            assert!(!h.cards().is_empty(), "{said:?}: still offered");
+        }
+    }
+    assert_eq!(quiet[0], quiet[1], "observing leaves the same cards");
+}
+
+#[tokio::test(start_paused = true)]
+async fn observing_counts_where_the_rules_differ_and_says_nothing() {
+    use kairo_domain::settings::ContextSpeech::Observe;
+    let detector = LiveDetector::new(None, ModelConfig::default(), None, Arc::new(|| None));
+    detector.set_context(Observe, false);
+    let mut events = detector.subscribe();
+    for (n, (text, differences)) in [
+        ("John 3:16", 0),
+        ("Not yet", 1),
+        ("Turn to Luke 4:18", 1),
+        ("We'll come to Romans 8:28 later", 2),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let result = serde_json::from_value(json!({
+            "id": n.to_string(), "text": text, "words": [], "timestamp": 0, "duration": 1,
+            "isFinal": true
+        }))
+        .unwrap();
+        detector.on_final(&result);
+        assert_eq!(detector.differences(), differences, "{text}");
+    }
+    while let Ok(event) = events.try_recv() {
+        assert!(
+            matches!(event, DetectorEvent::Detection(_)),
+            "the shadow's decision leaked: {event:?}"
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn changing_stage_drops_what_was_on_its_way() {
+    use kairo_domain::settings::{ContextSpeech::Observe, ScriptureAutomation};
+    let h = harness_with(true, true);
+    h.orchestrator.start_from_ui(config(true)).await.unwrap();
+    h.say("John 3:16").await;
+    h.orchestrator
+        .set_automation(ScriptureAutomation {
+            context_speech: Observe,
+            ..Default::default()
+        })
+        .await;
+    let_pass(5).await;
+    assert_eq!(h.shown(), [""; 0]);
+    assert_eq!(h.orchestrator.pending_ids().await.len(), 1, "still offered");
+}
+
+/// Records what is sent and answers with nothing.
+#[derive(Default)]
+struct Recorder(Mutex<Vec<kairo_domain::cloud::ManagedRequest>>);
+
+impl ManagedDetectorTransport for Recorder {
+    fn request(
+        &self,
+        request: kairo_domain::cloud::ManagedRequest,
+    ) -> BoxFuture<'_, Result<serde_json::Value, ModelError>> {
+        self.0.lock().unwrap().push(request);
+        Box::pin(async { Ok(json!({"choices": [{"message": {"content": "[]"}}]})) })
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn context_is_sent_only_when_asked_for_and_never_offline() {
+    use kairo_domain::settings::ContextSpeech;
+    let said = "It is written that he loved the world";
+    for (stage, requests, offline) in [
+        (ContextSpeech::On, true, false),
+        (ContextSpeech::On, false, false),
+        (ContextSpeech::Observe, false, false),
+        (ContextSpeech::On, true, true),
+        (ContextSpeech::Observe, true, true),
+    ] {
+        let sent = Arc::new(Recorder::default());
+        let detector = LiveDetector::new(
+            Some(sent.clone()),
+            ModelConfig::default(),
+            None,
+            Arc::new(|| None),
+        );
+        detector.set_fallback_mode(offline);
+        detector.set_context(stage, requests);
+        for (n, text) in ["Turn to Romans 8:28", said].into_iter().enumerate() {
+            let result = serde_json::from_value(json!({
+                "id": n.to_string(), "text": text, "words": [], "timestamp": 0, "duration": 1,
+                "isFinal": true
+            }))
+            .unwrap();
+            detector.on_final(&result);
+        }
+        let_pass(5).await;
+        let sent = sent.0.lock().unwrap();
+        // Observing sends nothing of its own.
+        assert_eq!(
+            sent.len(),
+            usize::from(!offline),
+            "{stage:?} {requests} {offline}"
+        );
+        if let Some(request) = sent.first() {
+            let body = request.body.as_ref().unwrap().to_string();
+            assert_eq!(body.contains("Romans 8:28-28"), requests);
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_trace_ends_at_the_frame_the_audience_sees() {
+    let h = harness(true);
+    h.orchestrator.start_from_ui(config(true)).await.unwrap();
+    h.say("John 3:16").await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let records = h.traces.recent_with_metrics(None);
+    let shown = records
+        .iter()
+        .find(|r| r.trace.presenter_state_confirmed_at.is_some())
+        .expect("a confirmed frame");
+    assert!(shown.metrics.presenter_confirmation_ms.unwrap() >= 35.0);
+    assert!(shown.metrics.total_ms.unwrap() >= 35.0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_held_instruction_is_not_a_reading_even_if_it_quotes_the_verse() {
+    let h = harness(true);
+    h.orchestrator
+        .start_from_ui(following(false))
+        .await
+        .unwrap();
+    h.say("Proverbs 5:15-16").await;
+    assert_eq!(h.shown(), ["Proverbs 5:15 (KJV)"]);
+    let instruction = format!("Don't show Proverbs 5:16 yet, {}", READ[0].3);
+    h.interim(&instruction).await;
+    h.say(&instruction).await;
+    let_pass(3).await;
+    assert!(h.shown().is_empty(), "follow-along bypassed a hold");
+    h.say("Put it up now").await;
+    assert_eq!(h.shown(), ["Proverbs 5:16 (KJV)"]);
+}
+
+/// From a sermon: the first verse of a list goes up, the others follow the
+/// reading, even when the end of a verse is misheard.
+#[tokio::test(start_paused = true)]
+async fn a_list_of_verses_is_read_from_its_first() {
+    let h = harness(true);
+    h.orchestrator.start_from_ui(following(true)).await.unwrap();
+    h.say("Please turn your bible with me to second Chronicles chapter number eight")
+        .await;
+    h.interim("verse 16, 17, and 18.").await;
+    h.say("verse 16, 17, and 18. It reads, and I quote,").await;
+    let_pass(1).await;
+    assert_eq!(h.shown(), ["2 Chronicles 8:16 (KJV)"]);
+    h.say("Now all the work of Solomon was prepared").await;
+    h.say("unto the day of the foundation of the house of the Lord")
+        .await;
+    let_pass(1).await;
+    assert_eq!(h.shown(), ["2 Chronicles 8:17 (KJV)"]);
+    h.say("then Solomon went to Ezekiel Geba").await;
+    h.say("and Enna to the Sikos in the land of").await;
+    let_pass(1).await;
+    assert!(h.shown().is_empty(), "still verse 17");
+    h.say("And Eram sent him shapes by the hands of his servants")
+        .await;
+    h.say("and servants that had knowledge of the sea").await;
+    let_pass(1).await;
+    assert_eq!(h.shown(), ["2 Chronicles 8:18 (KJV)"]);
+}
+
+/// From a sermon: "Verse 17 of Acts 7" waited behind Acts 7:1.
+#[tokio::test(start_paused = true)]
+async fn a_verse_named_by_itself_goes_up_at_once() {
+    let h = harness(true);
+    h.orchestrator.start_from_ui(following(true)).await.unwrap();
+    h.say("Acts 7:1").await;
+    h.say("Verse 17 of Act seven.").await;
+    let_pass(1).await;
+    assert_eq!(h.shown(), ["Acts 7:1 (KJV)", "Acts 7:17 (KJV)"]);
+    h.say("Titus three verse eight and fourteen").await;
+    let_pass(1).await;
+    assert_eq!(h.shown(), ["Titus 3:8 (KJV)"], "14 waits");
+    h.say("Verse number 14.").await;
+    let_pass(1).await;
+    assert_eq!(h.shown(), ["Titus 3:14 (KJV)"], "until it is named");
+}
+
+/// From a sermon: "in Luke chapter five Jesus borrowed the boat".
+#[tokio::test(start_paused = true)]
+async fn a_chapter_mentioned_leaves_the_screen_alone() {
+    let h = harness(true);
+    h.orchestrator.start_from_ui(config(true)).await.unwrap();
+    h.say("that's what you find in Luke chapter five").await;
+    let_pass(8).await;
+    assert_eq!(h.cards(), ["Luke 5:1"]);
+    assert!(h.shown().is_empty());
+}
+
+// ─── Scenario datasets ──────────────────────────────────────────────────────
+
+/// Every book of the Bible, with the extra ways a preacher (or speech to
+/// text) names it.
+const BOOKS: &[(&str, &[&str])] = &[
+    ("Genesis", &[]),
+    ("Exodus", &[]),
+    ("Leviticus", &[]),
+    ("Numbers", &[]),
+    ("Deuteronomy", &[]),
+    ("Joshua", &[]),
+    ("Judges", &[]),
+    ("Ruth", &[]),
+    ("1 Samuel", &["First Samuel", "1st Samuel"]),
+    ("2 Samuel", &["Second Samuel", "2nd Samuel"]),
+    ("1 Kings", &["First Kings"]),
+    ("2 Kings", &["Second Kings"]),
+    ("1 Chronicles", &["First Chronicles"]),
+    ("2 Chronicles", &["Second Chronicles"]),
+    ("Ezra", &[]),
+    ("Nehemiah", &[]),
+    ("Esther", &[]),
+    ("Job", &[]),
+    ("Psalms", &["Psalm"]),
+    ("Proverbs", &[]),
+    ("Ecclesiastes", &[]),
+    ("Song of Solomon", &["Song of Songs"]),
+    ("Isaiah", &[]),
+    ("Jeremiah", &[]),
+    ("Lamentations", &[]),
+    ("Ezekiel", &[]),
+    ("Daniel", &[]),
+    ("Hosea", &[]),
+    ("Joel", &[]),
+    ("Amos", &[]),
+    ("Obadiah", &[]),
+    ("Jonah", &[]),
+    ("Micah", &[]),
+    ("Nahum", &[]),
+    ("Habakkuk", &[]),
+    ("Zephaniah", &[]),
+    ("Haggai", &[]),
+    ("Zechariah", &[]),
+    ("Malachi", &[]),
+    ("Matthew", &[]),
+    ("Mark", &[]),
+    ("Luke", &[]),
+    ("John", &["Saint John"]),
+    ("Acts", &["Acts of the Apostles"]),
+    ("Romans", &[]),
+    ("1 Corinthians", &["First Corinthians", "1st Corinthians"]),
+    ("2 Corinthians", &["Second Corinthians"]),
+    ("Galatians", &[]),
+    ("Ephesians", &[]),
+    ("Philippians", &[]),
+    ("Colossians", &[]),
+    ("1 Thessalonians", &["First Thessalonians"]),
+    ("2 Thessalonians", &["Second Thessalonians"]),
+    ("1 Timothy", &["First Timothy"]),
+    ("2 Timothy", &["Second Timothy"]),
+    ("Titus", &[]),
+    ("Philemon", &[]),
+    ("Hebrews", &[]),
+    ("James", &[]),
+    ("1 Peter", &["First Peter"]),
+    ("2 Peter", &["Second Peter"]),
+    ("1 John", &["First John", "1st John"]),
+    ("2 John", &["Second John"]),
+    ("3 John", &["Third John"]),
+    ("Jude", &[]),
+    ("Revelation", &["Revelations"]),
+];
+
+fn words(n: u32) -> String {
+    const ONES: [&str; 20] = [
+        "zero",
+        "one",
+        "two",
+        "three",
+        "four",
+        "five",
+        "six",
+        "seven",
+        "eight",
+        "nine",
+        "ten",
+        "eleven",
+        "twelve",
+        "thirteen",
+        "fourteen",
+        "fifteen",
+        "sixteen",
+        "seventeen",
+        "eighteen",
+        "nineteen",
+    ];
+    const TENS: [&str; 10] = [
+        "", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety",
+    ];
+    match n {
+        0..20 => ONES[n as usize].into(),
+        20..100 if n.is_multiple_of(10) => TENS[(n / 10) as usize].into(),
+        20..100 => format!("{} {}", TENS[(n / 10) as usize], ONES[(n % 10) as usize]),
+        _ if n.is_multiple_of(100) => format!("{} hundred", ONES[(n / 100) as usize]),
+        _ => format!(
+            "{} hundred and {}",
+            ONES[(n / 100) as usize],
+            words(n % 100)
+        ),
+    }
+}
+
+/// (category, speech, expected references on screen) for every book.
+fn generated_cases() -> Vec<(String, String, Vec<String>)> {
+    use kairo_scripture::verse_bounds::is_valid_scripture_reference as valid;
+    let mut cases = Vec::new();
+    for (book, aliases) in BOOKS {
+        let one_chapter = !valid(book, 2., 1., None);
+        let picks: Vec<(u32, u32)> = [(1, 1), (3, 16), (12, 2), (23, 4), (119, 105), (5, 28)]
+            .into_iter()
+            .filter(|&(c, v)| valid(book, c.into(), v.into(), None))
+            .take(3)
+            .collect();
+        for name in std::iter::once(*book).chain(aliases.iter().copied()) {
+            for &(c, v) in &picks {
+                let (cw, vw) = (words(c), words(v));
+                let want = vec![format!("{book} {c}:{v} (KJV)")];
+                let mut add =
+                    |tag: &str, speech: String| cases.push((tag.to_owned(), speech, want.clone()));
+                add("digits colon", format!("{name} {c}:{v}"));
+                add(
+                    "chapter verse digits",
+                    format!("{name} chapter {c} verse {v}"),
+                );
+                add(
+                    "chapter verse words",
+                    format!("{name} chapter {cw} verse {vw}"),
+                );
+                add("bare words", format!("{name} {cw} verse {vw}"));
+                add(
+                    "invitation",
+                    format!("Turn with me to {name} chapter {c}, verse {v}"),
+                );
+                add(
+                    "open bibles",
+                    format!("Please open your Bibles to {name} {c} verse {v}"),
+                );
+                add("verse of book", format!("Verse {v} of {name} chapter {c}"));
+                add("and verse", format!("{name} {c} and verse {v}"));
+                add(
+                    "book of",
+                    format!("The book of {name}, chapter {cw}, verse {vw}"),
+                );
+                add(
+                    "verse number",
+                    format!("{name} chapter {c} verse number {v}"),
+                );
+                add(
+                    "mid sentence",
+                    format!("And as it says in {name} {c}:{v}, we are not alone"),
+                );
+                if one_chapter {
+                    add("one chapter bare", format!("{name} verse {v}"));
+                }
+            }
+        }
+    }
+    cases
+}
+
+#[derive(serde::Deserialize)]
+struct Scenario {
+    tag: String,
+    say: Vec<String>,
+    show: Vec<String>,
+    /// A reading offer is expected for this passage.
+    #[serde(default)]
+    offer: Option<String>,
+    /// A known gap: reported, never failed.
+    #[serde(default)]
+    known: Option<String>,
+}
+
+async fn run_scenario(say: &[String]) -> (Vec<String>, Option<String>) {
+    let h = harness(true);
+    h.orchestrator.start_from_ui(config(true)).await.unwrap();
+    let offers = h.orchestrator.subscribe_reading();
+    let mut shown = Vec::new();
+    for s in say {
+        h.say(s).await;
+        tokio::time::advance(Duration::from_secs(3)).await;
+        settle().await;
+        shown.extend(h.shown());
+    }
+    let offer = offers.borrow().clone().map(|o| o.reference);
+    (shown, offer)
+}
+
+/// Per-category pass counts, with the first failures of each.
+fn report(results: &[(String, bool, String)]) -> String {
+    let mut tags: Vec<&str> = results.iter().map(|r| r.0.as_str()).collect();
+    tags.sort();
+    tags.dedup();
+    let mut out = String::new();
+    for tag in tags {
+        let rows: Vec<_> = results.iter().filter(|r| r.0 == tag).collect();
+        let pass = rows.iter().filter(|r| r.1).count();
+        out += &format!("{tag:<28} {pass:>4}/{:<4}\n", rows.len());
+        for r in rows.iter().filter(|r| !r.1).take(6) {
+            out += &format!("    ✗ {}\n", r.2);
+        }
+    }
+    out
+}
+
+/// Every book in every common phrasing puts exactly that verse on screen.
+#[tokio::test(start_paused = true)]
+async fn every_book_in_every_phrasing_goes_live() {
+    let mut results = Vec::new();
+    for (tag, speech, want) in generated_cases() {
+        let (shown, _) = run_scenario(std::slice::from_ref(&speech)).await;
+        let ok = shown == want;
+        results.push((tag, ok, format!("{speech:?} → {shown:?}, want {want:?}")));
+    }
+    let failed = results.iter().filter(|r| !r.1).count();
+    println!("{} cases\n{}", results.len(), report(&results));
+    assert_eq!(failed, 0, "\n{}", report(&results));
+}
+
+/// Hand-written speech: negatives, holds, follow-ups, corrections, readings.
+#[tokio::test(start_paused = true)]
+async fn scenario_corpus() {
+    let mut results = Vec::new();
+    let mut known = Vec::new();
+    for (n, line) in include_str!("fixtures/scenarios.jsonl").lines().enumerate() {
+        if line.trim().is_empty() || line.starts_with("//") {
+            continue;
+        }
+        let case: Scenario =
+            serde_json::from_str(line).unwrap_or_else(|e| panic!("line {}: {e}", n + 1));
+        let want: Vec<String> = case
+            .show
+            .iter()
+            .map(|r| {
+                if r.contains('(') {
+                    r.clone()
+                } else {
+                    format!("{r} (KJV)")
+                }
+            })
+            .collect();
+        let (shown, offer) = run_scenario(&case.say).await;
+        let ok = shown == want && (case.offer.is_none() || offer == case.offer);
+        let line = format!("{:?} → {shown:?} offer {offer:?}, want {want:?}", case.say);
+        match case.known {
+            Some(why) if !ok => known.push(format!("{line} ({why})")),
+            Some(_) => results.push((case.tag, false, format!("{line} (now passes: drop known)"))),
+            None => results.push((case.tag, ok, line)),
+        }
+    }
+    println!(
+        "{}\nknown gaps:\n  {}",
+        report(&results),
+        known.join("\n  ")
+    );
+    assert!(results.iter().all(|r| r.1), "\n{}", report(&results));
 }

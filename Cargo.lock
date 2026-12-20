@@ -5318,6 +5318,7 @@ dependencies = [
  "kairo-scripture",
  "kairo-store",
  "kairo-stt",
+ "kairo-switch",
  "kairo-transfer",
  "kairo-ui-kit",
  "kairo-updater",
@@ -5926,6 +5927,22 @@ dependencies = [
  "tracing",
  "url",
  "uuid",
+]
+
+[[package]]
+name = "kairo-switch"
+version = "2.3.2"
+dependencies = [
+ "base64 0.22.1",
+ "dirs 5.0.1",
+ "kairo-domain",
+ "kairo-propresenter",
+ "roxmltree 0.21.2",
+ "rusqlite",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
 ]
 
 [[package]]
