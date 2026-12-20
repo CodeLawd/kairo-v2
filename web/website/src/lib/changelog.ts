@@ -30,6 +30,24 @@ export type ChangelogEntry = {
 
 export const changelog: ChangelogEntry[] = [
   {
+    version: '2.4.0',
+    date: '2026-12-20',
+    title: 'Kairo follows the reading',
+    notes: [
+      'When the preacher announces a reading, such as “I will start my reading from John 11 and verse 1”, Kairo offers to follow it. Choose Follow and each next verse goes up as the preacher finishes the one before. A plain “John 11:1” still shows just that verse.',
+      'While Kairo follows, a bar under the live verse fills as the preacher reads it, so you can see the next verse coming. Stop following or clear the screen at any time.',
+      'Kairo now tells reading apart from explaining. A pause to comment on a verse no longer moves the screen on, and “let’s read on” picks up where the reading stopped.',
+      'More ways of naming a verse are understood, such as “Chapter 5 of Matthew, verse 3”, “Philemon 6” and “Saint John 3:16”, along with common transcription slips like “Proverb” and “Mathew”.',
+      '“Don’t put it on the screen yet, Romans 12:1” now keeps the verse off the screen until the preacher asks for it.',
+      'Preloading the verse before or after a detected verse no longer moves your preview.',
+    ],
+    highlights: [
+      { icon: 'scripture', title: 'Follow the reading', body: 'Approve once, and Kairo moves to each verse as the preacher reads it.' },
+      { icon: 'operator', title: 'See the next verse coming', body: 'A bar under the live verse fills as it is read, so nothing moves without you seeing it.' },
+      { icon: 'tip', title: 'Reading or explaining', body: 'Commentary between verses no longer moves the screen on.' },
+    ],
+  },
+  {
     version: '2.3.2',
     date: '2026-12-18',
     title: 'Bring your ProPresenter library',
