@@ -17,6 +17,7 @@ on:
       - Cargo.lock
       - Cargo.toml
       - packaging/**
+      - .github/workflows/warm-release-cache.yml
   workflow_dispatch:
 
 permissions:
@@ -24,10 +25,32 @@ permissions:
 
 concurrency:
   group: warm-release-cache
-  cancel-in-progress: true
+  # A push that needs no warming must not cancel one that is still running.
+  cancel-in-progress: false
 
 jobs:
+  changes:
+    name: Anything new to cache?
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read # lists the caches
+    outputs:
+      warm: ${{ steps.check.outputs.warm }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Compare dependencies with the previous push
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+        run: packaging/ci/needs-cache-warming.sh "$BEFORE" | tee -a "$GITHUB_OUTPUT"
+
   macos:
+    needs: changes
+    if: needs.changes.outputs.warm == 'true'
     name: Warm macOS ${{ matrix.arch }}
     runs-on: macos-15
     timeout-minutes: 90
@@ -92,6 +115,8 @@ jobs:
           cargo build --release --locked --target "$target" -p kairo -p kairo-engine
 
   linux:
+    needs: changes
+    if: needs.changes.outputs.warm == 'true'
     name: Warm Linux x64
     runs-on: ubuntu-22.04
     timeout-minutes: 90
@@ -154,6 +179,8 @@ jobs:
           cargo build --release --locked -p kairo -p kairo-engine
 
   windows:
+    needs: changes
+    if: needs.changes.outputs.warm == 'true'
     name: Warm Windows x64
     runs-on: windows-2022
     timeout-minutes: 120
