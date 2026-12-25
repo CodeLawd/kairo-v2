@@ -41,6 +41,7 @@ fn document(path: &str) -> SlideContent {
         text: String::new(),
         theme: Json::encode(&theme),
         colored_lines: None,
+        column: None,
     }
 }
 

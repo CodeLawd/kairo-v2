@@ -76,6 +76,29 @@ fn card_background_of(all: &Value) -> ui_lyrics::backend::CardBackground {
     }
 }
 
+/// `presentation`, normalised.
+fn presentation_of(all: &Value) -> kairo_domain::program::PresentationSettings {
+    kairo_domain::program::normalize_presentation_settings(
+        all.get("presentation").unwrap_or(&Value::Null),
+    )
+}
+
+/// Saves `presentation.transition` and announces it: a presentation write
+/// announces nothing itself, and the pickers and the booth follow the news.
+fn save_transition(
+    wiring: &mut kairo_core::settings::SettingsWiring,
+    transition: kairo_domain::program::ProgramTransition,
+) -> Result<(), String> {
+    let mut presentation = presentation_of(&wiring.get_all());
+    presentation.transition = transition;
+    let value = serde_json::to_value(presentation).map_err(|e| e.to_string())?;
+    wiring
+        .set("presentation", value)
+        .map_err(|e| e.to_string())?;
+    wiring.broadcast_changed();
+    Ok(())
+}
+
 /// `lyrics.glossColor`, normalised.
 fn gloss_of(all: &Value) -> String {
     kairo_domain::lyrics::style::normalize_gloss_color(
@@ -170,6 +193,7 @@ impl LyricsBackend for ServicesLyrics {
         let hymnal = self.ui_state.get(HYMNAL_OFFER_KEY);
         LyricsSnapshot {
             card_background: card_background_of(&all),
+            transition: presentation_of(&all).transition,
             offer_hymnal: hymnal.as_ref().is_none_or(|v| v != "done"),
             greet_hymnal: hymnal.is_none(),
             // The library is read off the UI thread and arrives as a feed.
@@ -206,6 +230,7 @@ impl LyricsBackend for ServicesLyrics {
                     let crate::services::SettingsChanged(value) = &*value;
                     sink(LyricsFeed::GlossColor(gloss_of(value)));
                     sink(LyricsFeed::CardBackground(card_background_of(value)));
+                    sink(LyricsFeed::Transition(presentation_of(value).transition));
                 }
             })
         };
@@ -411,6 +436,21 @@ async fn run(
                 .actions()
                 .push_lyrics(&song_id, index as f64)
                 .await?;
+            Ok(LyricsAnswer::Done)
+        }
+        LyricsCall::SetTransition(transition) => {
+            let owner = services.clone();
+            services
+                .core
+                .blocking(move || {
+                    let mut wiring = owner
+                        .settings_wiring
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner());
+                    save_transition(&mut wiring, transition)
+                })
+                .await
+                .map_err(|e| text(&e))??;
             Ok(LyricsAnswer::Done)
         }
         LyricsCall::Update(song) => {
@@ -639,4 +679,65 @@ pub fn install(
         )
     });
     page
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use kairo_core::settings::{SettingsServices, SettingsWiring};
+    use kairo_domain::cloud::SecretsConfigured;
+    use kairo_domain::program::{ProgramTransition, TransitionKind};
+    use kairo_store::settings::{LaunchContext, SettingsStore};
+
+    use super::*;
+
+    /// Keeps what was announced.
+    #[derive(Default)]
+    struct Announced(Mutex<Vec<Value>>);
+    impl SettingsServices for Announced {
+        fn secrets_configured(&self) -> SecretsConfigured {
+            serde_json::from_value(serde_json::json!({
+                "deepgram": false, "anthropic": false, "deepseek": false,
+                "bible": false, "brave": false, "googleTranslate": false
+            }))
+            .unwrap()
+        }
+        fn broadcast_settings_changed(&self, settings: Value) {
+            self.0.lock().unwrap().push(settings);
+        }
+        fn reconcile_outputs(&self, _: Option<Value>) {}
+        fn prune_props(&self) {}
+        fn sync_church_profile(&self, _: Value) {}
+        fn scripture_default_translation(&self, _: Value) {}
+        fn scripture_auto_mode(&self, _: Value) {}
+        fn scripture_confidence(&self, _: Value) {}
+        fn orchestrator_translation(&self, _: Value) {}
+        fn orchestrator_auto_mode(&self, _: Value) {}
+        fn orchestrator_confidence(&self, _: Value) {}
+    }
+
+    #[test]
+    fn saving_a_transition_announces_it_so_the_picker_follows() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SettingsStore::open(
+            dir.path(),
+            &mut LaunchContext {
+                now_ms: 1.,
+                new_id: &mut || "id".into(),
+            },
+        );
+        let announced = Arc::new(Announced::default());
+        let mut wiring = SettingsWiring::new(Arc::new(Mutex::new(store)), announced.clone());
+        let scroll = ProgramTransition {
+            kind: TransitionKind::Scroll,
+            duration_ms: 800.,
+            ..Default::default()
+        };
+        save_transition(&mut wiring, scroll.clone()).unwrap();
+        assert_eq!(presentation_of(&wiring.get_all()).transition, scroll);
+        let heard = announced.0.lock().unwrap();
+        assert_eq!(heard.len(), 1);
+        assert_eq!(presentation_of(&heard[0]).transition, scroll);
+    }
 }

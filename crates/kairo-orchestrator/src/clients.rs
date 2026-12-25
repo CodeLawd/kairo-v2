@@ -4,6 +4,7 @@
 
 use crate::voice::{BoxFuture, LiveScriptureContext};
 use kairo_domain::documents::DocumentSlide;
+use kairo_domain::lyrics::slides::LyricColumn;
 use kairo_domain::media::{MediaItem, MediaPlayback};
 use kairo_domain::overlay::{OverlayBackground, OverlayOutput, OverlayTheme};
 use kairo_domain::program::ProgramSlideInfo;
@@ -27,6 +28,7 @@ pub struct ShownText {
     pub reference: String,
     pub text: String,
     pub colored: Option<Vec<ColoredLine>>,
+    pub column: Option<LyricColumn>,
     pub theme: OverlayTheme,
 }
 
@@ -55,6 +57,7 @@ pub trait EngineClient: Send + Sync {
         text: String,
         theme: OverlayTheme,
         colored: Option<Vec<ColoredLine>>,
+        column: Option<LyricColumn>,
     ) -> BoxFuture<'_, bool>;
     /// Resolves once the last slide sent to that output is in a frame given
     /// to its sink, or `false` when none said so in time.

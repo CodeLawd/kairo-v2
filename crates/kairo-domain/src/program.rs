@@ -9,8 +9,27 @@ string_enum!(
     pub enum TransitionKind {
         Cut = "cut",
         Fade = "fade",
+        Ease = "ease",
+        Slide = "slide",
+        Zoom = "zoom",
+        /// Lyrics glide past as one column; everything else eases.
+        Scroll = "scroll",
     }
 );
+
+impl TransitionKind {
+    /// The name every picker shows.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Cut => "Cut",
+            Self::Fade => "Fade",
+            Self::Ease => "Ease in",
+            Self::Slide => "Slide up",
+            Self::Zoom => "Zoom",
+            Self::Scroll => "Lyric scroll",
+        }
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -19,6 +38,16 @@ pub struct ProgramTransition {
     pub duration_ms: f64,
     #[serde(flatten)]
     pub extra: Extra,
+}
+
+impl Default for ProgramTransition {
+    fn default() -> Self {
+        Self {
+            kind: TransitionKind::Cut,
+            duration_ms: 400.0,
+            extra: Extra::new(),
+        }
+    }
 }
 
 string_enum!(
@@ -431,11 +460,7 @@ impl Default for ProgramTimerDef {
 impl Default for PresentationSettings {
     fn default() -> Self {
         Self {
-            transition: ProgramTransition {
-                kind: TransitionKind::Cut,
-                duration_ms: 400.0,
-                extra: Extra::new(),
-            },
+            transition: ProgramTransition::default(),
             question: ProgramQuestionStyle {
                 position: QuestionPosition::Center,
                 align: QuestionAlign::Left,
@@ -832,10 +857,10 @@ fn parse_clock_target(target: &str) -> Option<(u8, u8)> {
 }
 
 pub fn transition_ms(transition: &ProgramTransition) -> f64 {
-    if transition.kind == TransitionKind::Fade {
-        transition.duration_ms
-    } else {
+    if transition.kind == TransitionKind::Cut {
         0.0
+    } else {
+        transition.duration_ms
     }
 }
 

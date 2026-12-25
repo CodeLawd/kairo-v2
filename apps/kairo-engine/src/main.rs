@@ -9,6 +9,7 @@ mod ambience;
 mod app;
 mod capture;
 mod cards;
+mod column;
 mod diagnostics;
 mod display;
 mod documents;

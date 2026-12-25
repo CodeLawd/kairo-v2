@@ -13,7 +13,9 @@ use crate::layers::{LayerJob, LayerSource, LiveLayer};
 use crate::text::{TextRequest, slide_is_blank};
 use crate::visuals::{self, Job};
 use kairo_compositor::thread::{MediaControl, Op};
-use kairo_compositor::{Content, Fill, Rect, Slot, VideoLayout, clamp_transition, video_layout};
+use kairo_compositor::{
+    Content, Effect, Fill, Rect, Slot, VideoLayout, clamp_transition, video_layout,
+};
 use kairo_domain::documents::DocumentSlide;
 use kairo_domain::program::{ConfidenceInfo, ProgramLayer};
 use kairo_domain::teleprompter::{StageContent, StagePayload};
@@ -63,6 +65,7 @@ pub struct Shell {
     frame_height: u32,
     stage_viewport: (u32, u32),
     ms: u32,
+    text_effect: TextEffect,
     web_shown: Option<String>,
     output: String,
     /// The slide whose words the operations being built must carry.
@@ -102,6 +105,7 @@ impl Shell {
             frame_height: kairo_compositor::frame_height(frame_height),
             stage_viewport: (1920, 1080),
             ms: 0,
+            text_effect: TextEffect::Fade,
             web_shown: None,
             output: output.to_owned(),
             text: None,
@@ -661,6 +665,7 @@ impl Shell {
             }
         };
         self.ms = clamp_transition(config.transition_ms);
+        self.text_effect = config.text_effect;
         vec![Op::Layout(layout)]
     }
 
@@ -743,7 +748,15 @@ impl Shell {
         // pixels are drawn off-thread and replace the placeholder.
         ops.push(Op::Swap {
             slot: Slot::Text,
-            content: slide.map(|_| Content::empty()),
+            content: slide.map(|_| Content {
+                effect: match self.text_effect {
+                    TextEffect::Fade => Effect::Fade,
+                    TextEffect::Ease | TextEffect::Scroll => Effect::Ease,
+                    TextEffect::Slide => Effect::Slide,
+                    TextEffect::Zoom => Effect::Zoom,
+                },
+                ..Content::empty()
+            }),
             ms,
         });
         if let Some(slide) = slide
@@ -752,6 +765,7 @@ impl Shell {
             self.text = Some(TextRequest {
                 slide: slide.clone(),
                 frame: (FRAME_WIDTH as u32, self.frame_height),
+                scroll: self.text_effect == TextEffect::Scroll,
             });
         }
         ops
@@ -1160,6 +1174,7 @@ mod tests {
             text: "x".into(),
             theme: Json::from_value(&theme),
             colored_lines: None,
+            column: None,
         });
         state
     }
@@ -1255,6 +1270,7 @@ mod tests {
                 text: "words".into(),
                 theme: Json::from_value(&theme),
                 colored_lines: None,
+                column: None,
             },
             instant: false,
         }

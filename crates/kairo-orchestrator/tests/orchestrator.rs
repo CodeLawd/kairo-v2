@@ -2,6 +2,7 @@
 //! STT, the real local detector, and a fake engine recording every call.
 
 use kairo_domain::documents::DocumentSlide;
+use kairo_domain::lyrics::slides::LyricColumn;
 use kairo_domain::media::{MediaItem, MediaPlayback};
 use kairo_domain::overlay::{OverlayBackground, OverlayOutput, OverlayOutputKind, OverlayTheme};
 use kairo_domain::overlay_defaults::{make_overlay_output, normalize_overlay_settings};
@@ -68,6 +69,7 @@ impl EngineClient for Engine {
         text: String,
         theme: OverlayTheme,
         colored: Option<Vec<ColoredLine>>,
+        column: Option<LyricColumn>,
     ) -> BoxFuture<'_, bool> {
         record(&self.calls, &["ShowSlide", &id, &reference, &text]);
         self.log
@@ -80,6 +82,7 @@ impl EngineClient for Engine {
             reference,
             text,
             colored,
+            column,
             theme,
         });
         let took = !self.refuse.load(std::sync::atomic::Ordering::SeqCst);
@@ -1435,7 +1438,7 @@ async fn lyrics_documents_backgrounds_and_clearing() {
     let h = harness(true);
     assert_eq!(
         h.orchestrator
-            .present_lyric_slide("Song", "  ", None, None)
+            .present_lyric_slide("Song", "  ", None, None, None)
             .await
             .unwrap_err(),
         "Slide is empty — nothing to push."
@@ -1445,7 +1448,7 @@ async fn lyrics_documents_backgrounds_and_clearing() {
         text: "next".into(),
     };
     h.orchestrator
-        .present_lyric_slide("Song", "Amazing grace", None, Some(next))
+        .present_lyric_slide("Song", "Amazing grace", None, None, Some(next))
         .await
         .unwrap();
     assert_eq!(
@@ -1735,7 +1738,7 @@ async fn a_new_theme_reaches_the_text_already_on_air() {
     assert!(h.engine_log.take().is_empty());
 
     h.orchestrator
-        .present_lyric_slide("Song", "Amazing grace", None, None)
+        .present_lyric_slide("Song", "Amazing grace", None, None, None)
         .await
         .unwrap();
     h.engine_log.take();
@@ -1967,7 +1970,7 @@ async fn the_operator_wins_over_a_lookup_and_a_countdown() {
                 "approve" => h.orchestrator.approve_suggestion(&mark).await,
                 "lyrics" => h
                     .orchestrator
-                    .present_lyric_slide("Song", "la", None, None)
+                    .present_lyric_slide("Song", "la", None, None, None)
                     .await
                     .unwrap(),
                 "clear" => {
@@ -2021,7 +2024,7 @@ async fn a_model_answer_cannot_replace_what_the_operator_chose() {
         let_pass(3).await;
         if takes_over {
             h.orchestrator
-                .present_lyric_slide("Song", "la", None, None)
+                .present_lyric_slide("Song", "la", None, None, None)
                 .await
                 .unwrap();
         }

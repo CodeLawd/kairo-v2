@@ -29,9 +29,14 @@ pub struct Done<T> {
 
 type Callback<T> = Box<dyn FnOnce(Done<T>) + Send>;
 
-struct Task<T> {
-    job: Job,
-    done: Callback<T>,
+/// Draws a scene through the pool's cache.
+pub type Draw<'a, T> = &'a dyn Fn(&SlideScene) -> T;
+
+type Work<T> = Box<dyn FnOnce(Draw<'_, T>) + Send>;
+
+enum Task<T> {
+    Scene { job: Job, done: Callback<T> },
+    Many(Work<T>),
 }
 
 struct Entry<T> {
@@ -89,10 +94,20 @@ impl<T: Clone + Send + 'static> RasterPool<T> {
             .queue
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .push_back(Task {
+            .push_back(Task::Scene {
                 job,
                 done: Box::new(done),
             });
+        self.shared.wake.notify_one();
+    }
+
+    /// Queue work that draws several scenes, through the same cache.
+    pub fn submit_many(&self, work: impl FnOnce(Draw<'_, T>) + Send + 'static) {
+        self.shared
+            .queue
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push_back(Task::Many(Box::new(work)));
         self.shared.wake.notify_one();
     }
 
@@ -134,16 +149,26 @@ fn worker<T: Clone + Send + 'static>(shared: &Shared<T>) {
                 queue = shared.wake.wait(queue).unwrap_or_else(|e| e.into_inner());
             }
         };
+        let (job, done) = match task {
+            Task::Scene { job, done } => (job, done),
+            Task::Many(work) => {
+                let draw = |scene: &SlideScene| render(shared, scene).0;
+                if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(&draw))).is_err() {
+                    tracing::error!("drawing slide scenes panicked");
+                }
+                continue;
+            }
+        };
         let started = Instant::now();
         // A panic in shaping must not take the worker, or every later slide
         // would wait for it.
-        let built = std::panic::catch_unwind(std::panic::AssertUnwindSafe(task.job))
-            .unwrap_or_else(|_| {
+        let built =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(job)).unwrap_or_else(|_| {
                 tracing::error!("building a slide scene panicked");
                 None
             });
         let build_ms = ms(started);
-        let done = match built {
+        let result = match built {
             None => Done {
                 value: None,
                 hash: 0,
@@ -176,7 +201,7 @@ fn worker<T: Clone + Send + 'static>(shared: &Shared<T>) {
                 }
             }
         };
-        (task.done)(done);
+        done(result);
     }
 }
 

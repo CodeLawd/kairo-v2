@@ -1495,6 +1495,51 @@ fn a_click_pushes_the_slide_and_marks_it_live(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_transition_menu_saves_the_choice_and_follows_the_setting(cx: &mut TestAppContext) {
+    use kairo_domain::program::{ProgramTransition, TransitionKind};
+    let core = grid_core();
+    let opened = open_song(cx, core.clone(), "x");
+    assert!(exists(cx, &opened, song_ids::TRANSITION));
+    click(cx, &opened, song_ids::TRANSITION);
+    // Cut is checked; the first arrow lands on it, the second on Fade.
+    press(cx, &opened, "down");
+    press(cx, &opened, "down");
+    press(cx, &opened, "enter");
+    let fade = ProgramTransition {
+        kind: TransitionKind::Fade,
+        ..Default::default()
+    };
+    assert_eq!(
+        core.count(|c| *c == LyricsCall::SetTransition(fade.clone())),
+        1,
+        "{:?}",
+        core.calls()
+    );
+    // The picker shows what is saved, not what was asked for.
+    assert_eq!(
+        read(cx, &opened, |m| m.transition().kind),
+        TransitionKind::Cut
+    );
+    core.push(LyricsFeed::Transition(fade));
+    draw(cx, &opened);
+    assert_eq!(
+        read(cx, &opened, |m| m.transition().kind),
+        TransitionKind::Fade
+    );
+
+    core.script(|c| matches!(c, LyricsCall::SetTransition(_)).then(|| Err("disk full".to_owned())));
+    act(cx, &opened, |m, cx| {
+        m.set_transition(Default::default(), cx)
+    });
+    draw(cx, &opened);
+    assert!(exists(cx, &opened, song_ids::SEND_ERROR));
+    assert_eq!(
+        read(cx, &opened, |m| m.transition().kind),
+        TransitionKind::Fade
+    );
+}
+
+#[gpui_kit::test]
 fn a_failed_push_shows_the_error_and_keeps_the_old_live_slide(cx: &mut TestAppContext) {
     let core = grid_core();
     let opened = open_song(cx, core.clone(), "x");

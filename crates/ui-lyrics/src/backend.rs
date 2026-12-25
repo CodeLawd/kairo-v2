@@ -12,6 +12,7 @@ use kairo_domain::lyrics::{
     LyricsImportPreview, LyricsImportSource, LyricsOnlinePreview, LyricsOnlineResult,
     LyricsProvider, LyricsSong, LyricsSongSection,
 };
+use kairo_domain::program::ProgramTransition;
 use kairo_domain::usage::SongUsageEntry;
 
 /// Everything the page starts from.
@@ -27,6 +28,8 @@ pub struct LyricsSnapshot {
     pub gloss_color: String,
     /// The main output's lyrics-theme background, drawn under each card.
     pub card_background: CardBackground,
+    /// `presentation.transition`: how slides change on every screen.
+    pub transition: ProgramTransition,
     /// Offer the shipped hymnal: neither added nor turned down yet.
     pub offer_hymnal: bool,
     /// The hymnal has not been introduced yet: greet with its dialog first.
@@ -57,6 +60,8 @@ pub enum LyricsFeed {
     GlossColor(String),
     /// The lyrics theme's background changed.
     CardBackground(CardBackground),
+    /// `presentation.transition` changed.
+    Transition(ProgramTransition),
     /// File → Import → Song lyrics (`useImportRequest(['lyrics'])`).
     OpenImport,
 }
@@ -127,6 +132,8 @@ pub enum LyricsCall {
     ImportKairo,
     /// `lyrics.pushSlide(songId, slideIndex)`.
     PushSlide { song_id: String, index: usize },
+    /// Saves `presentation.transition`; [`LyricsFeed::Transition`] follows.
+    SetTransition(ProgramTransition),
     /// `lyrics.update(id, song)`; answers [`LyricsAnswer::Song`] (an error
     /// when the song no longer exists).
     Update(LyricsSong),

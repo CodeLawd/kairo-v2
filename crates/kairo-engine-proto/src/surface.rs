@@ -193,6 +193,7 @@ impl SurfaceState {
                 render.reference.clear();
                 render.text.clear();
                 render.colored_lines = None;
+                render.column = None;
                 if let Some(next) = background.as_ref().and_then(|b| b.value().ok())
                     && background_of(&render.theme).as_ref() != Some(&next)
                 {

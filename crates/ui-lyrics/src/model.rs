@@ -19,6 +19,7 @@ use kairo_domain::collections::{
 };
 use kairo_domain::lyrics::online_error::format_online_lyrics_error;
 use kairo_domain::lyrics::{LyricsOnlinePreview, LyricsOnlineResult, LyricsSong};
+use kairo_domain::program::ProgramTransition;
 use kairo_domain::usage::{SongUsageEntry, SongUsageSummaryRow, summarize_song_usage};
 use kairo_ui_kit::components::PlaylistPick;
 
@@ -241,6 +242,7 @@ pub struct Lyrics {
     // The song view (081).
     gloss: String,
     card_background: crate::backend::CardBackground,
+    transition: ProgramTransition,
     live: Option<(String, usize)>,
     pushing: Option<usize>,
     push_seq: u64,
@@ -319,6 +321,7 @@ impl Lyrics {
             usage: None,
             gloss: snapshot.gloss_color,
             card_background: snapshot.card_background,
+            transition: snapshot.transition,
             live: None,
             pushing: None,
             push_seq: 0,
@@ -364,6 +367,7 @@ impl Lyrics {
             LyricsFeed::Setlists(s) => self.set_setlists(s),
             LyricsFeed::GlossColor(c) => self.gloss = c,
             LyricsFeed::CardBackground(b) => self.card_background = b,
+            LyricsFeed::Transition(t) => self.transition = t,
             LyricsFeed::OpenImport => {
                 if self.editing.is_none() {
                     self.import_open = true;
@@ -1616,6 +1620,27 @@ impl Lyrics {
 
     pub fn gloss(&self) -> &str {
         &self.gloss
+    }
+    pub fn transition(&self) -> &ProgramTransition {
+        &self.transition
+    }
+
+    /// Saves how slides change on every screen; the picker follows the
+    /// saved setting.
+    pub fn set_transition(&mut self, transition: ProgramTransition, cx: &mut Context<Self>) {
+        self.error = None;
+        let call = ask(&self.backend, LyricsCall::SetTransition(transition));
+        cx.spawn(async move |this, cx| {
+            let answer = call.await;
+            let _ = this.update(cx, |this, cx| {
+                if let Err(e) = answer {
+                    this.error = Some(clean_error(&e));
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
     }
     /// The song and slide last put on screen from here.
     pub fn live(&self) -> Option<(&str, usize)> {

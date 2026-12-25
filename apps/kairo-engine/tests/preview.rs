@@ -28,6 +28,7 @@ fn slide(color: &str) -> Command {
                 r#"{{"background":{{"type":"color","color":"{color}"}}}}"#
             )),
             colored_lines: None,
+            column: None,
         },
         instant: true,
     }

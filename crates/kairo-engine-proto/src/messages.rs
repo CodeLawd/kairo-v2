@@ -145,11 +145,25 @@ pub struct SurfaceConfig {
     #[serde(default = "web_enabled_default")]
     pub web_enabled: bool,
     pub transition_ms: f64,
+    /// How words come and go during `transition_ms`; other layers crossfade.
+    #[serde(default)]
+    pub text_effect: TextEffect,
     pub audio: AudioConfig,
     pub camera_audible: bool,
     pub ndi_audio: bool,
     /// `VideoSettings`: how the live video input sits with the slide.
     pub video_layout: Option<Json>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum TextEffect {
+    #[default]
+    Fade,
+    Ease,
+    Slide,
+    Zoom,
+    /// Lyrics as one column that glides a slide at a time; `Ease` for the rest.
+    Scroll,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -169,6 +183,7 @@ impl Default for SurfaceConfig {
         Self {
             web_enabled: true,
             transition_ms: 0.0,
+            text_effect: TextEffect::Fade,
             audio: AudioConfig {
                 enabled: false,
                 volume: 1.0,
@@ -190,6 +205,8 @@ pub struct SlideContent {
     pub theme: Json,
     /// `OverlayColoredLine[]`.
     pub colored_lines: Option<Json>,
+    /// `LyricColumn`: the song around a lyric slide, for `TextEffect::Scroll`.
+    pub column: Option<Json>,
 }
 
 /// The markup layers above the slide (`SurfaceLayers` minus camera, web, info).

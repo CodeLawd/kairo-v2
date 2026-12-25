@@ -12,6 +12,7 @@ use crate::clients::{ColoredLine, EngineClient, ShowKind, ShownText};
 use crate::voice::BoxFuture;
 use kairo_core::engine::{EngineHandle, OutputEngine, PAINT_WAIT};
 use kairo_domain::documents::DocumentSlide;
+use kairo_domain::lyrics::slides::LyricColumn;
 use kairo_domain::overlay::{OverlayBackground, OverlayOutput, OverlayTheme};
 use kairo_domain::overlay_outputs::{follows_program, is_rendered_kind};
 use kairo_engine_proto::{Command, Json, SlideContent};
@@ -70,12 +71,14 @@ impl<E: OutputEngine> EngineSurfaces<E> {
         text: String,
         theme: &OverlayTheme,
         colored: Option<Vec<ColoredLine>>,
+        column: Option<LyricColumn>,
     ) -> SlideContent {
         SlideContent {
             reference,
             text,
             theme: Json::encode(theme),
             colored_lines: colored.as_ref().map(Json::encode),
+            column: column.as_ref().map(Json::encode),
         }
     }
 }
@@ -96,8 +99,9 @@ impl<E: OutputEngine> EngineClient for EngineSurfaces<E> {
         text: String,
         theme: OverlayTheme,
         colored: Option<Vec<ColoredLine>>,
+        column: Option<LyricColumn>,
     ) -> BoxFuture<'_, bool> {
-        let slide = Self::slide(reference, text, &theme, colored);
+        let slide = Self::slide(reference, text, &theme, colored, column);
         let sent = self.engine.command(Command::ShowSlide {
             output: output_id.clone(),
             source: output_id.clone(),
@@ -138,6 +142,7 @@ impl<E: OutputEngine> EngineClient for EngineSurfaces<E> {
         Some(ShownText {
             theme: slide.theme.decode().ok()?,
             colored: slide.colored_lines.and_then(|lines| lines.decode().ok()),
+            column: slide.column.and_then(|column| column.decode().ok()),
             reference: slide.reference,
             text: slide.text,
         })
@@ -192,7 +197,7 @@ impl<E: OutputEngine> EngineClient for EngineSurfaces<E> {
             let sent = self.engine.command(Command::ShowDocument {
                 output: output_id.clone(),
                 source: output_id.clone(),
-                slide: Self::slide(String::new(), String::new(), &theme, None),
+                slide: Self::slide(String::new(), String::new(), &theme, None, None),
                 document: slide.as_ref().map(Json::encode),
             });
             if sent.accepted {

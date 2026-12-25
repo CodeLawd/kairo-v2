@@ -38,6 +38,7 @@ fn slide(text: &str) -> SlideContent {
             "fontSize": 60
         })),
         colored_lines: None,
+        column: None,
     }
 }
 

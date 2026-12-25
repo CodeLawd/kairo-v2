@@ -20,6 +20,15 @@ pub struct LyricSlide {
     pub line_colors: Vec<Option<String>>,
 }
 
+/// A lyric slide's place in its song, for showing the lines around it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LyricColumn {
+    pub song: String,
+    pub index: usize,
+    pub slides: Vec<LyricSlide>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ColoredLyricLine {

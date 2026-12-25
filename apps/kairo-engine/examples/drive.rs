@@ -353,6 +353,7 @@ async fn main() {
                 text: text.into(),
                 theme: Json::from_value(theme),
                 colored_lines: None,
+                column: None,
             };
         }
         let mut theme = built_in.theme.clone();
@@ -372,6 +373,7 @@ async fn main() {
             text: text.into(),
             theme: Json::encode(&theme),
             colored_lines: None,
+            column: None,
         }
     };
     let reference: String = value("--reference").unwrap_or_else(|| "John 3:16 (KJV)".into());
@@ -436,6 +438,7 @@ async fn main() {
                 text: String::new(),
                 theme: Json::encode(&theme),
                 colored_lines: None,
+                column: None,
             }
         };
         let videos = value::<String>("--doc-video").map_or_else(Vec::new, |file| {

@@ -140,6 +140,7 @@ async fn engine_client_follows_program_surface_rules() {
                 "Ps 1".into(),
                 "x".into(),
                 theme.clone(),
+                None,
                 None
             )
             .await
@@ -158,6 +159,7 @@ async fn engine_client_follows_program_surface_rules() {
                 "John 3:16".into(),
                 "For God".into(),
                 theme.clone(),
+                None,
                 None
             )
             .await
@@ -313,6 +315,7 @@ async fn a_card_output_without_its_card_still_composes() {
             text: "For God so loved the world".into(),
             theme: Json::encode(&*DEFAULT_OVERLAY_THEME),
             colored_lines: None,
+            column: None,
         },
         instant: true,
     });
@@ -337,6 +340,7 @@ async fn a_card_output_without_its_card_still_composes() {
                     format!("Verse {verse}: for God so loved the world"),
                     DEFAULT_OVERLAY_THEME.clone(),
                     None,
+                    None
                 )
                 .await
         );
@@ -388,6 +392,7 @@ async fn verify_scripture_frames(engine: &EngineHandle) {
                         text: reference.clone(),
                         theme: Json::encode(&*DEFAULT_OVERLAY_THEME),
                         colored_lines: None,
+                        column: None,
                     },
                     instant: true,
                 });

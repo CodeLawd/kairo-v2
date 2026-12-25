@@ -2,7 +2,7 @@
 
 use crate::camera::{Mode, VideoLayout, place};
 use crate::geometry::{FRAME_WIDTH, Rect, Transform, frame_height, letterbox};
-use crate::layers::{Content, Fill, Fit, Raster, Slot, Stack};
+use crate::layers::{Content, Fill, Fit, Pose, Raster, Slot, Stack};
 use crate::yuv::{ColorUniform, YuvFrame};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -896,7 +896,28 @@ impl Renderer {
             if opacity <= 0.0 {
                 continue;
             }
-            self.node(draws, &node.content, ctx, opacity, node.age(now));
+            let pose = node.pose(now);
+            let ctx = Ctx {
+                transform: pose.within(transform, (frame.width, frame.height)),
+                ..ctx
+            };
+            let Fill::Column(blocks) = &node.content.fill else {
+                self.node(draws, &node.content, ctx, opacity, node.age(now));
+                continue;
+            };
+            let glided = node.glided(now);
+            for block in blocks.iter() {
+                let (dy, own) = block.at(glided);
+                if own * opacity <= 0.0 {
+                    continue;
+                }
+                let shift = Pose { dy, scale: 1.0 };
+                let ctx = Ctx {
+                    transform: shift.within(ctx.transform, (frame.width, frame.height)),
+                    ..ctx
+                };
+                self.node(draws, &block.content, ctx, own * opacity, node.age(now));
+            }
         }
     }
 
@@ -942,7 +963,8 @@ impl Renderer {
             draws.push(Draw::new(quad, Texel::White, clip));
         }
         match &content.fill {
-            Fill::Empty | Fill::Pending => {}
+            // A column is the whole node, drawn by `slot`.
+            Fill::Empty | Fill::Pending | Fill::Column(_) => {}
             Fill::Solid(color) => draws.push(Draw::new(
                 Quad::new(rect, *color, radius, opacity, 0.0, 0.0),
                 Texel::White,

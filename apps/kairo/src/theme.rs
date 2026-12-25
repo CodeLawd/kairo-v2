@@ -213,6 +213,7 @@ impl ThemeBackend for ServicesTheme {
                             &theme, &target,
                         )),
                         colored_lines: None,
+                        column: None,
                     },
                 });
             },

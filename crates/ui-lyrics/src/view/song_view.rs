@@ -25,6 +25,7 @@ use gpui_kit::{
 };
 use kairo_domain::lyrics::LyricsSong;
 use kairo_domain::lyrics::reorder::Side;
+use kairo_domain::program::{ProgramTransition, TransitionKind};
 use kairo_ui_kit::ControlSize;
 use kairo_ui_kit::components::{ConfirmRequest, ZoomChanged, ZoomControl, ZoomRange, confirm};
 use kairo_ui_kit::tokens::{Hue, Step, TextStep, radius, section_color, section_text, text};
@@ -43,6 +44,7 @@ pub mod ids {
     pub const NO_MATCH: &str = "lyrics-slide-no-match";
     pub const HINT: &str = "lyrics-slide-hint";
     pub const DONE: &str = "lyrics-select-done";
+    pub const TRANSITION: &str = "lyrics-transition";
     pub const ACTIONS: &str = "lyrics-song-actions";
     pub const QUICK_EDIT: &str = "lyrics-quick-edit";
     pub const QUICK_EDIT_SAVE: &str = "lyrics-quick-edit-save";
@@ -112,6 +114,9 @@ pub(super) struct SongControls {
     spied: Rc<RefCell<Option<String>>>,
     _subscriptions: Vec<Subscription>,
 }
+
+/// The lengths offered here, in ms; Screens takes any from 100 to 2000.
+const TRANSITION_LENGTHS: [f64; 4] = [200., 400., 800., 1200.];
 
 /// A user's line colour (`#RRGGBB` from the song file) as a fill.
 fn line_color(hex: &str) -> Option<Hsla> {
@@ -884,6 +889,61 @@ impl LyricsWorkspace {
             .into_any_element()
     }
 
+    /// How slides change, and how long that takes: the setting Screens →
+    /// Looks & transition holds.
+    fn render_transition(&self, cx: &mut Context<Self>) -> AnyElement {
+        let model = self.model.clone();
+        let current = model.read(cx).transition().clone();
+        Button::new(ids::TRANSITION)
+            .cursor_pointer()
+            .outline()
+            .small()
+            .label(current.kind.label())
+            .accessibility_label(format!("Slide transition: {}", current.kind.label()))
+            .tooltip("How slides change, on every screen")
+            .dropdown_caret(true)
+            .popover_trigger()
+            .dropdown_menu(move |mut menu, window, cx| {
+                let model = model.clone();
+                let item = move |name: String, checked: bool, next: ProgramTransition| {
+                    let m = model.clone();
+                    PopupMenuItem::new(name)
+                        .checked(checked)
+                        .on_click(move |_, _, cx| {
+                            m.update(cx, |m, cx| m.set_transition(next.clone(), cx))
+                        })
+                };
+                for &kind in TransitionKind::ALL {
+                    let next = ProgramTransition {
+                        kind,
+                        ..current.clone()
+                    };
+                    menu = menu.item(item(kind.label().into(), current.kind == kind, next));
+                }
+                if current.kind != TransitionKind::Cut {
+                    let (item, current) = (item.clone(), current.clone());
+                    menu = menu.separator().submenu(
+                        format!("Length: {} ms", current.duration_ms),
+                        window,
+                        cx,
+                        move |mut menu, _, _| {
+                            for ms in TRANSITION_LENGTHS {
+                                let next = ProgramTransition {
+                                    duration_ms: ms,
+                                    ..current.clone()
+                                };
+                                let on = current.duration_ms == ms;
+                                menu = menu.item(item(format!("{ms} ms"), on, next));
+                            }
+                            menu
+                        },
+                    );
+                }
+                menu
+            })
+            .into_any_element()
+    }
+
     fn render_actions(&self, song: &LyricsSong, cx: &mut Context<Self>) -> AnyElement {
         let model = self.model.clone();
         let busy = self.model.read(cx).busy();
@@ -1199,6 +1259,7 @@ impl LyricsWorkspace {
                                 ),
                             )
                             .child(self.song.zoom.clone())
+                            .child(self.render_transition(cx))
                             .child(self.render_actions(&song, cx))
                             .child({
                                 let edit = self.model.clone();

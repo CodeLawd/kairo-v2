@@ -14,6 +14,7 @@ mod tests {
         assert_eq!(push.text, "First");
         assert_eq!(push.next.unwrap().text, "Second");
         assert_eq!(push.colored[0].text, "First");
+        assert_eq!((push.column.index, push.column.slides.len()), (0, 2));
         assert!(lyric_slide(&song(), 1.0, None).unwrap().next.is_none());
     }
     #[test]
@@ -27,7 +28,11 @@ mod tests {
 use kairo_core::AppCore;
 use kairo_domain::{
     documents::{DocumentPlaybackStatus, DocumentVideoCommand},
-    lyrics::{LyricsSong, SongPresentOptions, slides::build_slides, style::normalize_gloss_color},
+    lyrics::{
+        LyricsSong, SongPresentOptions,
+        slides::{LyricColumn, build_slides},
+        style::normalize_gloss_color,
+    },
     media::{MediaKind, MediaLibrary, media_filter_css},
     overlay::OverlayBackgroundType,
     overlay_defaults::normalize_overlay_settings,
@@ -87,7 +92,13 @@ impl Actions {
             .map(str::to_owned);
         let push = lyric_slide(&song, index, gloss.as_deref())?;
         self.orchestrator
-            .present_lyric_slide(push.reference, push.text, Some(push.colored), push.next)
+            .present_lyric_slide(
+                push.reference,
+                push.text,
+                Some(push.colored),
+                Some(push.column),
+                push.next,
+            )
             .await?;
         self.song_usage.record(&song);
         Ok(())
@@ -475,6 +486,7 @@ pub struct LyricPush {
     pub reference: String,
     pub text: String,
     pub colored: Vec<ColoredLine>,
+    pub column: LyricColumn,
     pub next: Option<ProgramSlideInfo>,
 }
 
@@ -513,6 +525,11 @@ pub fn lyric_slide(
             })
             .collect(),
         next,
+        column: LyricColumn {
+            song: song.id.clone(),
+            index,
+            slides,
+        },
     })
 }
 
@@ -529,6 +546,7 @@ pub trait Presenter: Send + Sync {
         reference: String,
         text: String,
         colored: Option<Vec<ColoredLine>>,
+        column: Option<LyricColumn>,
         next: Option<ProgramSlideInfo>,
     ) -> BoxFuture<'_, Result<(), String>>;
     fn present_document_page(
@@ -547,10 +565,11 @@ impl Presenter for Orchestrator {
         reference: String,
         text: String,
         colored: Option<Vec<ColoredLine>>,
+        column: Option<LyricColumn>,
         next: Option<ProgramSlideInfo>,
     ) -> BoxFuture<'_, Result<(), String>> {
         Box::pin(async move {
-            Orchestrator::present_lyric_slide(self, &reference, &text, colored, next).await
+            Orchestrator::present_lyric_slide(self, &reference, &text, colored, column, next).await
         })
     }
     fn present_document_page(
@@ -633,6 +652,7 @@ mod effects {
             reference: String,
             _text: String,
             _colored: Option<Vec<ColoredLine>>,
+            _column: Option<LyricColumn>,
             _next: Option<ProgramSlideInfo>,
         ) -> BoxFuture<'_, Result<(), String>> {
             assert!(

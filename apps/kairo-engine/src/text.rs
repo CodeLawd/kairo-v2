@@ -10,7 +10,8 @@
 //! slide it clears.
 
 use kairo_compositor::thread::Op;
-use kairo_compositor::{Content, Fill, Raster, Rect, Slot};
+use kairo_compositor::{Block, Content, Fill, Raster, Rect, Slot};
+use kairo_domain::lyrics::slides::LyricColumn;
 use kairo_domain::overlay::OverlayTheme;
 use kairo_engine_proto::SlideContent;
 use kairo_scene::{RasterPool, SlideScene, colored_lines_from_json};
@@ -44,12 +45,16 @@ impl TextTile {
 pub struct TextRequest {
     pub slide: SlideContent,
     pub frame: (u32, u32),
+    /// Draw the slide's `column`, when it has one, instead of the slide alone.
+    pub scroll: bool,
 }
 
 /// How a request went.
 pub struct TextDone {
     /// The tile, or `None` when the slide draws no text.
     pub tile: Option<TextTile>,
+    /// The blocks of a lyric column, instead of a tile.
+    pub column: Option<Vec<Block>>,
     /// The scene could not be built (a theme or coloured lines the template
     /// would have thrown on).
     pub failed: bool,
@@ -78,11 +83,31 @@ impl TextWork {
     }
 
     pub fn submit(&self, request: TextRequest, done: impl FnOnce(TextDone) + Send + 'static) {
+        if let Some(column) = request.column() {
+            self.pool.submit_many(move |draw| {
+                let started = Instant::now();
+                // The slide's command waits for an answer, panic or not.
+                let blocks = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    crate::column::blocks(&request, &column, draw)
+                }))
+                .unwrap_or_default();
+                done(TextDone {
+                    tile: None,
+                    failed: blocks.is_none(),
+                    column: blocks,
+                    cached: false,
+                    build_ms: 0.0,
+                    raster_ms: started.elapsed().as_secs_f64() * 1000.0,
+                });
+            });
+            return;
+        }
         self.pool
             .submit(Box::new(move || build_scene(&request)), move |d| {
                 done(TextDone {
                     failed: d.value.is_none(),
                     tile: d.value.flatten(),
+                    column: None,
                     cached: d.cached,
                     build_ms: d.build_ms,
                     raster_ms: d.raster_ms,
@@ -97,21 +122,40 @@ impl Default for TextWork {
     }
 }
 
-/// `renderOverlayHTML`'s inputs, from the wire. A theme that is not already
-/// complete is normalised, as the settings loader would have.
+impl TextRequest {
+    fn column(&self) -> Option<LyricColumn> {
+        let column = self.slide.column.as_ref().filter(|_| self.scroll)?;
+        match column.decode::<LyricColumn>() {
+            Ok(column) if column.index < column.slides.len() => Some(column),
+            Ok(_) => None,
+            Err(error) => {
+                tracing::error!("lyric column could not be read; showing the slide alone: {error}");
+                None
+            }
+        }
+    }
+
+    /// The slide's theme. One that is not already complete is normalised, as
+    /// the settings loader would have.
+    pub fn theme(&self) -> Option<OverlayTheme> {
+        let value = match self.slide.theme.value() {
+            Ok(value) => value,
+            Err(error) => {
+                tracing::error!("slide theme is not JSON: {error}");
+                return None;
+            }
+        };
+        Some(match serde_json::from_value(value.clone()) {
+            Ok(theme) => theme,
+            Err(_) => kairo_domain::overlay_defaults::normalize_overlay_theme(Some(&value)),
+        })
+    }
+}
+
+/// `renderOverlayHTML`'s inputs, from the wire.
 fn build_scene(request: &TextRequest) -> Option<SlideScene> {
     let slide = &request.slide;
-    let theme_value = match slide.theme.value() {
-        Ok(value) => value,
-        Err(error) => {
-            tracing::error!("slide theme is not JSON: {error}");
-            return None;
-        }
-    };
-    let theme: OverlayTheme = match serde_json::from_value(theme_value.clone()) {
-        Ok(theme) => theme,
-        Err(_) => kairo_domain::overlay_defaults::normalize_overlay_theme(Some(&theme_value)),
-    };
+    let theme = request.theme()?;
     let colored = match &slide.colored_lines {
         None => Vec::new(),
         Some(json) => match json.value() {
@@ -235,10 +279,19 @@ impl Ordered {
         let Wait::Text(_, slot) = entry.waiting.remove(at) else {
             return false;
         };
-        if let Some(tile) = &done.tile
-            && let Some(Op::Swap { content, .. }) = entry.ops.get_mut(slot.index)
+        let drawn = match (&done.column, &done.tile) {
+            (Some(blocks), _) => Some(Content::new(Fill::Column(Arc::new(blocks.clone())))),
+            (None, tile) => tile.as_ref().map(TextTile::content),
+        };
+        if let Some(drawn) = drawn
+            && let Some(Op::Swap {
+                content: Some(content),
+                ..
+            }) = entry.ops.get_mut(slot.index)
         {
-            *content = Some(tile.content());
+            // The placeholder already says how the words come in.
+            let effect = content.effect;
+            *content = Content { effect, ..drawn };
         }
         entry.done = Some(Timing {
             cached: done.cached,
@@ -350,6 +403,7 @@ mod tests {
             text: text.into(),
             theme: Json::from_value(&theme),
             colored_lines: None,
+            column: None,
         }
     }
 
@@ -363,6 +417,7 @@ mod tests {
             TextRequest {
                 slide,
                 frame: (1920, 1080),
+                scroll: false,
             },
             move |d| {
                 tx.send(d).unwrap();
@@ -431,6 +486,7 @@ mod tests {
     fn done_with(tile: Option<TextTile>) -> TextDone {
         TextDone {
             tile,
+            column: None,
             failed: false,
             cached: false,
             build_ms: 0.0,
@@ -518,7 +574,9 @@ mod tests {
 
     use crate::program::Shell;
     use kairo_compositor::thread::{Compositor, CompositorEvent, Sink};
-    use kairo_engine_proto::{Command, SinkSpec, SurfaceSpec, SurfaceState};
+    use kairo_engine_proto::{
+        Command, SinkSpec, SurfaceConfig, SurfaceSpec, SurfaceState, TextEffect,
+    };
 
     struct Rig {
         compositor: Compositor,
@@ -630,6 +688,7 @@ mod tests {
                 text: text.into(),
                 theme: Json::from_value(&default_theme()),
                 colored_lines: None,
+                column: None,
             };
             self.push(Command::ShowSlide {
                 output: "o".into(),
@@ -665,6 +724,86 @@ mod tests {
                 .iter()
                 .filter(|p| p[3] > 0)
                 .count()
+        }
+    }
+
+    /// The mean row of pixels at least `alpha` opaque.
+    fn centre(rig: &Rig, alpha: u8) -> f64 {
+        let (width, _, pixels) = rig.compositor.read("o").expect("frame");
+        let rows: Vec<usize> = (0..pixels.len() / 4)
+            .filter(|i| pixels[i * 4 + 3] >= alpha)
+            .map(|i| i / width as usize)
+            .collect();
+        assert!(!rows.is_empty(), "nothing that opaque");
+        rows.iter().sum::<usize>() as f64 / rows.len() as f64
+    }
+
+    #[test]
+    fn a_lyric_column_shows_its_neighbours_dimmed_and_glides_to_the_next_slide() {
+        let lines = [
+            ["Before the sun breaks over the hills"].as_slice(),
+            &["Your mercy is already here"],
+            &[
+                "In the quiet I can hear You calling",
+                "Every shadow starts to clear",
+            ],
+            &["So I will sing"],
+            &["Morning by morning"],
+        ];
+        let slides: Vec<_> = lines
+            .iter()
+            .map(|lines| {
+                json!({"sectionLabel": "Verse 1", "lines": lines,
+                       "lineColors": vec![None::<String>; lines.len()]})
+            })
+            .collect();
+        for auto_fit in [false, true] {
+            let Some(mut rig) = rig() else { return };
+            let mut theme = default_theme();
+            theme["layout"]["autoFitText"] = json!(auto_fit);
+            theme["layout"]["backdropBox"] = json!(false);
+            theme["reference"]["show"] = json!(false);
+            theme["verse"]["shadow"]["enabled"] = json!(false);
+            rig.push(Command::Configure {
+                output: "o".into(),
+                config: SurfaceConfig {
+                    transition_ms: 1000.0,
+                    text_effect: TextEffect::Scroll,
+                    ..SurfaceConfig::default()
+                },
+            });
+            let show = |rig: &mut Rig, index: usize, instant| {
+                let seq = rig.push(Command::ShowSlide {
+                    output: "o".into(),
+                    source: "o".into(),
+                    slide: SlideContent {
+                        reference: "Song".into(),
+                        text: lines[index].join("\n"),
+                        theme: Json::from_value(&theme),
+                        colored_lines: None,
+                        column: Some(Json::from_value(
+                            &json!({"song": "s", "index": index, "slides": slides}),
+                        )),
+                    },
+                    instant,
+                });
+                rig.until_committed(seq);
+            };
+            show(&mut rig, 1, true);
+            rig.save(&format!("column-{auto_fit}-1.png"));
+            let rest = centre(&rig, 200);
+            // The slides below pull the mean of everything drawn down.
+            assert!(centre(&rig, 20) > rest + 20.0, "dimmed neighbours");
+            show(&mut rig, 2, false);
+            std::thread::sleep(Duration::from_millis(400));
+            rig.save(&format!("column-{auto_fit}-glide.png"));
+            std::thread::sleep(Duration::from_millis(1000));
+            rig.save(&format!("column-{auto_fit}-2.png"));
+            let next = centre(&rig, 200);
+            assert!(
+                (next - rest).abs() < 40.0,
+                "{next} settles where {rest} was"
+            );
         }
     }
 
@@ -770,6 +909,7 @@ mod tests {
                 text: verse.into(),
                 theme: Json::encode(&theme),
                 colored_lines: None,
+                column: None,
             };
             let seq = rig.push(Command::ShowSlide {
                 output: "o".into(),
@@ -801,7 +941,7 @@ mod tests {
             reference: "Yorùbá / English".into(),
             text: lines.join("\n"),
             theme: Json::encode(&theme),
-            colored_lines: Some(Json::from_value(&json!(
+            column: None, colored_lines: Some(Json::from_value(&json!(
                 lines.iter().enumerate().map(|(i, l)| json!({"text": l, "color": if i % 2 == 1 { json!("#5eead4") } else { json!(null) }})).collect::<Vec<_>>()
             ))),
         };

@@ -6,7 +6,7 @@
 //! is removed 50 ms after its fade ends, and is never "the" node of its slot
 //! again (`data-leaving`).
 
-use crate::geometry::Rect;
+use crate::geometry::{Rect, Transform};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -314,6 +314,9 @@ pub enum Fill {
     /// Several contents drawn in order, in frame coordinates, faded as one
     /// layer (`.pa-elements-below`).
     Group(Arc<Vec<Content>>),
+    /// Lyrics as one column. A column that follows one it shares a block
+    /// with glides from where that one stood instead of crossfading.
+    Column(Arc<Vec<Block>>),
     /// The node exists (it can be retired, it blocks nothing) but has no
     /// pixels of its own yet.
     Empty,
@@ -402,6 +405,178 @@ impl Motion {
     }
 }
 
+/// How a node comes in and goes out. All but `Fade` are eased.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Effect {
+    /// A linear crossfade in place.
+    #[default]
+    Fade,
+    /// Settles upward a little as it fades in; fades out in place.
+    Ease,
+    /// Comes up from below; leaves upward.
+    Slide,
+    /// Grows into place; leaves growing.
+    Zoom,
+}
+
+impl Effect {
+    /// Where a node starts when it enters.
+    fn before(self) -> Pose {
+        match self {
+            Effect::Fade => Pose::REST,
+            Effect::Ease => Pose {
+                dy: 40.0,
+                scale: 1.0,
+            },
+            Effect::Slide => Pose {
+                dy: 240.0,
+                scale: 1.0,
+            },
+            Effect::Zoom => Pose {
+                dy: 0.0,
+                scale: 0.88,
+            },
+        }
+    }
+
+    /// Where a node at rest ends up when it leaves.
+    fn after(self) -> Pose {
+        match self {
+            Effect::Fade | Effect::Ease => Pose::REST,
+            Effect::Slide => Pose {
+                dy: -240.0,
+                scale: 1.0,
+            },
+            Effect::Zoom => Pose {
+                dy: 0.0,
+                scale: 1.1,
+            },
+        }
+    }
+
+    fn curve(self, t: f32) -> f32 {
+        match self {
+            Effect::Fade => t,
+            Effect::Ease | Effect::Slide | Effect::Zoom => ease(t),
+        }
+    }
+}
+
+/// Eases in and out (`smoothstep`).
+fn ease(t: f32) -> f32 {
+    t * t * (3.0 - 2.0 * t)
+}
+
+fn mix(from: f32, to: f32, t: f32) -> f32 {
+    from + (to - from) * t
+}
+
+/// A node's displacement while it transitions.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pose {
+    /// Frame pixels down.
+    pub dy: f32,
+    /// About the frame's centre.
+    pub scale: f32,
+}
+
+impl Pose {
+    pub const REST: Self = Self {
+        dy: 0.0,
+        scale: 1.0,
+    };
+
+    fn toward(self, to: Pose, t: f32) -> Pose {
+        Pose {
+            dy: mix(self.dy, to.dy, t),
+            scale: mix(self.scale, to.scale, t),
+        }
+    }
+
+    /// `transform` with this pose inside it, for a frame `size` pixels big.
+    pub fn within(self, transform: Transform, size: (f32, f32)) -> Transform {
+        let shrink = (1.0 - self.scale) / 2.0;
+        Transform {
+            x: transform.x + size.0 * shrink * transform.scale,
+            y: transform.y + (size.1 * shrink + self.dy) * transform.scale,
+            scale: transform.scale * self.scale,
+        }
+    }
+}
+
+/// One piece of a [`Fill::Column`].
+#[derive(Clone, Debug)]
+pub struct Block {
+    /// The same lyric slide keeps its id from one column to the next.
+    pub id: u64,
+    /// `rect` and `opacity` are where the block comes to rest.
+    pub content: Content,
+    /// Travels with the column; a backdrop or a reference line does not.
+    pub moves: bool,
+    /// Displacement and opacity the glide starts from. Set by the stack.
+    from: (f32, f32),
+}
+
+impl Block {
+    pub fn new(id: u64, content: Content, moves: bool) -> Self {
+        let from = (0.0, content.opacity);
+        Self {
+            id,
+            content,
+            moves,
+            from,
+        }
+    }
+
+    /// Displacement and opacity `t` of the way through the glide.
+    pub fn at(&self, t: f32) -> (f32, f32) {
+        (
+            mix(self.from.0, 0.0, t),
+            mix(self.from.1, self.content.opacity, t),
+        )
+    }
+
+    fn y(&self) -> f32 {
+        self.content.rect.map_or(0.0, |r| r.y)
+    }
+}
+
+/// `new` starting from how `old` looks `t` of the way through its own glide,
+/// or `None` when they have no lyric in common.
+fn glide(old: &[Block], new: &[Block], t: f32) -> Option<Vec<Block>> {
+    let shift = new.iter().filter(|b| b.moves).find_map(|b| {
+        let was = old.iter().find(|o| o.moves && o.id == b.id)?;
+        Some(was.y() + was.at(t).0 - b.y())
+    })?;
+    let dy = |moves: bool| if moves { shift } else { 0.0 };
+    let mut blocks: Vec<Block> = old
+        .iter()
+        .filter(|o| !new.iter().any(|b| b.id == o.id))
+        .filter_map(|o| {
+            // Leaves with the column, fading out on the way.
+            let (at, opacity) = o.at(t);
+            if opacity <= 0.0 {
+                return None;
+            }
+            let mut gone = o.clone();
+            if let Some(rect) = gone.content.rect.as_mut() {
+                rect.y += at - dy(o.moves);
+            }
+            gone.content.opacity = 0.0;
+            gone.from = (dy(o.moves), opacity);
+            Some(gone)
+        })
+        .collect();
+    blocks.extend(new.iter().map(|b| {
+        let opacity = old.iter().find(|o| o.id == b.id).map_or(0.0, |o| o.at(t).1);
+        Block {
+            from: (dy(b.moves), opacity),
+            ..b.clone()
+        }
+    }));
+    Some(blocks)
+}
+
 #[derive(Clone, Debug)]
 pub struct Content {
     pub fill: Fill,
@@ -418,6 +593,8 @@ pub struct Content {
     pub look: Look,
     /// Set for video nodes.
     pub media: Option<MediaParams>,
+    /// How the node holding this comes and goes.
+    pub effect: Effect,
 }
 
 impl Content {
@@ -432,6 +609,7 @@ impl Content {
             opacity: 1.0,
             look: Look::default(),
             media: None,
+            effect: Effect::Fade,
         }
     }
 
@@ -445,6 +623,7 @@ struct Leaving {
     at: Instant,
     ms: u32,
     from: f32,
+    pose: Pose,
 }
 
 #[derive(Clone, Debug)]
@@ -456,6 +635,8 @@ pub struct Node {
     pub key: Option<String>,
     entered: Instant,
     enter_ms: u32,
+    /// Took over from another column: it moves in and does not fade.
+    glides: bool,
     leaving: Option<Leaving>,
     /// The animated frames last drawn, to tell when the picture changed.
     frame_sig: u64,
@@ -518,8 +699,40 @@ impl Node {
     /// The fade alone, 0 to 1.
     pub fn fade(&self, now: Instant) -> f32 {
         match &self.leaving {
-            Some(leaving) => leaving.from * (1.0 - progress(leaving.at, leaving.ms, now)),
-            None => progress(self.entered, self.enter_ms, now),
+            Some(leaving) => {
+                let t = progress(leaving.at, leaving.ms, now);
+                leaving.from * (1.0 - self.content.effect.curve(t))
+            }
+            None if self.glides => 1.0,
+            None => self
+                .content
+                .effect
+                .curve(progress(self.entered, self.enter_ms, now)),
+        }
+    }
+
+    /// Where the transition has the node.
+    pub fn pose(&self, now: Instant) -> Pose {
+        let effect = self.content.effect;
+        match &self.leaving {
+            Some(leaving) => {
+                let t = effect.curve(progress(leaving.at, leaving.ms, now));
+                leaving.pose.toward(effect.after(), t)
+            }
+            None if self.glides => Pose::REST,
+            None => {
+                let t = effect.curve(progress(self.entered, self.enter_ms, now));
+                effect.before().toward(Pose::REST, t)
+            }
+        }
+    }
+
+    /// How far a column has glided, 0 to 1.
+    pub fn glided(&self, now: Instant) -> f32 {
+        if self.glides {
+            ease(progress(self.entered, self.enter_ms, now))
+        } else {
+            1.0
         }
     }
 
@@ -587,6 +800,7 @@ impl Stack {
             key,
             entered: now,
             enter_ms: ms,
+            glides: false,
             leaving: None,
             frame_sig: 0,
             anim_start: now,
@@ -603,7 +817,13 @@ impl Stack {
                 continue;
             }
             let from = node.fade(now);
-            node.leaving = Some(Leaving { at: now, ms, from });
+            let pose = node.pose(now);
+            node.leaving = Some(Leaving {
+                at: now,
+                ms,
+                from,
+                pose,
+            });
         }
         if ms == 0 {
             nodes.retain(|n| {
@@ -616,9 +836,30 @@ impl Stack {
     pub fn swap(&mut self, slot: Slot, content: Option<Content>, ms: u32, now: Instant) {
         match content {
             None => self.retire_all(slot, ms, now, None),
-            Some(content) => {
+            Some(mut content) => {
+                let glided = match (&content.fill, self.current(slot)) {
+                    // One still fading in crossfades: a glide would show it
+                    // at full strength at once.
+                    (Fill::Column(new), Some(node)) if node.fade(now) >= 1.0 => {
+                        match &node.content.fill {
+                            Fill::Column(old) => glide(old, new, node.glided(now)),
+                            _ => None,
+                        }
+                    }
+                    _ => None,
+                };
+                let glides = glided.is_some();
+                if let Some(blocks) = glided {
+                    content.fill = Fill::Column(Arc::new(blocks));
+                    // The old column's blocks carry on in the new one.
+                    self.retire_all(slot, 0, now, None);
+                }
                 self.enter(slot, content, None, ms, now);
-                let newest = self.slots[slot.index()].last().map(|n| n.id);
+                let node = self.slots[slot.index()].last_mut();
+                let newest = node.map(|n| {
+                    n.glides = glides;
+                    n.id
+                });
                 self.retire_all(slot, ms, now, newest);
             }
         }
@@ -814,6 +1055,105 @@ mod tests {
         assert!((m.offset(Duration::from_millis(1_500)) - 900.0).abs() < 1e-3);
         assert!((m.offset(Duration::from_millis(4_500)) - 900.0).abs() < 1e-3);
         assert!((m.offset(Duration::from_millis(3_750)) - 1350.0).abs() < 1e-3);
+    }
+
+    fn column(current: u64) -> Content {
+        let blocks = (0..4u64)
+            .map(|i| {
+                let away = i.abs_diff(current);
+                let y = 500.0 + (i as f32 - current as f32) * 100.0;
+                let content = Content {
+                    rect: Some(Rect::new(0.0, y, 100.0, 50.0)),
+                    opacity: if away == 0 { 1.0 } else { 0.4 },
+                    ..Content::new(Fill::Solid([1.0; 4]))
+                };
+                Block::new(i, content, true)
+            })
+            .filter(|b| b.id.abs_diff(current) < 2)
+            .collect();
+        Content {
+            effect: Effect::Ease,
+            ..Content::new(Fill::Column(Arc::new(blocks)))
+        }
+    }
+
+    /// Each block's id, y and opacity as drawn at `now`.
+    fn seen(stack: &Stack, now: Instant) -> Vec<(u64, f32, f32)> {
+        let node = stack.current(Slot::Text).unwrap();
+        let Fill::Column(blocks) = &node.content.fill else {
+            panic!("not a column")
+        };
+        let mut seen: Vec<_> = blocks
+            .iter()
+            .map(|b| {
+                let (dy, opacity) = b.at(node.glided(now));
+                (b.id, b.y() + dy, opacity)
+            })
+            .collect();
+        seen.sort_by_key(|b| b.0);
+        seen
+    }
+
+    #[test]
+    fn a_column_glides_from_where_the_last_one_stood_even_mid_glide() {
+        let t0 = Instant::now();
+        let ms = Duration::from_millis;
+        let mut stack = Stack::default();
+        stack.swap(Slot::Text, Some(column(1)), 0, t0);
+        let before = seen(&stack, t0);
+        stack.swap(Slot::Text, Some(column(2)), 400, t0);
+        assert_eq!(stack.nodes(Slot::Text).len(), 1, "no crossfade");
+        assert_eq!(stack.nodes(Slot::Text)[0].fade(t0), 1.0);
+        let start = seen(&stack, t0);
+        assert_eq!(start[..3], before[..], "nothing jumps");
+        assert_eq!(start[3], (3, 700.0, 0.0), "the newcomer fades in");
+        // Half way, the operator advances again.
+        let half = t0 + ms(200);
+        let mid = seen(&stack, half);
+        assert!((mid[2].1 - 550.0).abs() < 1e-3 && (mid[2].2 - 0.7).abs() < 1e-3);
+        stack.swap(Slot::Text, Some(column(3)), 400, half);
+        for (now, was) in seen(&stack, half).iter().zip(&mid) {
+            assert!((now.1 - was.1).abs() < 1e-3 && (now.2 - was.2).abs() < 1e-3);
+        }
+        let end = half + ms(400);
+        let rest: Vec<_> = seen(&stack, end)
+            .into_iter()
+            .filter(|b| b.2 > 0.0)
+            .collect();
+        assert_eq!(rest, [(2, 400.0, 0.4), (3, 500.0, 1.0)]);
+        assert!(!stack.animating(end));
+    }
+
+    #[test]
+    fn columns_with_nothing_in_common_crossfade() {
+        let t0 = Instant::now();
+        let mut stack = Stack::default();
+        stack.swap(Slot::Text, Some(column(0)), 0, t0);
+        stack.swap(Slot::Text, Some(column(3)), 400, t0);
+        assert_eq!(stack.nodes(Slot::Text).len(), 2);
+        assert_eq!(stack.current(Slot::Text).unwrap().fade(t0), 0.0);
+    }
+
+    #[test]
+    fn every_effect_starts_displaced_and_comes_to_rest() {
+        let t0 = Instant::now();
+        let end = t0 + Duration::from_millis(400);
+        for effect in [Effect::Fade, Effect::Ease, Effect::Slide, Effect::Zoom] {
+            let content = || Content {
+                effect,
+                ..Content::new(Fill::Solid([1.0; 4]))
+            };
+            let mut stack = Stack::default();
+            stack.swap(Slot::Text, Some(content()), 400, t0);
+            let node = stack.current(Slot::Text).unwrap();
+            assert_eq!(node.pose(t0), effect.before());
+            assert_eq!((node.pose(end), node.fade(end)), (Pose::REST, 1.0));
+            // Retired half way in, it leaves from there.
+            let half = t0 + Duration::from_millis(200);
+            let was = node.pose(half);
+            stack.swap(Slot::Text, None, 400, half);
+            assert_eq!(stack.nodes(Slot::Text)[0].pose(half), was);
+        }
     }
 
     #[test]

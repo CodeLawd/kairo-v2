@@ -213,6 +213,7 @@ async fn killing_the_engine_during_a_command_storm_replays_state() {
                                 r#"{"background":{"type":"color","color":"black"}}"#.into(),
                             ),
                             colored_lines: None,
+                            column: None,
                         },
                         instant: i % 2 == 0,
                     });

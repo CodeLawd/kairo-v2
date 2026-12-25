@@ -10,7 +10,7 @@ use gpui_kit::component::{Disableable, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use kairo_domain::displays::{OUTPUT_ASPECTS, describe_display, resolve_display};
-use kairo_domain::program::{OutputShowKey, output_show_label};
+use kairo_domain::program::{OutputShowKey, TransitionKind, output_show_label};
 use kairo_domain::{overlay::*, program::StageDisplayConfig};
 use kairo_ui_kit::components::PopoverTriggerExt;
 use kairo_ui_kit::{
@@ -1276,7 +1276,10 @@ impl ScreensWindow {
             "screens-transition",
             "Transition",
             transition.kind.as_str(),
-            vec![Choice::new("cut", "Cut"), Choice::new("fade", "Fade")],
+            TransitionKind::ALL
+                .iter()
+                .map(|kind| Choice::new(kind.as_str(), kind.label()))
+                .collect(),
             move |value, w, cx| {
                 e.update(cx, |t, cx| {
                     t.edit(
@@ -1304,10 +1307,10 @@ impl ScreensWindow {
                         .child(grid),
                 ),
             );
-        if transition.kind == kairo_domain::program::TransitionKind::Fade {
+        if transition.kind != TransitionKind::Cut {
             let length = self.number(
                 "screens-fade-length",
-                "Fade length (ms)",
+                "Transition length (ms)",
                 NumberModel::new(transition.duration_ms, 50.)
                     .min(100.)
                     .max(2000.),
@@ -1319,7 +1322,12 @@ impl ScreensWindow {
         }
         body = body.child(rows_and_notes(
             transition_rows,
-            vec!["Applies to slides, backgrounds, messages, props and the logo. Document page turns are always instant.".into()],
+            vec![match transition.kind {
+                TransitionKind::Cut | TransitionKind::Fade => "Applies to slides, backgrounds, messages, props and the logo. Document page turns are always instant.",
+                TransitionKind::Ease | TransitionKind::Slide | TransitionKind::Zoom => "Moves the words on slides. Backgrounds, messages, props and the logo fade. Document page turns are always instant.",
+                TransitionKind::Scroll => "Songs show the lines before and after, dimmed, and glide to the next slide. Scripture eases in. Backgrounds, messages, props and the logo fade.",
+            }
+            .into()],
             cx,
         ));
         let enabled: Vec<_> = snapshot

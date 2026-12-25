@@ -37,6 +37,7 @@ fn slide(path: &Path, cue: Option<f64>, rate: f64, text: &str) -> SlideContent {
         text: text.into(),
         theme: Json::encode(&theme),
         colored_lines: None,
+        column: None,
     }
 }
 

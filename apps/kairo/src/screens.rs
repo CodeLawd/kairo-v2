@@ -72,6 +72,11 @@ pub(crate) async fn persist(
             wiring
                 .set(key, raw[key].clone())
                 .map_err(|e| e.to_string())?;
+            // This write announces nothing itself; the Lyrics page's picker
+            // and the booth follow the news.
+            if matches!(edit, Edit::Presentation(_)) {
+                wiring.broadcast_changed();
+            }
             serde_json::from_value(wiring.get_all()).map_err(|e| e.to_string())
         })
         .await
@@ -182,7 +187,7 @@ impl ScreensBackend for ServicesScreens {
                 slide: SlideContent {
                     reference: "John 3:16 (KJV)".into(),
                     text: "For God so loved the world, that he gave his only begotten Son, that whosoever believeth in him should not perish, but have everlasting life.".into(),
-                    theme: Json::encode(&isolated_sample_theme(&theme, &target)), colored_lines: None,
+                    theme: Json::encode(&isolated_sample_theme(&theme, &target)), colored_lines: None, column: None,
                 },
             });
             },

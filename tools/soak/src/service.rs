@@ -272,6 +272,7 @@ impl Script {
             text: text.into(),
             theme: Json::encode(&theme),
             colored_lines: None,
+            column: None,
         }
     }
 
@@ -287,6 +288,7 @@ impl Script {
             text: String::new(),
             theme: Json::encode(&theme),
             colored_lines: None,
+            column: None,
         }
     }
 

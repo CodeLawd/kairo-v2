@@ -202,6 +202,7 @@ fn show(engine: &FakeEngine, id: &str, text: &str) -> bool {
                 text: text.into(),
                 theme: Json::encode(&kairo_domain::overlay_defaults::DEFAULT_OVERLAY_THEME.clone()),
                 colored_lines: None,
+                column: None,
             },
             instant: false,
         })

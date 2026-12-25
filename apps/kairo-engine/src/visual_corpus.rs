@@ -374,6 +374,7 @@ impl Rig {
                 text: String::new(),
                 theme: Json::from_value(theme),
                 colored_lines: None,
+                column: None,
             },
             instant: true,
         })
@@ -687,6 +688,7 @@ fn text_is_not_held_up_by_a_picture() {
             text: "For God so loved the world".into(),
             theme: Json::from_value(&theme),
             colored_lines: None,
+            column: None,
         },
         instant: true,
     });

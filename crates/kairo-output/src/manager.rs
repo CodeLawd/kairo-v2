@@ -27,14 +27,15 @@ use kairo_domain::overlay_outputs::{
 };
 use kairo_domain::program::{
     OutputShowFilter, PresentationSettings, ProgramState, StageDisplayStatus, StageView,
-    confidence_for, next_time_of_day, program_layers_for, screen_timer_style, transition_ms,
+    TransitionKind, confidence_for, next_time_of_day, program_layers_for, screen_timer_style,
+    transition_ms,
 };
 use kairo_domain::teleprompter::{StageContent, TeleprompterView, remap_anchor};
 use kairo_domain::video_devices::{VideoDeviceSnapshot, VideoOutputState, VideoPort};
 use kairo_engine_proto::surface::Layers;
 use kairo_engine_proto::{
     self as proto, AudioConfig, CameraLayer, Command, Json, LayerKind, Query, Reply, SinkSpec,
-    SurfaceConfig, SurfaceSpec, SurfaceStatus, TestPattern, WebLayer,
+    SurfaceConfig, SurfaceSpec, SurfaceStatus, TestPattern, TextEffect, WebLayer,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -760,6 +761,13 @@ impl SurfaceManager {
         // so the same rule leaves them silent: the room's sound is the service's.
         let audio_surface = self.audio_surface();
         let ms = transition_ms(&presentation.transition);
+        let text_effect = match presentation.transition.kind {
+            TransitionKind::Cut | TransitionKind::Fade => TextEffect::Fade,
+            TransitionKind::Ease => TextEffect::Ease,
+            TransitionKind::Slide => TextEffect::Slide,
+            TransitionKind::Zoom => TextEffect::Zoom,
+            TransitionKind::Scroll => TextEffect::Scroll,
+        };
         let audio = &presentation.audio;
         let camera_on = self.program.camera.is_some() && self.program.camera_audio.is_some();
         let video_layout = Some(Json::encode(&presentation.video));
@@ -775,6 +783,7 @@ impl SurfaceManager {
             let config = SurfaceConfig {
                 web_enabled: follows && output.is_some_and(|o| o.show.backgrounds),
                 transition_ms: ms,
+                text_effect,
                 audio: AudioConfig {
                     enabled: audio.enabled && audible,
                     volume: audio.volume,

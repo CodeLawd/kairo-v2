@@ -19,7 +19,7 @@ mod text;
 mod typeset;
 pub mod vector;
 
-pub use pool::{Job, RasterPool};
+pub use pool::{Draw, Job, RasterPool};
 pub use raster::{
     BoxLayout, TextRaster, Timings, analyse, rasterize, rasterize_timed, rasterize_with,
 };

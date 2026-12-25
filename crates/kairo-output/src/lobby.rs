@@ -186,6 +186,7 @@ impl Loop {
                         text: String::new(),
                         theme: Json::encode(&theme),
                         colored_lines: None,
+                        column: None,
                     },
                     instant: false,
                 })

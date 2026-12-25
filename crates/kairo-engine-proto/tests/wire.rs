@@ -40,6 +40,7 @@ fn sample_commands() -> Vec<ToEngine> {
                     text: "For God so loved the world — ẹ̀ṣẹ́".into(),
                     theme: theme.clone(),
                     colored_lines: Some(Json("[]".into())),
+                    column: Some(Json("{}".into())),
                 },
                 instant: false,
             },

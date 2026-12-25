@@ -24,6 +24,7 @@ use crate::voice::{
 use kairo_core::scripture_traces::ScriptureTraces;
 use kairo_domain::documents::DocumentSlide;
 use kairo_domain::js::number_to_string;
+use kairo_domain::lyrics::slides::LyricColumn;
 use kairo_domain::media::theme_for_push;
 use kairo_domain::output_health::dispatch_health;
 use kairo_domain::overlay::{
@@ -91,6 +92,7 @@ struct PushContent {
     reference: String,
     text: String,
     colored: Option<Vec<ColoredLine>>,
+    column: Option<LyricColumn>,
 }
 
 /// Builds a detector for a session's config.
@@ -2710,6 +2712,7 @@ impl Orchestrator {
         reference: &str,
         text: &str,
         colored: Option<Vec<ColoredLine>>,
+        column: Option<LyricColumn>,
         next: Option<ProgramSlideInfo>,
     ) -> Result<(), String> {
         if kairo_domain::js::trim(text).is_empty() {
@@ -2721,6 +2724,7 @@ impl Orchestrator {
             reference: reference.into(),
             text: text.into(),
             colored,
+            column,
         };
         let results = self
             .dispatch_content(&content, OverlayContentKind::Lyrics)
@@ -2765,6 +2769,7 @@ impl Orchestrator {
             ),
             text,
             colored: None,
+            column: None,
         })
     }
 
@@ -2833,6 +2838,7 @@ impl Orchestrator {
                 content.text,
                 theme,
                 content.colored,
+                content.column,
             )
             .await;
         let ms = started.elapsed().as_millis();
@@ -2904,6 +2910,7 @@ impl Orchestrator {
                         shown.text,
                         theme,
                         shown.colored,
+                        shown.column,
                     )
                     .await;
             }
@@ -2991,7 +2998,14 @@ impl Orchestrator {
                 .await;
         swapped
             || engine
-                .show_slide(output.id.clone(), String::new(), String::new(), theme, None)
+                .show_slide(
+                    output.id.clone(),
+                    String::new(),
+                    String::new(),
+                    theme,
+                    None,
+                    None,
+                )
                 .await
     }
 

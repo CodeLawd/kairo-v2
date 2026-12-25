@@ -125,6 +125,7 @@ async fn the_manager_drives_the_real_engine_through_a_crash() {
                 "For God so loved the world".into(),
                 DEFAULT_OVERLAY_THEME.clone(),
                 None,
+                None
             )
             .await
     );

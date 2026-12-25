@@ -122,6 +122,7 @@ fn slide(i: u64) -> Command {
                 colors[(i % 4) as usize]
             )),
             colored_lines: None,
+            column: None,
         },
         instant: false,
     }

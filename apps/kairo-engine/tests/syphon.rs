@@ -73,6 +73,7 @@ fn main() {
             text: "For God so loved the world".into(),
             theme: Json::encode(&theme),
             colored_lines: None,
+            column: None,
         },
         instant: true,
     });
