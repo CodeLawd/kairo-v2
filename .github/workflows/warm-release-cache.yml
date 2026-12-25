@@ -218,7 +218,7 @@ jobs:
         with:
           # The action ignores CARGO_TARGET_DIR: this is RUNNER_TEMP/package/target.
           workspaces: ". -> ../../_temp/package/target"
-          shared-key: package-windows-x64
+          shared-key: package-windows-x64-vsenv
           cache-on-failure: true
 
       - name: Warm FFmpeg (LGPL, from source)
@@ -233,6 +233,9 @@ jobs:
       - name: Warm release dependencies
         shell: pwsh
         run: |
+          # package.ps1 builds in this environment. Without it, every crate that
+          # compiles C (ring, SQLite, rav1d) is rebuilt in the release.
+          . ./packaging/windows/vsenv.ps1
           $work = Join-Path $env:RUNNER_TEMP 'package'
           $env:FFMPEG_DIR = Join-Path $work 'ffmpeg-x64'
           $env:CARGO_TARGET_DIR = Join-Path $work 'target'

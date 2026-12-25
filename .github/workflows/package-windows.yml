@@ -107,7 +107,7 @@ jobs:
         with:
           # The action ignores CARGO_TARGET_DIR: this is RUNNER_TEMP/package/target.
           workspaces: ". -> ../../_temp/package/target"
-          shared-key: package-windows-x64
+          shared-key: package-windows-x64-vsenv
           cache-on-failure: true
           # Other branches and tags cannot read what this one saves, and it would
           # push main's caches out of the storage limit.
