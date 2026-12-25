@@ -136,6 +136,9 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package.weezl]
 opt-level = 3
+# kairo-release hashes about 500 MB of installers several times when it publishes.
+[profile.dev.package.sha2]
+opt-level = 3
 [profile.dev.package.kairo-compositor]
 opt-level = 3
 # ffmpeg-sys-next's build script (with bindgen) overflows the 1 MiB main
