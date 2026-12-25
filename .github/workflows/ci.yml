@@ -82,8 +82,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [macos-15, windows-2022, ubuntu-24.04]
-        # The app and engine tests take about as long as all the others.
-        task: [lint, test-apps, test-crates]
+        task: [lint, unit-tests, integration-a-o, integration-p-z]
 
     steps:
       - name: Checkout
@@ -100,15 +99,6 @@ jobs:
           packaging/ci/trim-runner-cache.sh "$dir" 40
           echo "CARGO_TARGET_DIR=$dir" >> "$GITHUB_ENV"
           echo "HOMEBREW_NO_AUTO_UPDATE=1" >> "$GITHUB_ENV"
-
-      - name: Free disk space
-        if: runner.os == 'Linux'
-        run: |
-          sudo rm -rf /usr/share/dotnet &
-          sudo rm -rf /usr/local/lib/android &
-          sudo rm -rf /opt/ghc &
-          sudo rm -rf /opt/hostedtoolcache/CodeQL &
-          wait
 
       - name: Install GPUI system dependencies
         if: runner.os == 'Linux'
@@ -212,8 +202,8 @@ jobs:
           cache-on-failure: true
           # Other branches and tags cannot read what this one saves, and it would
           # push main's caches out of the storage limit. The tasks share one
-          # cache, which test-crates fills for all of them below.
-          save-if: ${{ github.ref == 'refs/heads/main' && matrix.task == 'test-crates' }}
+          # cache, which integration-a-o fills for all of them below.
+          save-if: ${{ github.ref == 'refs/heads/main' && matrix.task == 'integration-a-o' }}
 
       - name: Lint workspace
         if: matrix.task == 'lint'
@@ -227,26 +217,33 @@ jobs:
         # self-hosted Mac has one, and its own timing.
         shell: bash
         env:
+          # Panics still name their file and line. Set here, not for the whole
+          # workflow, because the cache key covers every CARGO_ variable.
+          CARGO_PROFILE_DEV_DEBUG: "0"
+          CARGO_PROFILE_TEST_DEBUG: "0"
           KAIRO_REQUIRE_GPU: ${{ (runner.os != 'macOS' || runner.environment == 'self-hosted') && '1' || '' }}
           KAIRO_PERF_HOSTED: ${{ (runner.os != 'Linux' && runner.environment == 'github-hosted') && '1' || '0' }}
         run: |
-          # test-crates is everything test-apps is not, so a new crate is always tested.
-          apps=(kairo kairo-engine kairo-compositor kairo-orchestrator 'kairo-core*' 'ui-*')
-          packages=()
-          if [ "${{ matrix.task }}" = test-apps ]; then
-            for p in "${apps[@]}"; do packages+=(-p "$p"); done
-          else
-            packages=(--workspace)
-            for p in "${apps[@]}"; do packages+=(--exclude "$p"); done
-            if [ "${{ runner.os }}" = "Windows" ]; then packages+=(--exclude soak); fi
+          # Every task selects the whole workspace, so dependencies keep the
+          # features they are cached with; splitting by package rebuilt up to 75.
+          # Integration tests split by file name: a to o, and everything else.
+          packages=(--workspace)
+          if [ "${{ runner.os }}" = "Windows" ]; then packages+=(--exclude soak); fi
+          case "${{ matrix.task }}" in
+            unit-tests) targets=(--lib --bins) ;;
+            integration-a-o) targets=(--test '[a-o]*') ;;
+            integration-p-z) targets=(--test '[!a-o]*') ;;
+          esac
+          cargo nextest run --locked "${packages[@]}" "${targets[@]}" --no-fail-fast
+          if [ "${{ matrix.task }}" = unit-tests ]; then
+            cargo test --doc --locked "${packages[@]}"
           fi
-          cargo nextest run --locked "${packages[@]}" --no-fail-fast
-          cargo test --doc --locked "${packages[@]}"
+          df -h .
 
       - name: Build the other tasks' dependencies for the cache
         # Only when this run saves a new cache, and after the test results are in.
         if: >-
-          !cancelled() && github.ref == 'refs/heads/main' && matrix.task == 'test-crates'
+          !cancelled() && github.ref == 'refs/heads/main' && matrix.task == 'integration-a-o'
           && steps.rust-cache.outputs.cache-hit != 'true'
         run: |
           cargo clippy --locked --workspace ${{ runner.os == 'Windows' && '--exclude soak' || '' }} --all-targets
