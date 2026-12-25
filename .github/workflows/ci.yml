@@ -83,6 +83,10 @@ jobs:
       matrix:
         os: [macos-15, windows-2022, ubuntu-24.04]
         task: [lint, unit-tests, integration-a-o, integration-p-z]
+        # Few macOS jobs run at once, so there unit-tests lints as well.
+        exclude:
+          - os: macos-15
+            task: lint
 
     steps:
       - name: Checkout
@@ -191,7 +195,7 @@ jobs:
           fi
 
       - name: Check formatting
-        if: matrix.task == 'lint'
+        if: matrix.task == 'lint' || (runner.os == 'macOS' && matrix.task == 'unit-tests')
         run: cargo fmt --all -- --check
 
       - name: Cache Rust build
@@ -206,7 +210,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' && matrix.task == 'integration-a-o' }}
 
       - name: Lint workspace
-        if: matrix.task == 'lint'
+        if: matrix.task == 'lint' || (runner.os == 'macOS' && matrix.task == 'unit-tests')
         # The soak driver uses POSIX signals and process inspection.
         run: cargo clippy --locked --workspace ${{ runner.os == 'Windows' && '--exclude soak' || '' }} --all-targets -- -D warnings
 
@@ -238,7 +242,6 @@ jobs:
           if [ "${{ matrix.task }}" = unit-tests ]; then
             cargo test --doc --locked "${packages[@]}"
           fi
-          df -h .
 
       - name: Build the other tasks' dependencies for the cache
         # Only when this run saves a new cache, and after the test results are in.
