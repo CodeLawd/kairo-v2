@@ -2,11 +2,11 @@ name: CI
 
 on:
   push:
-    # Run on all branches, not on tag pushes: release tags are checked by
-    # release-native.yml, so `kairo-release prepare` pushing main + tag won't
-    # trigger a duplicate CI run.
+    # Only main: a pull request runs these checks for its own branch, release
+    # branches carry commits main already checked, and release tags are checked
+    # by release-native.yml. For any other branch, start CI by hand.
     branches:
-      - "**"
+      - main
     # The API and website have their own workflow (web.yml).
     paths-ignore:
       - "web/**"
