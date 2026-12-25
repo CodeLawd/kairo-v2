@@ -75,13 +75,15 @@ jobs:
         run: node --test packaging/bridge/check-electron-bridge.test.mjs
 
   workspace:
-    name: Workspace (${{ matrix.os }})
+    name: Workspace (${{ matrix.os }}, ${{ matrix.task }})
     if: inputs.mode != 'bridge-only'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [macos-15, windows-2022, ubuntu-24.04]
+        # The app and engine tests take about as long as all the others.
+        task: [lint, test-apps, test-crates]
 
     steps:
       - name: Checkout
@@ -199,22 +201,27 @@ jobs:
           fi
 
       - name: Check formatting
+        if: matrix.task == 'lint'
         run: cargo fmt --all -- --check
 
       - name: Cache Rust build
+        id: rust-cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           shared-key: ci-workspace-${{ matrix.os }}
           cache-on-failure: true
           # Other branches and tags cannot read what this one saves, and it would
-          # push main's caches out of the storage limit.
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          # push main's caches out of the storage limit. The tasks share one
+          # cache, which test-crates fills for all of them below.
+          save-if: ${{ github.ref == 'refs/heads/main' && matrix.task == 'test-crates' }}
 
       - name: Lint workspace
+        if: matrix.task == 'lint'
         # The soak driver uses POSIX signals and process inspection.
         run: cargo clippy --locked --workspace ${{ runner.os == 'Windows' && '--exclude soak' || '' }} --all-targets -- -D warnings
 
       - name: Test workspace
+        if: matrix.task != 'lint'
         # Compositor goldens run on lavapipe (Linux) and WARP (Windows) and
         # must not skip there. Hosted macOS runners may have no GPU; the
         # self-hosted Mac has one, and its own timing.
@@ -223,12 +230,27 @@ jobs:
           KAIRO_REQUIRE_GPU: ${{ (runner.os != 'macOS' || runner.environment == 'self-hosted') && '1' || '' }}
           KAIRO_PERF_HOSTED: ${{ (runner.os != 'Linux' && runner.environment == 'github-hosted') && '1' || '0' }}
         run: |
-          exclude=()
-          if [ "${{ runner.os }}" = "Windows" ]; then
-            exclude=(--exclude soak)
+          # test-crates is everything test-apps is not, so a new crate is always tested.
+          apps=(kairo kairo-engine kairo-compositor kairo-orchestrator 'kairo-core*' 'ui-*')
+          packages=()
+          if [ "${{ matrix.task }}" = test-apps ]; then
+            for p in "${apps[@]}"; do packages+=(-p "$p"); done
+          else
+            packages=(--workspace)
+            for p in "${apps[@]}"; do packages+=(--exclude "$p"); done
+            if [ "${{ runner.os }}" = "Windows" ]; then packages+=(--exclude soak); fi
           fi
-          cargo nextest run --locked --workspace "${exclude[@]}" --no-fail-fast
-          cargo test --doc --locked --workspace "${exclude[@]}"
+          cargo nextest run --locked "${packages[@]}" --no-fail-fast
+          cargo test --doc --locked "${packages[@]}"
+
+      - name: Build the other tasks' dependencies for the cache
+        # Only when this run saves a new cache, and after the test results are in.
+        if: >-
+          !cancelled() && github.ref == 'refs/heads/main' && matrix.task == 'test-crates'
+          && steps.rust-cache.outputs.cache-hit != 'true'
+        run: |
+          cargo clippy --locked --workspace ${{ runner.os == 'Windows' && '--exclude soak' || '' }} --all-targets
+          cargo test --no-run --locked --workspace ${{ runner.os == 'Windows' && '--exclude soak' || '' }}
 
   performance:
     # Prompt 107: budgets from 06-testing-performance-strategy.md, asserted as
