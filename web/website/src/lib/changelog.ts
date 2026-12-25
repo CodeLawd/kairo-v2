@@ -30,6 +30,21 @@ export type ChangelogEntry = {
 
 export const changelog: ChangelogEntry[] = [
   {
+    version: '2.4.1',
+    date: '2026-12-25',
+    title: 'Lyrics that move with the song',
+    notes: [
+      'Lyric scroll is a new way to show songs. The words move up the screen as one column, with the lines before and after showing faintly around the ones being sung.',
+      'Three more ways for slides to change: Ease in, Slide up and Zoom, alongside Cut and Fade.',
+      'Choose how slides change, and how long it takes, from a menu on the song in Lyrics. It is the same setting as Looks & transition in Screens, so it applies to every screen.',
+    ],
+    highlights: [
+      { icon: 'lyrics', title: 'Lyric scroll', body: 'Songs glide up the screen line by line, with the words before and after in view.' },
+      { icon: 'screens', title: 'New transitions', body: 'Ease in, Slide up and Zoom join Cut and Fade.' },
+      { icon: 'operator', title: 'Change it from Lyrics', body: 'Pick the transition and its length without leaving the song.' },
+    ],
+  },
+  {
     version: '2.4.0',
     date: '2026-12-20',
     title: 'Kairo follows the reading',
