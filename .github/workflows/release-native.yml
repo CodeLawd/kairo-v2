@@ -79,14 +79,10 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  prepare:
-    name: Version, changelog and target
+  validate:
+    name: Release inputs
     runs-on: ubuntu-24.04
-    env:
-      CARGO_INCREMENTAL: "0"
     outputs:
-      test: ${{ steps.check.outputs.test }}
-      skip_changelog: ${{ steps.check.outputs.skip_changelog }}
       release_tag: ${{ steps.validate.outputs.release_tag }}
       target_repo: ${{ steps.validate.outputs.target_repo }}
     steps:
@@ -112,10 +108,24 @@ jobs:
           echo "release_tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
           echo "target_repo=$TARGET_REPO" >> "$GITHUB_OUTPUT"
 
+  # The platforms build while this runs. `publish` needs it, so a release that
+  # fails these checks is still never published.
+  prepare:
+    name: Version, changelog and target
+    needs: validate
+    runs-on: ubuntu-24.04
+    env:
+      CARGO_INCREMENTAL: "0"
+    outputs:
+      test: ${{ steps.check.outputs.test }}
+      skip_changelog: ${{ steps.check.outputs.skip_changelog }}
+      release_tag: ${{ needs.validate.outputs.release_tag }}
+      target_repo: ${{ needs.validate.outputs.target_repo }}
+    steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ steps.validate.outputs.release_tag }}
+          ref: ${{ needs.validate.outputs.release_tag }}
 
       - name: Select Rust toolchain
         # The release tool reads feeds with kairo-updater, whose dependencies
@@ -137,7 +147,7 @@ jobs:
         id: check
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ steps.validate.outputs.release_tag }}
+          RELEASE_TAG: ${{ needs.validate.outputs.release_tag }}
           SKIP_CHANGELOG: ${{ inputs.skip_changelog || false }}
         run: |
           # A tag push has no inputs: `kairo-release prepare --skip-changelog`
@@ -179,8 +189,8 @@ jobs:
         # A draft from an earlier attempt may be replaced; a published release never.
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ steps.validate.outputs.release_tag }}
-          TARGET_REPO: ${{ steps.validate.outputs.target_repo }}
+          RELEASE_TAG: ${{ needs.validate.outputs.release_tag }}
+          TARGET_REPO: ${{ needs.validate.outputs.target_repo }}
         run: |
           # Drafts are invisible to this token on another repository, so only a
           # published release can show up here.
@@ -191,37 +201,37 @@ jobs:
 
   checks:
     name: Workspace checks
-    needs: prepare
+    needs: validate
     uses: ./.github/workflows/ci.yml
     with:
-      ref: ${{ needs.prepare.outputs.release_tag }}
+      ref: ${{ needs.validate.outputs.release_tag }}
       mode: ${{ inputs.full_checks && 'full' || 'bridge-only' }}
 
   macos:
     name: macOS
-    needs: prepare
+    needs: validate
     uses: ./.github/workflows/package-macos.yml
     secrets: inherit
     with:
-      ref: ${{ needs.prepare.outputs.release_tag }}
+      ref: ${{ needs.validate.outputs.release_tag }}
       fail_for_test: ${{ inputs.fail_job || 'none' }}
 
   windows:
     name: Windows
-    needs: prepare
+    needs: validate
     uses: ./.github/workflows/package-windows.yml
     secrets: inherit
     with:
-      ref: ${{ needs.prepare.outputs.release_tag }}
+      ref: ${{ needs.validate.outputs.release_tag }}
       fail_for_test: ${{ inputs.fail_job || 'none' }}
 
   linux:
     name: Linux
-    needs: prepare
+    needs: validate
     uses: ./.github/workflows/package-linux.yml
     secrets: inherit
     with:
-      ref: ${{ needs.prepare.outputs.release_tag }}
+      ref: ${{ needs.validate.outputs.release_tag }}
       fail_for_test: ${{ inputs.fail_job || 'none' }}
 
   publish:
