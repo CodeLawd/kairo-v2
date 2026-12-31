@@ -1,6 +1,6 @@
 //! Lyrics as one scrolling column (`TextEffect::Scroll`): the slide on screen
-//! where the theme puts it, the slides around it stacked above and below,
-//! dimmer the further away. The compositor glides one column into the next,
+//! where the theme puts it, the slide before it above and the one after it
+//! below, both dimmed. The compositor glides one column into the next,
 //! so what matters here is that two slides of a song are always the same
 //! distance apart, whichever of them is current.
 
@@ -11,7 +11,8 @@ use kairo_scene::{BoxKind, ColoredLine, Fit, SlideScene, analyse};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 /// Opacity by distance from the current slide; further ones are not drawn.
-const DIM: [f32; 4] = [1.0, 0.45, 0.25, 0.12];
+/// One slide either side: three on screen at most.
+const DIM: [f32; 2] = [1.0, 0.45];
 /// Space between two slides, in multiples of the font size.
 const GAP: f32 = 0.8;
 

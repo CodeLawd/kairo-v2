@@ -12,7 +12,7 @@ use kairo_lyrics::online::http::ReqwestHttp;
 use serde_json::Value;
 use ui_lyrics::backend::{
     FeedSink, KairoExport, Listening, LyricsAnswer, LyricsBackend, LyricsCall, LyricsFeed,
-    LyricsSnapshot, OnlineSource, Reply, SongFile,
+    LyricsSnapshot, OnlineSource, Reply, ScreenTransition, SongFile,
 };
 
 use ui_operator::UiState;
@@ -83,20 +83,69 @@ fn presentation_of(all: &Value) -> kairo_domain::program::PresentationSettings {
     )
 }
 
-/// Saves `presentation.transition` and announces it: a presentation write
+/// The screens that show the slides, on or off, and the transitions they have of their own.
+fn screens_of(all: &Value) -> Vec<ScreenTransition> {
+    use kairo_domain::overlay_outputs::{follows_program, is_rendered_kind};
+    let Ok(settings) = serde_json::from_value::<kairo_domain::settings::AppSettings>(all.clone())
+    else {
+        return Vec::new();
+    };
+    let own = &settings.presentation.screen_transitions;
+    settings
+        .overlay
+        .outputs
+        .iter()
+        .filter(|o| is_rendered_kind(o.kind) && follows_program(o.kind, o.source))
+        .map(|o| ScreenTransition {
+            id: o.id.clone(),
+            name: o.name.clone(),
+            on: o.enabled,
+            kind: own.get(&o.id).copied(),
+        })
+        .collect()
+}
+
+/// Saves a change to `presentation` and announces it: a presentation write
 /// announces nothing itself, and the pickers and the booth follow the news.
-fn save_transition(
+fn save_presentation(
     wiring: &mut kairo_core::settings::SettingsWiring,
-    transition: kairo_domain::program::ProgramTransition,
+    change: impl FnOnce(&mut kairo_domain::program::PresentationSettings),
 ) -> Result<(), String> {
-    let mut presentation = presentation_of(&wiring.get_all());
-    presentation.transition = transition;
+    let all = wiring.get_all();
+    let mut presentation = presentation_of(&all);
+    change(&mut presentation);
+    // Screens removed since leave nothing behind.
+    if let Some(outputs) = all.pointer("/overlay/outputs").and_then(Value::as_array) {
+        presentation
+            .screen_transitions
+            .retain(|id, _| outputs.iter().any(|o| o["id"] == id.as_str()));
+    }
     let value = serde_json::to_value(presentation).map_err(|e| e.to_string())?;
     wiring
         .set("presentation", value)
         .map_err(|e| e.to_string())?;
     wiring.broadcast_changed();
     Ok(())
+}
+
+/// [`save_presentation`], off the UI thread.
+async fn change_presentation(
+    services: &Arc<ApplicationServices>,
+    change: impl FnOnce(&mut kairo_domain::program::PresentationSettings) + Send + 'static,
+) -> Result<LyricsAnswer, String> {
+    let owner = services.clone();
+    services
+        .core
+        .blocking(move || {
+            let mut wiring = owner
+                .settings_wiring
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            save_presentation(&mut wiring, change)
+        })
+        .await
+        .map_err(|e| e.to_string())??;
+    Ok(LyricsAnswer::Done)
 }
 
 /// `lyrics.glossColor`, normalised.
@@ -194,6 +243,7 @@ impl LyricsBackend for ServicesLyrics {
         LyricsSnapshot {
             card_background: card_background_of(&all),
             transition: presentation_of(&all).transition,
+            screens: screens_of(&all),
             offer_hymnal: hymnal.as_ref().is_none_or(|v| v != "done"),
             greet_hymnal: hymnal.is_none(),
             // The library is read off the UI thread and arrives as a feed.
@@ -231,6 +281,7 @@ impl LyricsBackend for ServicesLyrics {
                     sink(LyricsFeed::GlossColor(gloss_of(value)));
                     sink(LyricsFeed::CardBackground(card_background_of(value)));
                     sink(LyricsFeed::Transition(presentation_of(value).transition));
+                    sink(LyricsFeed::Screens(screens_of(value)));
                 }
             })
         };
@@ -439,19 +490,17 @@ async fn run(
             Ok(LyricsAnswer::Done)
         }
         LyricsCall::SetTransition(transition) => {
-            let owner = services.clone();
-            services
-                .core
-                .blocking(move || {
-                    let mut wiring = owner
-                        .settings_wiring
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner());
-                    save_transition(&mut wiring, transition)
-                })
-                .await
-                .map_err(|e| text(&e))??;
-            Ok(LyricsAnswer::Done)
+            change_presentation(services, |p| p.transition = transition).await
+        }
+        LyricsCall::UseOneTransition(kind) => {
+            change_presentation(services, move |p| {
+                p.transition.kind = kind;
+                p.screen_transitions.clear();
+            })
+            .await
+        }
+        LyricsCall::SetScreenTransitions(own) => {
+            change_presentation(services, |p| p.screen_transitions.extend(own)).await
         }
         LyricsCall::Update(song) => {
             let id = song.id.clone();
@@ -658,6 +707,11 @@ pub fn install(
             }
             // The page asks this itself (its discard dialog).
             LyricsEvent::ConfirmDiscard => {}
+            LyricsEvent::OpenScreens => {
+                let _ = target.update(cx, |s, cx| {
+                    s.open_overlay(ui_shell::Overlay::Screens, cx);
+                });
+            }
         });
     })
     .detach();
@@ -734,10 +788,48 @@ mod tests {
             duration_ms: 800.,
             ..Default::default()
         };
-        save_transition(&mut wiring, scroll.clone()).unwrap();
+        save_presentation(&mut wiring, |p| p.transition = scroll.clone()).unwrap();
         assert_eq!(presentation_of(&wiring.get_all()).transition, scroll);
         let heard = announced.0.lock().unwrap();
         assert_eq!(heard.len(), 1);
         assert_eq!(presentation_of(&heard[0]).transition, scroll);
+    }
+
+    #[test]
+    fn a_screen_keeps_its_own_transition_until_it_is_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SettingsStore::open(
+            dir.path(),
+            &mut LaunchContext {
+                now_ms: 1.,
+                new_id: &mut || "id".into(),
+            },
+        );
+        let mut wiring =
+            SettingsWiring::new(Arc::new(Mutex::new(store)), Arc::new(Announced::default()));
+        let outputs = |ids: &[&str]| {
+            let outputs: Vec<_> = ids
+                .iter()
+                .map(|id| serde_json::json!({"id": id, "name": id, "kind": "ndi", "enabled": true}))
+                .collect();
+            serde_json::json!({ "outputs": outputs })
+        };
+        wiring.set("overlay", outputs(&["main", "side"])).unwrap();
+        save_presentation(&mut wiring, |p| {
+            p.screen_transitions
+                .insert("side".into(), TransitionKind::Scroll);
+        })
+        .unwrap();
+        let kind = |wiring: &SettingsWiring, id: &str| {
+            let screens = screens_of(&wiring.get_all());
+            screens.into_iter().find(|s| s.id == id).map(|s| s.kind)
+        };
+        assert_eq!(kind(&wiring, "main"), Some(None));
+        assert_eq!(kind(&wiring, "side"), Some(Some(TransitionKind::Scroll)));
+
+        wiring.set("overlay", outputs(&["main"])).unwrap();
+        save_presentation(&mut wiring, |_| {}).unwrap();
+        let saved = presentation_of(&wiring.get_all());
+        assert!(saved.screen_transitions.is_empty());
     }
 }

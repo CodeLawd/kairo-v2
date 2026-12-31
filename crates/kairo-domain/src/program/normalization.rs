@@ -335,6 +335,12 @@ pub fn normalize_presentation_settings(raw: &Value) -> PresentationSettings {
         3000.0,
         settings.transition.duration_ms,
     );
+    settings.screen_transitions = raw["screenTransitions"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(id, kind)| Some((id.clone(), serde_json::from_value(kind.clone()).ok()?)))
+        .collect();
     let q = &raw["question"];
     let question = &mut settings.question;
     question.position = safe_enum(q.get("position"), question.position);

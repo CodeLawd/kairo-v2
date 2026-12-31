@@ -4,7 +4,7 @@
 //! labels, hotkeys, arrows, zoom, picks, paint, quick edit and push, with
 //! every song of an open playlist laid out in order.
 
-use kairo_ui_kit::components::PopoverTriggerExt;
+use kairo_ui_kit::components::{PopoverButtonTriggerExt, PopoverTriggerExt};
 use std::rc::Rc;
 
 use gpui_kit::Focusable;
@@ -13,6 +13,8 @@ use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::menu::{ContextMenuExt, DropdownMenu, PopupMenu, PopupMenuItem};
+use gpui_kit::component::popover::Popover;
+use gpui_kit::component::slider::{SliderEvent, SliderState};
 use gpui_kit::component::{Icon, Sizable, h_flex, v_flex};
 use std::cell::{Cell, RefCell};
 use std::time::{Duration, Instant};
@@ -25,7 +27,7 @@ use gpui_kit::{
 };
 use kairo_domain::lyrics::LyricsSong;
 use kairo_domain::lyrics::reorder::Side;
-use kairo_domain::program::{ProgramTransition, TransitionKind};
+use kairo_domain::program::ProgramTransition;
 use kairo_ui_kit::ControlSize;
 use kairo_ui_kit::components::{ConfirmRequest, ZoomChanged, ZoomControl, ZoomRange, confirm};
 use kairo_ui_kit::tokens::{Hue, Step, TextStep, radius, section_color, section_text, text};
@@ -45,6 +47,12 @@ pub mod ids {
     pub const HINT: &str = "lyrics-slide-hint";
     pub const DONE: &str = "lyrics-select-done";
     pub const TRANSITION: &str = "lyrics-transition";
+    pub const TRANSITION_ALL: &str = "lyrics-transition-all";
+    pub const TRANSITION_SCREENS: &str = "lyrics-transition-add-screen";
+    pub const TRANSITION_LENGTH: &str = "lyrics-transition-length";
+    pub fn screen_transition(output: &str) -> String {
+        format!("lyrics-transition-{output}")
+    }
     pub const ACTIONS: &str = "lyrics-song-actions";
     pub const QUICK_EDIT: &str = "lyrics-quick-edit";
     pub const QUICK_EDIT_SAVE: &str = "lyrics-quick-edit-save";
@@ -91,6 +99,8 @@ impl gpui_kit::Render for SlideDrag {
 /// measured width.
 pub(super) struct SongControls {
     zoom: Entity<ZoomControl>,
+    /// How long slides take to change, in ms.
+    length: Entity<SliderState>,
     search: Entity<InputState>,
     quick: Entity<TextareaState>,
     quick_for: Option<usize>,
@@ -115,8 +125,8 @@ pub(super) struct SongControls {
     _subscriptions: Vec<Subscription>,
 }
 
-/// The lengths offered here, in ms; Screens takes any from 100 to 2000.
-const TRANSITION_LENGTHS: [f64; 4] = [200., 400., 800., 1200.];
+/// The lengths offered, in ms: shortest, longest and step, as in Screens.
+const TRANSITION_LENGTHS: (f32, f32, f32) = (100., 2000., 50.);
 
 /// A user's line colour (`#RRGGBB` from the song file) as a fill.
 fn line_color(hex: &str) -> Option<Hsla> {
@@ -203,6 +213,45 @@ impl SongControls {
                 m.update(cx, |m, cx| m.set_zoom(v, cx));
             }),
         );
+        let mut saved = model.read(cx).transition().duration_ms;
+        let length = cx.new(|_| {
+            let (min, max, step) = TRANSITION_LENGTHS;
+            SliderState::new()
+                .min(min)
+                .max(max)
+                .step(step)
+                .default_value(saved as f32)
+        });
+        let m = model.clone();
+        subs.push(cx.subscribe(&length, move |_, _, event: &SliderEvent, cx| {
+            // Saved once, where the drag ends.
+            if let SliderEvent::Release(value) = event {
+                let duration_ms = f64::from(value.start());
+                m.update(cx, |m, cx| {
+                    let transition = m.transition().clone();
+                    m.set_transition(
+                        ProgramTransition {
+                            duration_ms,
+                            ..transition
+                        },
+                        cx,
+                    )
+                });
+            }
+            cx.notify();
+        }));
+        // Screens sets it too. Only a real change moves the slider, so other
+        // news cannot pull it out of a drag.
+        subs.push(
+            cx.observe_in(model, window, move |this, model, window, cx| {
+                let now = model.read(cx).transition().duration_ms;
+                if now != saved {
+                    saved = now;
+                    let slider = this.song.length.clone();
+                    slider.update(cx, |s, cx| s.set_value(now as f32, window, cx));
+                }
+            }),
+        );
         let m = model.clone();
         subs.push(
             cx.subscribe(&quick, move |this, _, event: &InputEvent, cx| {
@@ -235,6 +284,7 @@ impl SongControls {
         }));
         Self {
             zoom,
+            length,
             search,
             quick,
             quick_for: None,
@@ -889,57 +939,36 @@ impl LyricsWorkspace {
             .into_any_element()
     }
 
-    /// How slides change, and how long that takes: the setting Screens →
-    /// Looks & transition holds.
+    /// How slides change, on every screen and on each one, and how long that
+    /// takes: the settings Screens → Looks & transition starts from.
     fn render_transition(&self, cx: &mut Context<Self>) -> AnyElement {
         let model = self.model.clone();
-        let current = model.read(cx).transition().clone();
-        Button::new(ids::TRANSITION)
-            .cursor_pointer()
-            .outline()
-            .small()
-            .label(current.kind.label())
-            .accessibility_label(format!("Slide transition: {}", current.kind.label()))
-            .tooltip("How slides change, on every screen")
-            .dropdown_caret(true)
-            .popover_trigger()
-            .dropdown_menu(move |mut menu, window, cx| {
-                let model = model.clone();
-                let item = move |name: String, checked: bool, next: ProgramTransition| {
-                    let m = model.clone();
-                    PopupMenuItem::new(name)
-                        .checked(checked)
-                        .on_click(move |_, _, cx| {
-                            m.update(cx, |m, cx| m.set_transition(next.clone(), cx))
-                        })
-                };
-                for &kind in TransitionKind::ALL {
-                    let next = ProgramTransition {
-                        kind,
-                        ..current.clone()
-                    };
-                    menu = menu.item(item(kind.label().into(), current.kind == kind, next));
-                }
-                if current.kind != TransitionKind::Cut {
-                    let (item, current) = (item.clone(), current.clone());
-                    menu = menu.separator().submenu(
-                        format!("Length: {} ms", current.duration_ms),
-                        window,
-                        cx,
-                        move |mut menu, _, _| {
-                            for ms in TRANSITION_LENGTHS {
-                                let next = ProgramTransition {
-                                    duration_ms: ms,
-                                    ..current.clone()
-                                };
-                                let on = current.duration_ms == ms;
-                                menu = menu.item(item(format!("{ms} ms"), on, next));
-                            }
-                            menu
-                        },
-                    );
-                }
-                menu
+        let m = model.read(cx);
+        let all = m.transition().kind;
+        // What the screens do, not what is set: they may all differ from `all`.
+        let on = m.screens().iter().filter(|s| s.on);
+        let mut kinds = on.map(|s| m.transition_on(s));
+        let first = kinds.next().unwrap_or(all);
+        let label = if kinds.all(|kind| kind == first) {
+            first.label()
+        } else {
+            "Per screen"
+        };
+        let length = self.song.length.clone();
+        Popover::new("lyrics-transition-popover")
+            .anchor(gpui_kit::Anchor::TopRight)
+            .button_trigger(
+                Button::new(ids::TRANSITION)
+                    .cursor_pointer()
+                    .outline()
+                    .small()
+                    .label(label)
+                    .accessibility_label(format!("Slide transition: {label}"))
+                    .tooltip("How slides change on each screen")
+                    .dropdown_caret(true),
+            )
+            .content(move |_, _, cx| {
+                super::transition_panel::render(&model, &length, cx.entity(), cx)
             })
             .into_any_element()
     }

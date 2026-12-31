@@ -44,6 +44,7 @@ use crate::quick_open::{QuickOpen, section_block};
 use crate::rows::{self, Filter, ListFooter, ReviewNotice, Sort};
 
 mod song_view;
+mod transition_panel;
 pub use song_view::{SlideDrag, ids as song_ids};
 
 /// Element ids, for tests and the coach tour.

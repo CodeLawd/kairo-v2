@@ -19,7 +19,7 @@ use kairo_domain::collections::{
 };
 use kairo_domain::lyrics::online_error::format_online_lyrics_error;
 use kairo_domain::lyrics::{LyricsOnlinePreview, LyricsOnlineResult, LyricsSong};
-use kairo_domain::program::ProgramTransition;
+use kairo_domain::program::{ProgramTransition, TransitionKind};
 use kairo_domain::usage::{SongUsageEntry, SongUsageSummaryRow, summarize_song_usage};
 use kairo_ui_kit::components::PlaylistPick;
 
@@ -41,6 +41,8 @@ pub enum LyricsEvent {
     ConfirmDiscard,
     /// A song was opened from quick open; show the Lyrics page.
     Opened(String),
+    /// Show the Screens window.
+    OpenScreens,
 }
 
 /// The ⌘ or ⇧ gesture on a setlist row (`selectGesture`).
@@ -243,6 +245,7 @@ pub struct Lyrics {
     gloss: String,
     card_background: crate::backend::CardBackground,
     transition: ProgramTransition,
+    screens: Vec<crate::backend::ScreenTransition>,
     live: Option<(String, usize)>,
     pushing: Option<usize>,
     push_seq: u64,
@@ -322,6 +325,7 @@ impl Lyrics {
             gloss: snapshot.gloss_color,
             card_background: snapshot.card_background,
             transition: snapshot.transition,
+            screens: snapshot.screens,
             live: None,
             pushing: None,
             push_seq: 0,
@@ -368,6 +372,7 @@ impl Lyrics {
             LyricsFeed::GlossColor(c) => self.gloss = c,
             LyricsFeed::CardBackground(b) => self.card_background = b,
             LyricsFeed::Transition(t) => self.transition = t,
+            LyricsFeed::Screens(s) => self.screens = s,
             LyricsFeed::OpenImport => {
                 if self.editing.is_none() {
                     self.import_open = true;
@@ -1625,11 +1630,40 @@ impl Lyrics {
         &self.transition
     }
 
-    /// Saves how slides change on every screen; the picker follows the
-    /// saved setting.
+    /// The screens, with the transitions of their own.
+    pub fn screens(&self) -> &[crate::backend::ScreenTransition] {
+        &self.screens
+    }
+
+    /// Saves how slides change on every screen without a transition of its
+    /// own; the picker follows the saved setting.
     pub fn set_transition(&mut self, transition: ProgramTransition, cx: &mut Context<Self>) {
+        self.save_transition(LyricsCall::SetTransition(transition), cx);
+    }
+
+    /// How slides change on `screen`.
+    pub fn transition_on(&self, screen: &crate::backend::ScreenTransition) -> TransitionKind {
+        screen.kind.unwrap_or(self.transition.kind)
+    }
+
+    /// Saves one transition for every screen.
+    pub fn use_one_transition(&mut self, kind: TransitionKind, cx: &mut Context<Self>) {
+        self.save_transition(LyricsCall::UseOneTransition(kind), cx);
+    }
+
+    /// Saves how slides change on one screen.
+    pub fn set_screen_transition(
+        &mut self,
+        id: String,
+        kind: TransitionKind,
+        cx: &mut Context<Self>,
+    ) {
+        self.save_transition(LyricsCall::SetScreenTransitions(vec![(id, kind)]), cx);
+    }
+
+    fn save_transition(&mut self, call: LyricsCall, cx: &mut Context<Self>) {
         self.error = None;
-        let call = ask(&self.backend, LyricsCall::SetTransition(transition));
+        let call = ask(&self.backend, call);
         cx.spawn(async move |this, cx| {
             let answer = call.await;
             let _ = this.update(cx, |this, cx| {

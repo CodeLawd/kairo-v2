@@ -760,14 +760,6 @@ impl SurfaceManager {
         // Lobby screens are never the audio surface and have no NDI sender,
         // so the same rule leaves them silent: the room's sound is the service's.
         let audio_surface = self.audio_surface();
-        let ms = transition_ms(&presentation.transition);
-        let text_effect = match presentation.transition.kind {
-            TransitionKind::Cut | TransitionKind::Fade => TextEffect::Fade,
-            TransitionKind::Ease => TextEffect::Ease,
-            TransitionKind::Slide => TextEffect::Slide,
-            TransitionKind::Zoom => TextEffect::Zoom,
-            TransitionKind::Scroll => TextEffect::Scroll,
-        };
         let audio = &presentation.audio;
         let camera_on = self.program.camera.is_some() && self.program.camera_audio.is_some();
         let video_layout = Some(Json::encode(&presentation.video));
@@ -780,9 +772,17 @@ impl SurfaceManager {
             let output = outputs.iter().find(|o| o.id == id);
             let follows = output.is_some_and(|o| follows_program(o.kind, o.source));
             let audible = audio_surface.as_deref() == Some(id.as_str());
+            let transition = presentation.transition_for(&id);
+            let text_effect = match transition.kind {
+                TransitionKind::Cut | TransitionKind::Fade => TextEffect::Fade,
+                TransitionKind::Ease => TextEffect::Ease,
+                TransitionKind::Slide => TextEffect::Slide,
+                TransitionKind::Zoom => TextEffect::Zoom,
+                TransitionKind::Scroll => TextEffect::Scroll,
+            };
             let config = SurfaceConfig {
                 web_enabled: follows && output.is_some_and(|o| o.show.backgrounds),
-                transition_ms: ms,
+                transition_ms: transition_ms(&transition),
                 text_effect,
                 audio: AudioConfig {
                     enabled: audio.enabled && audible,

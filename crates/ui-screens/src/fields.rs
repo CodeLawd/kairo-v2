@@ -1307,7 +1307,9 @@ impl ScreensWindow {
                         .child(grid),
                 ),
             );
-        if transition.kind != TransitionKind::Cut {
+        let own = &snapshot.settings.presentation.screen_transitions;
+        let timed = |kind: &TransitionKind| *kind != TransitionKind::Cut;
+        if timed(&transition.kind) || own.values().any(timed) {
             let length = self.number(
                 "screens-fade-length",
                 "Transition length (ms)",
@@ -1327,7 +1329,7 @@ impl ScreensWindow {
                 TransitionKind::Ease | TransitionKind::Slide | TransitionKind::Zoom => "Moves the words on slides. Backgrounds, messages, props and the logo fade. Document page turns are always instant.",
                 TransitionKind::Scroll => "Songs show the lines before and after, dimmed, and glide to the next slide. Scripture eases in. Backgrounds, messages, props and the logo fade.",
             }
-            .into()],
+            .into(), "Lyrics can give a screen its own transition, which replaces this one there.".into()],
             cx,
         ));
         let enabled: Vec<_> = snapshot

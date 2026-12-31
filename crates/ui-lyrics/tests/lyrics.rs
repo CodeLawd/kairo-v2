@@ -300,6 +300,15 @@ fn click(cx: &mut TestAppContext, opened: &Opened, id: &str) {
     draw(cx, opened);
 }
 
+/// Opens a menu and takes its `nth` item, from 1.
+fn choose(cx: &mut TestAppContext, opened: &Opened, id: &str, nth: usize) {
+    click(cx, opened, id);
+    for _ in 0..nth {
+        press(cx, opened, "down");
+    }
+    press(cx, opened, "enter");
+}
+
 /// Hovers a row so its hover-only buttons show, then clicks one.
 fn hover_click(cx: &mut TestAppContext, opened: &Opened, row: &str, id: &str) {
     let row: &'static str = Box::leak(row.to_owned().into_boxed_str());
@@ -1501,16 +1510,13 @@ fn the_transition_menu_saves_the_choice_and_follows_the_setting(cx: &mut TestApp
     let opened = open_song(cx, core.clone(), "x");
     assert!(exists(cx, &opened, song_ids::TRANSITION));
     click(cx, &opened, song_ids::TRANSITION);
-    // Cut is checked; the first arrow lands on it, the second on Fade.
-    press(cx, &opened, "down");
-    press(cx, &opened, "down");
-    press(cx, &opened, "enter");
+    choose(cx, &opened, song_ids::TRANSITION_ALL, 2);
     let fade = ProgramTransition {
         kind: TransitionKind::Fade,
         ..Default::default()
     };
     assert_eq!(
-        core.count(|c| *c == LyricsCall::SetTransition(fade.clone())),
+        core.count(|c| *c == LyricsCall::UseOneTransition(TransitionKind::Fade)),
         1,
         "{:?}",
         core.calls()
@@ -1536,6 +1542,56 @@ fn the_transition_menu_saves_the_choice_and_follows_the_setting(cx: &mut TestApp
     assert_eq!(
         read(cx, &opened, |m| m.transition().kind),
         TransitionKind::Fade
+    );
+}
+
+#[gpui_kit::test]
+fn a_screen_can_have_a_transition_of_its_own(cx: &mut TestAppContext) {
+    use kairo_domain::program::TransitionKind;
+    use ui_lyrics::backend::ScreenTransition;
+    let core = grid_core();
+    let opened = open_song(cx, core.clone(), "x");
+    let screens = |side| {
+        [("main", None), ("side", side)]
+            .map(|(id, kind)| ScreenTransition {
+                id: id.into(),
+                name: id.into(),
+                on: true,
+                kind,
+            })
+            .to_vec()
+    };
+    let calls = |call: LyricsCall| core.count(|c| *c == call);
+    let side = song_ids::screen_transition("side");
+    // One screen: nothing to tell apart.
+    core.push(LyricsFeed::Screens(screens(None)[..1].to_vec()));
+    draw(cx, &opened);
+    click(cx, &opened, song_ids::TRANSITION);
+    assert!(exists(cx, &opened, song_ids::TRANSITION_ALL));
+    assert!(exists(cx, &opened, song_ids::TRANSITION_SCREENS));
+    core.push(LyricsFeed::Screens(screens(None)));
+    draw(cx, &opened);
+    assert!(!exists(cx, &opened, song_ids::TRANSITION_SCREENS));
+    assert!(!exists(cx, &opened, song_ids::TRANSITION_LENGTH), "all cut");
+    choose(cx, &opened, &side, 2);
+    let own = vec![("side".to_owned(), TransitionKind::Fade)];
+    assert_eq!(calls(LyricsCall::SetScreenTransitions(own)), 1);
+
+    // The panel stays open, and a fade has a length: half way along here.
+    core.push(LyricsFeed::Screens(screens(Some(TransitionKind::Fade))));
+    draw(cx, &opened);
+    click(cx, &opened, song_ids::TRANSITION_LENGTH);
+    let lengths: Vec<f64> = core
+        .calls()
+        .iter()
+        .filter_map(|c| match c {
+            LyricsCall::SetTransition(t) => Some(t.duration_ms),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        matches!(lengths[..], [ms] if (900.0..1200.).contains(&ms)),
+        "{lengths:?}"
     );
 }
 

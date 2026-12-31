@@ -72,11 +72,9 @@ pub(crate) async fn persist(
             wiring
                 .set(key, raw[key].clone())
                 .map_err(|e| e.to_string())?;
-            // This write announces nothing itself; the Lyrics page's picker
-            // and the booth follow the news.
-            if matches!(edit, Edit::Presentation(_)) {
-                wiring.broadcast_changed();
-            }
+            // This write announces nothing itself; the Lyrics page's pickers
+            // (which name the screens) and the booth follow the news.
+            wiring.broadcast_changed();
             serde_json::from_value(wiring.get_all()).map_err(|e| e.to_string())
         })
         .await

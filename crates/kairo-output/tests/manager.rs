@@ -757,6 +757,41 @@ async fn a_reconcile_with_no_change_does_no_engine_work() {
 }
 
 #[tokio::test]
+async fn each_output_changes_slides_its_own_way() {
+    use kairo_domain::program::TransitionKind;
+    let mut r = rig();
+    {
+        let mut p = r.settings.presentation.lock().unwrap();
+        p.transition.kind = TransitionKind::Scroll;
+        p.transition.duration_ms = 800.;
+        p.screen_transitions
+            .insert("side".into(), TransitionKind::Cut);
+    }
+    r.manager
+        .reconcile(Some(vec![
+            output("main", OverlayOutputKind::Ndi),
+            output("side", OverlayOutputKind::Ndi),
+        ]))
+        .await;
+    let commands = r.engine.take_commands();
+    let sent = |id: &str| {
+        commands
+            .iter()
+            .rev()
+            .filter_map(|c| match c {
+                Command::Configure { output, config } if output == id => {
+                    Some((config.text_effect, config.transition_ms))
+                }
+                _ => None,
+            })
+            .next()
+            .unwrap()
+    };
+    assert_eq!(sent("main"), (TextEffect::Scroll, 800.));
+    assert_eq!(sent("side"), (TextEffect::Fade, 0.));
+}
+
+#[tokio::test]
 async fn program_changes_use_the_cached_presentation() {
     let mut r = rig();
     r.manager

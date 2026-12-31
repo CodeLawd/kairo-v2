@@ -12,7 +12,7 @@ use kairo_domain::lyrics::{
     LyricsImportPreview, LyricsImportSource, LyricsOnlinePreview, LyricsOnlineResult,
     LyricsProvider, LyricsSong, LyricsSongSection,
 };
-use kairo_domain::program::ProgramTransition;
+use kairo_domain::program::{ProgramTransition, TransitionKind};
 use kairo_domain::usage::SongUsageEntry;
 
 /// Everything the page starts from.
@@ -28,12 +28,25 @@ pub struct LyricsSnapshot {
     pub gloss_color: String,
     /// The main output's lyrics-theme background, drawn under each card.
     pub card_background: CardBackground,
-    /// `presentation.transition`: how slides change on every screen.
+    /// `presentation.transition`: how slides change on every screen without
+    /// a transition of its own.
     pub transition: ProgramTransition,
+    /// The screens that show the slides, on or off.
+    pub screens: Vec<ScreenTransition>,
     /// Offer the shipped hymnal: neither added nor turned down yet.
     pub offer_hymnal: bool,
     /// The hymnal has not been introduced yet: greet with its dialog first.
     pub greet_hymnal: bool,
+}
+
+/// A screen, and how slides change on it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ScreenTransition {
+    pub id: String,
+    pub name: String,
+    pub on: bool,
+    /// `None`: as on every other screen.
+    pub kind: Option<TransitionKind>,
 }
 
 /// What a lyric card draws under its lines: the projected lyrics theme's
@@ -62,6 +75,8 @@ pub enum LyricsFeed {
     CardBackground(CardBackground),
     /// `presentation.transition` changed.
     Transition(ProgramTransition),
+    /// The screens, or a transition of theirs, changed.
+    Screens(Vec<ScreenTransition>),
     /// File → Import → Song lyrics (`useImportRequest(['lyrics'])`).
     OpenImport,
 }
@@ -134,6 +149,12 @@ pub enum LyricsCall {
     PushSlide { song_id: String, index: usize },
     /// Saves `presentation.transition`; [`LyricsFeed::Transition`] follows.
     SetTransition(ProgramTransition),
+    /// Saves one transition for every screen, dropping any of their own;
+    /// both feeds follow.
+    UseOneTransition(TransitionKind),
+    /// Saves transitions of their own for these screens, by id;
+    /// [`LyricsFeed::Screens`] follows.
+    SetScreenTransitions(Vec<(String, TransitionKind)>),
     /// `lyrics.update(id, song)`; answers [`LyricsAnswer::Song`] (an error
     /// when the song no longer exists).
     Update(LyricsSong),

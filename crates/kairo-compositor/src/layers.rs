@@ -528,12 +528,19 @@ impl Block {
         }
     }
 
-    /// Displacement and opacity `t` of the way through the glide.
+    /// Displacement and opacity `t` of the way through the glide. A block
+    /// that leaves is gone by half way, and one that arrives starts there, so
+    /// a glide never shows more slides than the column does at rest.
     pub fn at(&self, t: f32) -> (f32, f32) {
-        (
-            mix(self.from.0, 0.0, t),
-            mix(self.from.1, self.content.opacity, t),
-        )
+        let (from, to) = (self.from.1, self.content.opacity);
+        let fade = if to <= 0.0 {
+            (t * 2.0).min(1.0)
+        } else if from <= 0.0 {
+            (t * 2.0 - 1.0).max(0.0)
+        } else {
+            t
+        };
+        (mix(self.from.0, 0.0, t), mix(from, to, fade))
     }
 
     fn y(&self) -> f32 {
@@ -1107,12 +1114,19 @@ mod tests {
         let start = seen(&stack, t0);
         assert_eq!(start[..3], before[..], "nothing jumps");
         assert_eq!(start[3], (3, 700.0, 0.0), "the newcomer fades in");
+        for step in 0..=20 {
+            let blocks = seen(&stack, t0 + ms(step * 20));
+            let shown = blocks.iter().filter(|b| b.2 > 0.0).count();
+            assert!(shown <= 3, "{shown} at step {step}");
+        }
         // Half way, the operator advances again.
         let half = t0 + ms(200);
         let mid = seen(&stack, half);
         assert!((mid[2].1 - 550.0).abs() < 1e-3 && (mid[2].2 - 0.7).abs() < 1e-3);
         stack.swap(Slot::Text, Some(column(3)), 400, half);
-        for (now, was) in seen(&stack, half).iter().zip(&mid) {
+        let now = seen(&stack, half);
+        for was in mid.iter().filter(|b| b.2 > 0.0) {
+            let now = now.iter().find(|b| b.0 == was.0).unwrap();
             assert!((now.1 - was.1).abs() < 1e-3 && (now.2 - was.2).abs() < 1e-3);
         }
         let end = half + ms(400);

@@ -383,6 +383,10 @@ pub struct ProgramTimerDef {
 #[serde(rename_all = "camelCase")]
 pub struct PresentationSettings {
     pub transition: ProgramTransition,
+    /// Outputs that change slides their own way, by output id. The length is
+    /// `transition`'s.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub screen_transitions: BTreeMap<String, TransitionKind>,
     pub question: ProgramQuestionStyle,
     pub message: ProgramMessageStyle,
     pub messages: Vec<ProgramSavedMessage>,
@@ -461,6 +465,7 @@ impl Default for PresentationSettings {
     fn default() -> Self {
         Self {
             transition: ProgramTransition::default(),
+            screen_transitions: BTreeMap::new(),
             question: ProgramQuestionStyle {
                 position: QuestionPosition::Center,
                 align: QuestionAlign::Left,
@@ -854,6 +859,19 @@ fn parse_clock_target(target: &str) -> Option<(u8, u8)> {
     let hour = (h1 - b'0') * 10 + h2 - b'0';
     let minute = (m1 - b'0') * 10 + m2 - b'0';
     (hour < 24 && minute < 60).then_some((hour, minute))
+}
+
+impl PresentationSettings {
+    /// How slides change on one output.
+    pub fn transition_for(&self, output: &str) -> ProgramTransition {
+        ProgramTransition {
+            kind: *self
+                .screen_transitions
+                .get(output)
+                .unwrap_or(&self.transition.kind),
+            ..self.transition.clone()
+        }
+    }
 }
 
 pub fn transition_ms(transition: &ProgramTransition) -> f64 {
