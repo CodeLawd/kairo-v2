@@ -30,6 +30,22 @@ export type ChangelogEntry = {
 
 export const changelog: ChangelogEntry[] = [
   {
+    version: '2.4.2',
+    date: '2026-12-31',
+    title: 'A transition for every screen',
+    notes: [
+      'Each screen can now change slides its own way: lyric scroll on the main screen and a plain cut on another, for example. Set it from the transition menu on a song in Lyrics.',
+      'The transition menu shows a small moving preview for each screen, using the words of the song you have open.',
+      'Lyric scroll now shows three slides at most: the one being sung, the one before and the one after.',
+      'Set how long a transition takes with a slider, from 0.1 to 2 seconds.',
+    ],
+    highlights: [
+      { icon: 'screens', title: 'Per-screen transitions', body: 'Give each screen its own way to change slides.' },
+      { icon: 'operator', title: 'See it first', body: 'Small moving previews show what each screen will do.' },
+      { icon: 'lyrics', title: 'Calmer lyric scroll', body: 'Only the slides just before and after stay in view.' },
+    ],
+  },
+  {
     version: '2.4.1',
     date: '2026-12-25',
     title: 'Lyrics that move with the song',
