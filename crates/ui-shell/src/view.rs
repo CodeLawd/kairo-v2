@@ -20,9 +20,9 @@ use gpui_kit::component::input::Textarea;
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::{Disableable, Icon, Sizable, h_flex, v_flex};
 use gpui_kit::{
-    AnyElement, App, Context, InteractiveElement, IntoElement, MouseButton, ParentElement, Render,
-    Role, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder,
-    px,
+    AnyElement, App, Context, Hsla, InteractiveElement, IntoElement, MouseButton, ParentElement,
+    Pixels, Render, Role, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window,
+    canvas, div, fill, linear_color_stop, linear_gradient, prelude::FluentBuilder, px,
 };
 use kairo_ui_kit::brand::{KairoMark, MarkSize};
 use kairo_ui_kit::components::ModalLayout;
@@ -32,6 +32,41 @@ use kairo_ui_kit::components::modal::OverlaySurface;
 use kairo_ui_kit::tokens::{Hue, Step, TextStep, metrics, radius, text};
 use kairo_ui_kit::{KairoIcon, KairoThemeExt};
 use std::time::Instant;
+
+/// Whether a scrolled list has more above and more below. `offset` runs from
+/// 0 at the top to `-max` at the bottom; under a pixel is rounding.
+fn more_to_scroll(offset: Pixels, max: Pixels) -> (bool, bool) {
+    (offset < px(-1.), offset > px(1.) - max)
+}
+
+/// A soft edge over the rail while there is more to scroll that way. Painted
+/// by a canvas: it takes no clicks, and the scroll sizes it reads are this
+/// frame's, already laid out.
+fn rail_fade(scroll: &ScrollHandle, top: bool, rail: Hsla) -> impl IntoElement + use<> {
+    let scroll = scroll.clone();
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let (above, below) = more_to_scroll(scroll.offset().y, scroll.max_offset().y);
+            let more = if top { above } else { below };
+            if more {
+                window.paint_quad(fill(
+                    bounds,
+                    linear_gradient(
+                        if top { 0. } else { 180. },
+                        linear_color_stop(rail.opacity(0.), 0.),
+                        linear_color_stop(rail, 1.),
+                    ),
+                ));
+            }
+        },
+    )
+    .absolute()
+    .left_0()
+    .right_0()
+    .h_8()
+    .map(|c| if top { c.top_0() } else { c.bottom_0() })
+}
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -588,54 +623,67 @@ impl Shell {
             .items_center()
             .bg(k.surface_rail)
             .child(
-                v_flex()
-                    .id("rail-workspaces")
+                div()
                     .relative()
-                    .child(kairo_ui_kit::coach::coach_anchor(
-                        kairo_ui_kit::coach::anchors::WORKSPACES,
-                    ))
                     .min_h_0()
                     .w_full()
                     .flex_1()
-                    .overflow_y_scroll()
                     .child(
                         v_flex()
+                            .id("rail-workspaces")
                             .relative()
-                            .w_full()
-                            .items_center()
-                            .gap_2()
-                            .px_1()
-                            .py_2()
-                            .children(WORKSPACES.iter().map(|w| {
-                                let target = w.route;
-                                let item = RailItem::new(
-                                    SharedString::from(format!("rail-{}", w.route.as_str())),
-                                    w.icon,
-                                    w.rail_label(),
-                                    w.hue,
-                                )
-                                .active(route == w.route)
-                                .on_click(
-                                    cx.listener(move |this, _, _, cx| this.navigate(target, cx)),
-                                );
-                                match w.tooltip() {
-                                    Some(tip) => div()
-                                        .id(SharedString::from(format!(
-                                            "rail-tip-{}",
-                                            w.route.as_str()
-                                        )))
-                                        .w_full()
-                                        .tooltip(move |window, cx| {
-                                            gpui_kit::component::tooltip::Tooltip::new(tip.clone())
-                                                .build(window, cx)
-                                        })
-                                        .child(item)
-                                        .into_any_element(),
-                                    None => item.into_any_element(),
-                                }
-                            }))
-                            .child(screens),
-                    ),
+                            .child(kairo_ui_kit::coach::coach_anchor(
+                                kairo_ui_kit::coach::anchors::WORKSPACES,
+                            ))
+                            .size_full()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.rail_scroll)
+                            .child(
+                                v_flex()
+                                    .relative()
+                                    .w_full()
+                                    .items_center()
+                                    .gap_2()
+                                    .px_1()
+                                    .py_2()
+                                    .children(WORKSPACES.iter().map(|w| {
+                                        let target = w.route;
+                                        let item = RailItem::new(
+                                            SharedString::from(format!(
+                                                "rail-{}",
+                                                w.route.as_str()
+                                            )),
+                                            w.icon,
+                                            w.rail_label(),
+                                            w.hue,
+                                        )
+                                        .active(route == w.route)
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.navigate(target, cx)
+                                        }));
+                                        match w.tooltip() {
+                                            Some(tip) => div()
+                                                .id(SharedString::from(format!(
+                                                    "rail-tip-{}",
+                                                    w.route.as_str()
+                                                )))
+                                                .w_full()
+                                                .tooltip(move |window, cx| {
+                                                    gpui_kit::component::tooltip::Tooltip::new(
+                                                        tip.clone(),
+                                                    )
+                                                    .build(window, cx)
+                                                })
+                                                .child(item)
+                                                .into_any_element(),
+                                            None => item.into_any_element(),
+                                        }
+                                    }))
+                                    .child(screens),
+                            ),
+                    )
+                    .child(rail_fade(&self.rail_scroll, true, k.surface_rail))
+                    .child(rail_fade(&self.rail_scroll, false, k.surface_rail)),
             )
             .child(
                 v_flex()
@@ -1888,6 +1936,7 @@ impl Shell {
                             .xsmall()
                             .icon(Icon::new(KairoIcon::X).size_3())
                             .accessibility_label("Dismiss keychain notice")
+                            .tooltip("Dismiss")
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.keychain_dismissed = true;
                                 cx.notify();
@@ -2292,4 +2341,63 @@ fn avatar(title: &str, large: bool, cx: &App) -> AnyElement {
         .font_weight(gpui_kit::FontWeight::SEMIBOLD)
         .child(initials)
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui_kit::AppContext;
+
+    #[test]
+    fn the_rail_fades_only_toward_hidden_items() {
+        let more = |offset, max| more_to_scroll(px(offset), px(max));
+        assert_eq!(more(0., 0.), (false, false), "it all fits");
+        assert_eq!(more(0., 0.4), (false, false), "rounding");
+        assert_eq!(more(0., 80.), (false, true));
+        assert_eq!(more(-40., 80.), (true, true));
+        assert_eq!(more(-80., 80.), (true, false));
+    }
+
+    #[gpui_kit::test]
+    fn the_rail_scrolls_at_the_smallest_window_and_fits_a_tall_one(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use gpui_kit::test::TestWindowExt;
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            kairo_ui_kit::init(kairo_ui_kit::Appearance::Dark, cx);
+        });
+        for (height, below) in [(600., true), (1200., false)] {
+            let (handle, shell) = cx.update(|cx| {
+                let options = crate::ShellOptions {
+                    version: "1.0.0".into(),
+                    dev: false,
+                    user_data: None,
+                    splash: false,
+                };
+                let bounds =
+                    gpui_kit::Bounds::new(Default::default(), gpui_kit::size(px(960.), px(height)));
+                gpui_kit::open_window(
+                    gpui_kit::WindowOptions {
+                        window_bounds: Some(gpui_kit::WindowBounds::Windowed(bounds)),
+                        ..Default::default()
+                    },
+                    cx,
+                    move |window, cx| cx.new(|cx| Shell::new(options, window, cx)),
+                )
+                .expect("open shell")
+            });
+            cx.update_window(handle, |_, window, cx| {
+                shell.update(cx, |s, cx| s.mark_ready(window, cx));
+                window.render_frame(cx);
+                let scroll = &shell.read(cx).rail_scroll;
+                assert_eq!(
+                    more_to_scroll(scroll.offset().y, scroll.max_offset().y),
+                    (false, below),
+                    "{height}"
+                );
+            })
+            .unwrap();
+        }
+    }
 }

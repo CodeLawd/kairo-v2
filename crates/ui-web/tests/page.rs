@@ -553,3 +553,29 @@ fn the_preview_zoom_follows_its_box_and_adaptive_pages_get_the_screens_shape(
     type_address(cx, &o, "other.example");
     assert_eq!(cx.read(|cx| o.page.read(cx).adaptive()), None);
 }
+
+#[gpui_kit::test]
+fn the_footer_wraps_in_a_narrow_window(cx: &mut TestAppContext) {
+    let o = open(cx, Core::new(None));
+    type_address(cx, &o, "example.com/a/rather/long/address/that/takes/room");
+    click(cx, &o, ids::SHOW);
+    let size = size(px(640.), px(600.));
+    cx.simulate_window_resize(o.handle, size);
+    draw(cx, &o);
+    cx.update_window(o.handle, |_, w, _| {
+        let left = w.find(ids::ADDRESS).bounds().left() - px(100.);
+        let status = w.find(ids::STATUS).bounds();
+        for id in [
+            ids::FOLLOW,
+            ids::POINTER,
+            ids::RELOAD_SCREENS,
+            ids::TAKE_DOWN,
+        ] {
+            let b = w.find(id).bounds();
+            assert!(b.left() >= left && b.right() <= size.width, "{id}: {b:?}");
+            assert!(b.bottom() <= size.height, "{id}: {b:?}");
+            assert!(!b.intersects(&status), "{id} is under the status");
+        }
+    })
+    .unwrap();
+}

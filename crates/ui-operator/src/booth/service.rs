@@ -839,6 +839,7 @@ impl ServicePanel {
                         .xsmall()
                         .icon(Icon::new(KairoIcon::X).size(px(14.)))
                         .accessibility_label("Close")
+                        .tooltip("Close")
                         .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
                 ),
             );

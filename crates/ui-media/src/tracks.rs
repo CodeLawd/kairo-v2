@@ -23,7 +23,7 @@ use gpui_kit::{
     px,
 };
 use kairo_domain::media::{TrackItem, TracksLibrary, format_media_clock};
-use kairo_ui_kit::components::{ConfirmRequest, confirm};
+use kairo_ui_kit::components::{ConfirmRequest, confirm, section_heading};
 use kairo_ui_kit::tokens::{TextStep, radius, text};
 use kairo_ui_kit::{KairoIcon, KairoThemeExt};
 
@@ -571,6 +571,7 @@ impl TracksPanel {
                                 "Options for {}",
                                 item.name
                             )))
+                            .tooltip("Track options")
                             .disabled(busy)
                             .popover_trigger()
                             .dropdown_menu(move |menu, _, _| {
@@ -696,14 +697,10 @@ impl Render for TracksPanel {
                     .gap_1()
                     .px_0p5()
                     .child(
-                        div()
+                        section_heading("House audio", cx)
                             .flex_1()
                             .min_w_0()
-                            .truncate()
-                            .text_size(text::LABEL.size)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(k.text(TextStep::T500))
-                            .child("HOUSE AUDIO"),
+                            .truncate(),
                     )
                     .child(
                         Button::new(ids::RESCAN)

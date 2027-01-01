@@ -396,9 +396,11 @@ pub fn describe_card(
 ) -> Option<String> {
     let port = devices.ports.iter().find(|p| p.id == output.device_port_id);
     let mode = port.and_then(|p| p.modes.iter().find(|m| m.id == output.device_mode_id));
+    // A saved label is "card · port"; only the port tells two screens apart.
+    let saved = output.device_port_label.as_str();
     let name = port
         .map(|p| p.port_name.as_str())
-        .unwrap_or(output.device_port_label.as_str());
+        .unwrap_or_else(|| saved.split_once(" · ").map_or(saved, |(_, port)| port));
     (!name.is_empty()).then(|| match mode {
         Some(mode) if !mode.label.is_empty() => format!("{name} · {}", mode.label),
         _ => name.to_owned(),
@@ -426,6 +428,21 @@ pub fn row_detail(
         }
         OverlayOutputKind::Ndi => "NDI".into(),
         OverlayOutputKind::Syphon => "Syphon".into(),
+    }
+}
+
+/// `row_detail` for the tooltip: a video card's output with its card's name.
+pub fn row_full_detail(
+    output: &OverlayOutput,
+    displays: &[DisplayInfo],
+    devices: &kairo_domain::video_devices::VideoDeviceSnapshot,
+) -> String {
+    let detail = row_detail(output, displays, devices);
+    match output.device_port_label.split_once(" · ") {
+        Some((card, _)) if output.kind == OverlayOutputKind::Device => {
+            format!("{card} · {detail}")
+        }
+        _ => detail,
     }
 }
 
@@ -482,6 +499,25 @@ mod sidebar_tests {
         assert_eq!(subtitle(None, "NDI", "Ready", true), "NDI");
         assert_eq!(subtitle(None, "Syphon", "Syphon", false), "Syphon");
         assert_eq!(subtitle(None, "Screen", "", false), "Screen");
+    }
+
+    #[test]
+    fn an_unplugged_card_shows_its_port_and_keeps_the_full_name_for_the_tooltip() {
+        let mut o = make_overlay_output("a", OverlayOutputKind::Device);
+        let devices = kairo_domain::video_devices::VideoDeviceSnapshot {
+            ports: Vec::new(),
+            providers: Vec::new(),
+            outputs: Default::default(),
+        };
+        o.device_port_label = "DeckLink Duo 2 · DeckLink Duo (2)".into();
+        assert_eq!(row_detail(&o, &[], &devices), "DeckLink Duo (2)");
+        assert_eq!(
+            row_full_detail(&o, &[], &devices),
+            "DeckLink Duo 2 · DeckLink Duo (2)"
+        );
+        o.device_port_label = "Duo 2 (4)".into();
+        assert_eq!(row_detail(&o, &[], &devices), "Duo 2 (4)");
+        assert_eq!(row_full_detail(&o, &[], &devices), "Duo 2 (4)");
     }
 
     #[test]

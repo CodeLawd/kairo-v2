@@ -6,7 +6,7 @@
 use gpui_kit::component::FocusTrapElement;
 use kairo_ui_kit::ControlSize;
 use kairo_ui_kit::components::modal::OverlaySurface;
-use kairo_ui_kit::components::{ModalLayout, PrefGroup, modal_path};
+use kairo_ui_kit::components::{ModalLayout, PrefGroup, modal_path, section_heading};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
@@ -1724,10 +1724,7 @@ fn heading(label: &'static str, cx: &App) -> gpui_kit::Div {
         .h_7()
         .justify_between()
         .px_1()
-        .text_size(text::LABEL.size)
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(cx.kairo().text(TextStep::T400))
-        .child(label)
+        .child(section_heading(label, cx))
 }
 
 fn card(
@@ -1923,7 +1920,7 @@ impl AudiencePage {
             .border_t_1()
             .border_color(k.surface_line)
             .child(
-                heading("INTEGRATIONS", cx).when(has_slido && !self.adding_slido, |d| {
+                heading("Integrations", cx).when(has_slido && !self.adding_slido, |d| {
                     d.child(
                         Button::new("engage-add-slido")
                             .cursor_pointer()
@@ -1931,6 +1928,7 @@ impl AudiencePage {
                             .xsmall()
                             .icon(Icon::new(KairoIcon::Plus))
                             .accessibility_label("Connect Slido event")
+                            .tooltip("Connect Slido event")
                             .on_click(cx.listener(|t, _, _, cx| t.set_adding_slido(true, cx))),
                     )
                 }),
@@ -1975,7 +1973,6 @@ impl AudiencePage {
                             )
                             .child(
                                 div()
-                                    .truncate()
                                     .text_size(text::LABEL.size)
                                     .text_color(k.text(TextStep::T500))
                                     .child("Import questions from a Slido Q&A"),
@@ -2008,6 +2005,7 @@ impl AudiencePage {
                             .xsmall()
                             .icon(Icon::new(KairoIcon::X))
                             .accessibility_label("Remove sample questions")
+                            .tooltip("Remove sample questions")
                             .disabled(self.busy)
                             .on_click(cx.listener(|t, _, _, cx| {
                                 cx.stop_propagation();
@@ -2064,7 +2062,7 @@ impl AudiencePage {
         let has = active_card.is_some() || self.items.as_ref().is_some_and(|i| !i.is_empty());
         let mut active_card = active_card;
         let mut col = v_flex().gap_2().child(
-            heading("ENGAGEMENTS", cx).child(
+            heading("Engagements", cx).child(
                 h_flex()
                     .gap_0p5()
                     .child(
@@ -2199,7 +2197,7 @@ impl AudiencePage {
                 h_flex()
                     .group("engage-item")
                     .rounded(radius::md())
-                    .when(is_current && selected, |d| d.bg(k.row_selected()))
+                    .when(is_current && selected, |d| d.bg(k.row_fill(false)))
                     .when(!(is_current && selected), |d| {
                         d.hover(|s| s.bg(k.surface_menu_hover))
                     })
@@ -2284,6 +2282,7 @@ impl AudiencePage {
                                         .xsmall()
                                         .icon(Icon::new(KairoIcon::Trash2))
                                         .accessibility_label(format!("Delete {}", item.name))
+                                        .tooltip("Delete engagement")
                                         .on_click(cx.listener(move |t, _, _, cx| {
                                             t.ask_delete(Some(del_code.clone()), cx)
                                         })),
@@ -2613,6 +2612,7 @@ impl AudiencePage {
                             .xsmall()
                             .icon(Icon::new(KairoIcon::X))
                             .accessibility_label("Cancel")
+                            .tooltip("Cancel")
                             .on_click(cx.listener(|t, _, _, cx| t.set_adding_slido(false, cx))),
                     ),
             )
@@ -2786,6 +2786,7 @@ impl AudiencePage {
                             .child(
                                 h_flex()
                                     .mt_0p5()
+                                    .items_start()
                                     .gap_1p5()
                                     .text_size(text::LABEL.size)
                                     .text_color(if state == AudienceSourceState::Error {
@@ -2803,7 +2804,7 @@ impl AudiencePage {
                                     .when(state == AudienceSourceState::Connecting, |d| {
                                         d.child(Icon::new(KairoIcon::Loader2).size_2p5())
                                     })
-                                    .child(div().min_w_0().truncate().child(detail)),
+                                    .child(div().flex_1().min_w_0().child(detail)),
                             ),
                     ),
             )
@@ -2819,6 +2820,7 @@ impl AudiencePage {
                             .icon(Icon::new(KairoIcon::Settings))
                             .toggled(open)
                             .accessibility_label("Slido settings")
+                            .tooltip("Slido settings")
                             .on_click(
                                 cx.listener(move |t, _, _, cx| t.toggle_slido_settings(&i4, cx)),
                             ),
@@ -3751,6 +3753,7 @@ impl AudiencePage {
                                 .small()
                                 .icon(Icon::new(KairoIcon::X))
                                 .accessibility_label("Close")
+                                .tooltip("Close (Esc)")
                                 .disabled(locked)
                                 .on_click(cx.listener(|t, _, _, cx| t.close_dialog(cx))),
                         ),
@@ -3945,6 +3948,7 @@ impl AudiencePage {
                             .small()
                             .icon(Icon::new(KairoIcon::Trash2))
                             .accessibility_label(format!("Remove answer {}", i + 1))
+                            .tooltip("Remove answer")
                             .disabled(count <= 2)
                             .on_click(cx.listener(move |t, _, _, cx| t.remove_poll_option(i, cx))),
                     )
@@ -4571,6 +4575,7 @@ impl AudiencePage {
                                     .small()
                                     .icon(Icon::new(KairoIcon::MoreVertical))
                                     .accessibility_label(format!("Actions for {who}"))
+                                    .tooltip("More actions")
                                     .disabled(busy)
                                     .on_click(
                                         cx.listener(move |t, _, _, cx| t.toggle_menu(&id1, cx)),
@@ -4771,6 +4776,7 @@ impl AudiencePage {
                             .small()
                             .icon(Icon::new(KairoIcon::X))
                             .accessibility_label("Close")
+                            .tooltip("Close (Esc)")
                             .disabled(locked)
                             .on_click(cx.listener(|t, _, _, cx| t.close_dialog(cx))),
                     ),
@@ -4985,6 +4991,7 @@ fn empty_state(
         )
         .child(
             div()
+                .w_full()
                 .max_w_80()
                 .text_size(text::XS.size)
                 .text_color(k.text(TextStep::T500))

@@ -308,7 +308,7 @@ impl Focusable for QueueSearch {
 }
 
 impl Render for QueueSearch {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let k = *cx.kairo();
         let query = self.query(cx);
         let completion = get_book_completion(&query);
@@ -316,7 +316,7 @@ impl Render for QueueSearch {
         let live = self.open && should_live_suggest_scripture_query(&query);
         let field = h_flex().relative().child(
             Input::new(&self.input)
-                .kairo_size()
+                .compact_size()
                 .small()
                 .prefix(
                     Icon::new(KairoIcon::Search)
@@ -393,7 +393,7 @@ impl Render for QueueSearch {
                 .absolute()
                 .left_0()
                 .right_0()
-                .top(px(44.))
+                .top(px(36.))
                 .popup_surface(cx)
                 .overflow_hidden()
                 .occlude()
@@ -482,8 +482,17 @@ impl Render for QueueSearch {
                     "No verse matched that phrase. Try another wording, or a reference like Psalm 23:1."
                 }));
             }
+            // Up, Down and Enter reach the matches from the search field.
+            let focused = self.input.focus_handle(cx).is_focused(window);
             for (index, result) in self.suggestions.iter().enumerate() {
                 let selected = index == self.active;
+                let ink = |color| {
+                    if selected && focused {
+                        k.row_text(true)
+                    } else {
+                        color
+                    }
+                };
                 let pick = result.clone();
                 list = list.child(
                     h_flex()
@@ -495,7 +504,7 @@ impl Render for QueueSearch {
                         .px_2p5()
                         .py_1p5()
                         .cursor_pointer()
-                        .when(selected, |s| s.bg(k.row_selected()))
+                        .when(selected, |s| s.bg(k.row_fill(focused)))
                         .when(!selected, |s| s.hover(|s| s.bg(k.surface_tertiary)))
                         .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                             if *hovered && this.active != index {
@@ -512,13 +521,13 @@ impl Render for QueueSearch {
                                 .flex_shrink_0()
                                 .text_size(text::MICRO.size)
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(k.accent(Step::S300))
+                                .text_color(ink(k.accent(Step::S300)))
                                 .child(result.reference.clone())
                                 .child(
                                     div()
                                         .mt_0p5()
                                         .font_weight(FontWeight::NORMAL)
-                                        .text_color(k.text(TextStep::T600))
+                                        .text_color(ink(k.text(TextStep::T600)))
                                         .child(result.translation.clone()),
                                 ),
                         )
@@ -526,7 +535,7 @@ impl Render for QueueSearch {
                             div()
                                 .line_clamp(2)
                                 .text_size(text::MICRO.size)
-                                .text_color(k.text(TextStep::T400))
+                                .text_color(ink(k.text(TextStep::T400)))
                                 .child(
                                     result
                                         .verses
@@ -783,9 +792,9 @@ impl QueuePanel {
                         .px_2()
                         .py_6()
                         .text_center()
-                        .text_size(text::MICRO.size)
-                        .text_color(k.text(TextStep::T600))
-                        .child("Add verses here with + on a detected verse, or search above. Click a row to put it on screen."),
+                        .text_size(text::SM.size)
+                        .text_color(k.text(TextStep::T400))
+                        .child("Search above, or press + on a detected verse."),
                 )
                 .into_any_element();
         }

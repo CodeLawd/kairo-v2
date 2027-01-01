@@ -743,6 +743,7 @@ impl Inspector {
                                 } else {
                                     "Play preview"
                                 })
+                                .tooltip(if playing { "Pause" } else { "Play" })
                                 .disabled(!valid && !playing)
                                 .on_click(move |_, _, cx| {
                                     play.update(cx, |i, cx| i.toggle_play(cx))

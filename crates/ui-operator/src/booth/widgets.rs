@@ -6,22 +6,14 @@ use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants};
 use gpui_kit::component::{Icon, Sizable, h_flex, v_flex};
 use gpui_kit::{
-    AnyElement, App, Div, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    SharedString, Styled, Window, anchored, deferred, div, point, prelude::FluentBuilder, px,
+    AnyElement, App, Div, ElementId, InteractiveElement, IntoElement, ParentElement, SharedString,
+    Styled, Window, anchored, deferred, div, point, prelude::FluentBuilder, px,
 };
 use kairo_ui_kit::ControlSize;
 use kairo_ui_kit::tokens::{TextStep, radius, text};
 use kairo_ui_kit::{KairoIcon, KairoThemeExt};
 
-/// The one heading over a group of rows or controls.
-pub fn eyebrow(label: impl Into<SharedString>, cx: &App) -> Div {
-    let k = cx.kairo();
-    div()
-        .text_size(text::LABEL.size)
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(k.text(TextStep::T400))
-        .child(label.into().to_uppercase())
-}
+pub use kairo_ui_kit::components::section_heading as eyebrow;
 
 /// A square ghost button with an icon and a spoken label.
 pub fn icon_button(

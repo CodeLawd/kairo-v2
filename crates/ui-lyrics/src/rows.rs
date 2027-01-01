@@ -106,7 +106,13 @@ pub fn default_sort(songs: &[LyricsSong], libraries: &LibraryState, library: &st
 /// `applySort`. Stable, as `Array.prototype.sort` is.
 pub fn sort_songs(songs: &mut [&LyricsSong], sort: Sort) {
     match sort {
-        Sort::Title => songs.sort_by(|a, b| locale_compare(&a.title, &b.title)),
+        // "'Tis So Sweet" belongs under T, not before A.
+        Sort::Title => {
+            fn words(s: &LyricsSong) -> &str {
+                s.title.trim_start_matches(|c: char| !c.is_alphanumeric())
+            }
+            songs.sort_by(|a, b| locale_compare(words(a), words(b)))
+        }
         Sort::Artist => songs.sort_by(|a, b| locale_compare(&a.artist, &b.artist)),
         Sort::Recent => songs.sort_by(|a, b| b.updated_at.total_cmp(&a.updated_at)),
         Sort::Added => songs.sort_by(|a, b| b.created_at.total_cmp(&a.created_at)),
@@ -594,6 +600,22 @@ mod tests {
             ..scope(&libraries)
         };
         assert_eq!(filtered_songs(&songs, list), vec![2, 0]);
+    }
+
+    #[test]
+    fn titles_sort_by_their_first_letter_not_their_punctuation() {
+        let songs = vec![
+            song("t", "’Tis So Sweet", "", 1.0),
+            song("z", "Zion", "", 1.0),
+            song("g", "\"Glory\"", "", 1.0),
+            song("a", "Amazing Grace", "", 1.0),
+            song("n", "(10,000) Reasons", "", 1.0),
+        ];
+        let libraries = LibraryState::default();
+        assert_eq!(
+            filtered_songs(&songs, scope(&libraries)),
+            vec![4, 3, 2, 0, 1]
+        );
     }
 
     #[test]

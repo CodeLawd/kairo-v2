@@ -28,7 +28,7 @@ use kairo_domain::overlay_elements::{MAX_OVERLAY_ELEMENTS, overlay_element_label
 use kairo_domain::overlay_outputs::{content_kind_label, is_rendered_kind};
 use kairo_domain::theme_library::{built_in_themes_for_kind, output_uses_theme, themes_for_kind};
 use kairo_scene::color::css_with_opacity;
-use kairo_ui_kit::components::{SegmentOption, SegmentedControl};
+use kairo_ui_kit::components::{SegmentOption, SegmentedControl, section_heading};
 use kairo_ui_kit::tokens::{Step, TextStep, radius, text};
 use kairo_ui_kit::{KairoIcon, KairoThemeExt};
 
@@ -369,7 +369,7 @@ impl Render for ThemeEditor {
                             .w_full()
                             .min_h_0()
                             .items_stretch()
-                            .child(self.render_library(cx))
+                            .child(self.render_library(window, cx))
                             .child(kairo_ui_kit::components::page_sidebar::handle(
                                 "theme-sidebar-resize",
                                 None,
@@ -386,7 +386,7 @@ impl Render for ThemeEditor {
 // ─── The library ───────────────────────────────────────────────────────────
 
 impl ThemeEditor {
-    fn render_library(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_library(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let k = *cx.kairo();
         let editor = cx.entity();
         let kind = self.kind;
@@ -481,7 +481,7 @@ impl ThemeEditor {
                     .border_t_1()
                     .border_color(k.surface_line)
                     .child(heading("Layers", None, cx))
-                    .child(self.render_layers(cx))
+                    .child(self.render_layers(window, cx))
             }))
             .into_any_element()
     }
@@ -565,7 +565,7 @@ impl ThemeEditor {
             .relative()
             .rounded(radius::md())
             .p_1p5()
-            .when(selected, |d| d.bg(k.row_selected()))
+            .when(selected, |d| d.bg(k.row_fill(false)))
             .when(!selected, |d| d.hover(|s| s.bg(k.surface_tertiary)))
             .cursor_pointer()
             .on_click(select)
@@ -634,6 +634,7 @@ impl ThemeEditor {
                             .xsmall()
                             .icon(Icon::new(KairoIcon::MoreHorizontal))
                             .accessibility_label(format!("{name} actions"))
+                            .tooltip("Theme actions")
                             .popover_trigger()
                             .dropdown_menu(move |m, _, _| actions(m, is_default)),
                     ),
@@ -661,7 +662,8 @@ pub(crate) fn slide_picture(
         .w(px(width))
         .h(px(height))
         .overflow_hidden()
-        .bg(k.surface_stage);
+        // A slide with no background is dark in both app themes.
+        .bg(k.checker_dark);
     slide = match bg.kind {
         OverlayBackgroundType::Color => match css(&bg.color, bg.opacity) {
             Some(c) => slide.bg(c),
@@ -795,8 +797,10 @@ pub(crate) fn slide_picture(
 }
 
 impl ThemeEditor {
-    fn render_layers(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_layers(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let k = *cx.kairo();
+        // The canvas handles the arrow and Delete keys for the chosen layer.
+        let keys = self.focus.contains_focused(window, cx);
         let editor = cx.entity();
         let theme = &self.draft;
         let kind = self.kind;
@@ -817,7 +821,7 @@ impl ThemeEditor {
                 .text_size(text::XS.size)
                 .cursor_pointer()
                 .when(selected, |d| {
-                    d.bg(k.row_selected()).text_color(k.text_primary)
+                    d.bg(k.row_fill(keys)).text_color(k.row_text(keys))
                 })
                 .when(!selected, |d| {
                     d.text_color(k.text(TextStep::T300))
@@ -836,14 +840,18 @@ impl ThemeEditor {
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .when(hidden, |d| d.opacity(0.5))
+                        .when(hidden && !(selected && keys), |d| d.opacity(0.5))
                         .child(label),
                 )
                 .children(hidden.then(|| {
                     div()
                         .flex_none()
                         .text_size(text::LABEL.size)
-                        .text_color(k.text(TextStep::T500))
+                        .text_color(if selected && keys {
+                            k.row_text(true)
+                        } else {
+                            k.text(TextStep::T500)
+                        })
                         .child("Hidden")
                 }))
                 .into_any_element()
@@ -870,7 +878,13 @@ impl ThemeEditor {
                             },
                         },
                     };
-                    match self.thumb(&tile, k.text(TextStep::T500)) {
+                    let on_accent = keys && self.selected_layer.as_deref() == Some(el.id.as_str());
+                    let color = if on_accent {
+                        k.row_text(true)
+                    } else {
+                        k.text(TextStep::T500)
+                    };
+                    match self.thumb(&tile, color) {
                         Some(image) => img(image).size_4().into_any_element(),
                         None => div().size_4().into_any_element(),
                     }
@@ -932,20 +946,13 @@ fn heading(
     action: Option<AnyElement>,
     cx: &mut Context<ThemeEditor>,
 ) -> AnyElement {
-    let k = *cx.kairo();
     h_flex()
         .flex_none()
         .h_8()
         .justify_between()
         .pl_3()
         .pr_1p5()
-        .child(
-            div()
-                .text_size(text::LABEL.size)
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(k.text(TextStep::T500))
-                .child(title.to_uppercase()),
-        )
+        .child(section_heading(title, cx))
         .children(action)
         .into_any_element()
 }
@@ -1751,6 +1758,7 @@ impl ThemeEditor {
                 h_flex()
                     .id(ids::READOUT)
                     .test_support()
+                    .flex_none()
                     .gap_3()
                     .text_size(text::LABEL.size)
                     .text_color(k.text(TextStep::T400))
@@ -1765,27 +1773,35 @@ impl ThemeEditor {
             .id(ids::STATUS)
             .test_support()
             .flex_none()
-            .h(px(36.))
-            .gap_1p5()
+            .min_h(px(36.))
+            .gap_3()
             .px_3()
+            .py_1()
             .bg(k.surface_secondary)
             .border_t_1()
             .border_color(k.surface_line)
             .child(
-                div()
-                    .mr_1()
-                    .text_size(text::LABEL.size)
-                    .text_color(k.text(TextStep::T400))
-                    .child("Used on"),
+                // Many screens wrap, so the readout always keeps its room.
+                h_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .flex_wrap()
+                    .gap_1p5()
+                    .child(
+                        div()
+                            .mr_1()
+                            .text_size(text::LABEL.size)
+                            .text_color(k.text(TextStep::T400))
+                            .child("Used on"),
+                    )
+                    .children(screens.is_empty().then(|| {
+                        div()
+                            .text_size(text::LABEL.size)
+                            .text_color(k.text(TextStep::T500))
+                            .child("no screens yet — add one in Screens")
+                    }))
+                    .children(chips),
             )
-            .children(screens.is_empty().then(|| {
-                div()
-                    .text_size(text::LABEL.size)
-                    .text_color(k.text(TextStep::T500))
-                    .child("no screens yet — add one in Screens")
-            }))
-            .children(chips)
-            .child(div().flex_1())
             .children(readout)
             .into_any_element()
     }

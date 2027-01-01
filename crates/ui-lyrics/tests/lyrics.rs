@@ -2182,22 +2182,60 @@ fn backspace_goes_back_to_the_slide_before(cx: &mut TestAppContext) {
     assert_eq!(back(cx), Some(Back::Clear));
 }
 
+/// What the hotkey switch says, or `None` without one.
+fn hotkey_switch(cx: &mut TestAppContext, opened: &Opened) -> Option<String> {
+    cx.update_window(opened.handle, |_, window, _| {
+        let switch = window.try_find(song_ids::HOTKEYS)?;
+        switch.label().map(str::to_owned)
+    })
+    .unwrap()
+}
+
 #[gpui_kit::test]
 fn hotkeys_show_as_on_only_while_a_letter_would_fire(cx: &mut TestAppContext) {
+    const WAITING: Option<&str> = Some("Hotkeys on, waiting for a click on the slides");
     let opened = open_song(cx, grid_core(), "x");
-    assert!(!exists(cx, &opened, song_ids::HOTKEYS_ON), "no focus yet");
+    assert_eq!(hotkey_switch(cx, &opened).as_deref(), WAITING, "no focus");
     focus_song(cx, &opened);
     draw(cx, &opened);
     draw(cx, &opened);
-    assert!(exists(cx, &opened, song_ids::HOTKEYS_ON));
+    assert_eq!(hotkey_switch(cx, &opened).as_deref(), Some("Hotkeys on"));
     click(cx, &opened, song_ids::SEARCH);
     draw(cx, &opened);
-    assert!(!exists(cx, &opened, song_ids::HOTKEYS_ON), "typing");
+    assert_eq!(hotkey_switch(cx, &opened).as_deref(), WAITING, "typing");
     press(cx, &opened, "escape");
     draw(cx, &opened);
-    assert!(exists(cx, &opened, song_ids::HOTKEYS_ON));
+    assert_eq!(hotkey_switch(cx, &opened).as_deref(), Some("Hotkeys on"));
     act(cx, &opened, |m, cx| m.set_hotkeys(false, cx));
-    assert!(!exists(cx, &opened, song_ids::HOTKEYS_ON), "no hotkeys");
+    assert_eq!(hotkey_switch(cx, &opened), None, "no hotkeys");
+}
+
+#[gpui_kit::test]
+fn turned_off_hotkeys_send_nothing_until_turned_on_again(cx: &mut TestAppContext) {
+    let core = grid_core();
+    let opened = open_song(cx, core.clone(), "x");
+    focus_song(cx, &opened);
+    draw(cx, &opened);
+    click(cx, &opened, song_ids::HOTKEYS);
+    assert_eq!(hotkey_switch(cx, &opened).as_deref(), Some("Hotkeys off"));
+    press(cx, &opened, "c");
+    assert!(pushes(&core).is_empty(), "the letter does nothing");
+    press(cx, &opened, "right");
+    assert_eq!(pushes(&core), [("x".into(), 0)], "arrows still step");
+
+    // The choice comes back on the next start.
+    let last = read(cx, &opened, |m| m.last_view());
+    act(cx, &opened, |m, cx| m.toggle_hotkeys(cx));
+    act(cx, &opened, |m, cx| m.restore_view(last, cx));
+    assert_eq!(hotkey_switch(cx, &opened).as_deref(), Some("Hotkeys off"));
+
+    // Turned on from the search, the letters go to the song at once.
+    click(cx, &opened, song_ids::SEARCH);
+    click(cx, &opened, song_ids::HOTKEYS);
+    draw(cx, &opened);
+    assert_eq!(hotkey_switch(cx, &opened).as_deref(), Some("Hotkeys on"));
+    press(cx, &opened, "c");
+    assert_eq!(pushes(&core).last(), Some(&("x".to_string(), 2)));
 }
 
 #[gpui_kit::test]

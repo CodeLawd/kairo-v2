@@ -14,6 +14,7 @@ use gpui_kit::{
     prelude::FluentBuilder, px,
 };
 use kairo_domain::status::AudioLevel;
+use kairo_ui_kit::components::section_heading;
 use kairo_ui_kit::tokens::{Hue, Step, TextStep, radius, text};
 use kairo_ui_kit::{KairoIcon, KairoThemeExt};
 use serde_json::Value;
@@ -455,7 +456,7 @@ impl Render for AudioRail {
                         .py_1p5()
                         .rounded(radius::md())
                         .cursor_pointer()
-                        .when(chosen, |this| this.bg(k.row_selected()))
+                        .when(chosen, |this| this.bg(k.row_fill(false)))
                         .when(!chosen, |this| this.hover(|s| s.bg(k.ink(0.06))))
                         .on_click(cx.listener(move |this, _, _, cx| this.pick(id.clone(), cx)))
                         .child(
@@ -506,16 +507,7 @@ impl Render for AudioRail {
             .w_72()
             .child(header)
             .child(current)
-            .child(
-                div()
-                    .px_4()
-                    .pt_3p5()
-                    .pb_1()
-                    .text_size(text::LABEL.size)
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(k.text(TextStep::T500))
-                    .child("Inputs"),
-            )
+            .child(section_heading("Inputs", cx).px_4().pt_3p5().pb_1())
             .child(
                 div()
                     .id("audio-rail-list")

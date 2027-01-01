@@ -15,7 +15,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, Textar
 use gpui_kit::component::menu::{ContextMenuExt, DropdownMenu, PopupMenu, PopupMenuItem};
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::slider::{SliderEvent, SliderState};
-use gpui_kit::component::{Disableable, Icon, Sizable, h_flex, v_flex};
+use gpui_kit::component::{Disableable, Icon, Selectable, Sizable, h_flex, v_flex};
 use std::cell::{Cell, RefCell};
 use std::time::{Duration, Instant};
 
@@ -46,8 +46,8 @@ pub mod ids {
     pub const NO_MATCH: &str = "lyrics-slide-no-match";
     pub const HINT: &str = "lyrics-slide-hint";
     pub const DONE: &str = "lyrics-select-done";
-    /// Shown while a letter would put its section live.
-    pub const HOTKEYS_ON: &str = "lyrics-hotkeys-on";
+    /// Turns the section hotkeys on and off.
+    pub const HOTKEYS: &str = "lyrics-hotkeys";
     pub const BACK: &str = "lyrics-back-to-previous";
     pub const TRANSITION: &str = "lyrics-transition";
     pub const TRANSITION_ALL: &str = "lyrics-transition-all";
@@ -435,6 +435,7 @@ impl LyricsWorkspace {
         let pushing = !passive && m.pushing() == Some(index);
         let painting = !passive && m.paint().is_some();
         let busy = m.busy();
+        let hotkeys_on = m.hotkeys_on();
         let fill = section_color(rows::section_kind(card.kind));
         let slide_h = width * 9. / 16.;
         let bar_h = (18. * scale).round();
@@ -697,6 +698,7 @@ impl LyricsWorkspace {
                     .text_color(k.neutral(Step::S950))
                     .text_size(px(11.))
                     .font_weight(FontWeight::BOLD)
+                    .when(!hotkeys_on, |d| d.opacity(0.4))
                     .child(key)
             }))
             .when(picked, |d| {
@@ -801,6 +803,7 @@ impl LyricsWorkspace {
                                 .xsmall()
                                 .icon(Icon::new(KairoIcon::X))
                                 .accessibility_label("Close and save")
+                                .tooltip("Close and save (⌘↵)")
                                 .on_click(move |_, _, cx| {
                                     let text = quick.read(cx).value().to_string();
                                     model.update(cx, |m, cx| m.save_quick_edit(text, cx))
@@ -1029,6 +1032,7 @@ impl LyricsWorkspace {
             .xsmall()
             .icon(Icon::new(KairoIcon::MoreHorizontal))
             .accessibility_label("Song actions")
+            .tooltip("Song actions")
             .popover_trigger()
             .dropdown_menu(move |menu, window, cx| {
                 let (sel, auto, clear, paint, export) = (
@@ -1204,29 +1208,41 @@ impl LyricsWorkspace {
                 .label("Done")
                 .on_click(move |_, _, cx| model.update(cx, |m, cx| m.clear_slide_picks(cx)))
         });
-        let hotkeys_on = (song.sections.iter().any(|s| s.hotkey.is_some())
-            && self.takes_keys(window, cx))
-        .then(|| {
-            h_flex()
-                .id(ids::HOTKEYS_ON)
-                .test_support()
-                .role(Role::Status)
-                .aria_label("Hotkeys on: a section's letter puts it live")
-                .tooltip(|window, cx| {
-                    gpui_kit::component::tooltip::Tooltip::new(
-                        "Press a section's letter to put it live",
-                    )
-                    .build(window, cx)
-                })
-                .gap_1()
-                .px_1p5()
-                .py_0p5()
-                .rounded(radius::sm())
-                .bg(k.ink(0.06))
-                .text_size(text::LABEL.size)
-                .text_color(k.text(TextStep::T300))
-                .child(Icon::new(KairoIcon::Keyboard).size_3p5())
-                .child("Hotkeys on")
+        let hotkeys = song.sections.iter().any(|s| s.hotkey.is_some()).then(|| {
+            let on = m.hotkeys_on();
+            let live = on && self.takes_keys(window, cx);
+            let (label, tip) = if live {
+                (
+                    "Hotkeys on",
+                    "A section's letter puts it live. Press to turn off",
+                )
+            } else if on {
+                (
+                    "Hotkeys on, waiting for a click on the slides",
+                    "Click the slides to use section letters. Press to turn off",
+                )
+            } else {
+                ("Hotkeys off", "Press to let a section's letter put it live")
+            };
+            Button::new(ids::HOTKEYS)
+                .cursor_pointer()
+                .ghost()
+                .small()
+                .icon(Icon::new(KairoIcon::Keyboard))
+                .label(if on { "Hotkeys on" } else { "Hotkeys off" })
+                .accessibility_label(label)
+                .tooltip(tip)
+                .toggled(on)
+                .selected(live)
+                .when(live, |b| b.bg(k.row_fill(false)))
+                .when(!live, |b| b.text_color(k.text(TextStep::T500)))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.model.update(cx, |m, cx| m.toggle_hotkeys(cx));
+                    // Turned on from the search: give the letters to the song.
+                    if this.model.read(cx).hotkeys_on() {
+                        this.song_focus.focus(window, cx);
+                    }
+                }))
         });
         let back = {
             let model = self.model.clone();
@@ -1367,13 +1383,13 @@ impl LyricsWorkspace {
                             .flex_wrap()
                             .justify_end()
                             .gap_2()
-                            .children(hotkeys_on)
+                            .children(hotkeys)
                             .children(done)
                             .child(back)
                             .child(
                                 div().id(ids::SEARCH).test_support().w_48().child(
                                     Input::new(&self.song.search)
-                                        .kairo_size()
+                                        .compact_size()
                                         .small()
                                         .cleanable(true)
                                         .prefix(Icon::new(KairoIcon::Search).size_3())

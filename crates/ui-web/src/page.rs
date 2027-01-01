@@ -13,6 +13,7 @@
 //! scroll position or pointer here is the same place on every screen.
 
 use kairo_ui_kit::ControlSize;
+use kairo_ui_kit::components::section_heading;
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -846,7 +847,7 @@ impl WebPage {
                         )
                         .child(
                             div()
-                                .truncate()
+                                .when(current.is_some(), |d| d.truncate())
                                 .text_size(text::LABEL.size)
                                 .text_color(k.text(TextStep::T400))
                                 .child(
@@ -870,7 +871,7 @@ impl WebPage {
                 h_flex()
                     .group("web-bookmark")
                     .rounded(radius::md())
-                    .when(selected, |d| d.bg(k.row_selected()))
+                    .when(selected, |d| d.bg(k.row_fill(false)))
                     .when(!selected, |d| d.hover(|s| s.bg(k.surface_menu_hover)))
                     .child(
                         h_flex()
@@ -927,6 +928,7 @@ impl WebPage {
                                     .xsmall()
                                     .icon(Icon::new(KairoIcon::X))
                                     .accessibility_label(format!("Remove {}", b.name))
+                                    .tooltip("Remove bookmark")
                                     .on_click(move |_, _, cx| {
                                         let id = id.clone();
                                         remove.update(cx, |t, cx| t.remove_bookmark(&id, cx))
@@ -948,15 +950,11 @@ impl WebPage {
             .border_color(k.surface_line)
             .child(div().flex_none().px_3().pt_3().child(top))
             .child(
-                div()
+                section_heading("Bookmarks", cx)
                     .flex_none()
                     .px_4()
                     .pt_4()
-                    .pb_1p5()
-                    .text_size(text::LABEL.size)
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(k.text(TextStep::T500))
-                    .child("BOOKMARKS"),
+                    .pb_1p5(),
             )
             .child(
                 v_flex()
@@ -1086,6 +1084,8 @@ impl WebPage {
                 .items_center()
                 .justify_center()
                 .gap_2()
+                .px_6()
+                .text_center()
                 .text_color(k.text(TextStep::T600))
                 .child(Icon::new(KairoIcon::Globe).size_8())
                 .child(
@@ -1205,8 +1205,10 @@ impl WebPage {
         );
         h_flex()
             .flex_none()
+            .flex_wrap()
             .justify_between()
-            .gap_3()
+            .gap_x_3()
+            .gap_y_2()
             .px_4()
             .pb_3()
             .child(
@@ -1221,7 +1223,8 @@ impl WebPage {
             )
             .child(
                 h_flex()
-                    .flex_none()
+                    .min_w_0()
+                    .flex_wrap()
                     .gap_2()
                     .text_size(text::XS.size)
                     .text_color(k.text(TextStep::T400))

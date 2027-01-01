@@ -23,6 +23,7 @@ use gpui_kit::{
 use kairo_domain::scripture::ScriptureVerse;
 use kairo_domain::scripture::query::{VERSE_LABEL_KEY, verse_reference, verse_reference_line};
 use kairo_ui_kit::components::modal::{MovableDialog, MovableDialogEvent};
+use kairo_ui_kit::components::section_heading;
 use kairo_ui_kit::tokens::{TextStep, radius, text};
 use kairo_ui_kit::{KairoIcon, KairoThemeExt};
 
@@ -575,7 +576,7 @@ impl VerseEditor {
                     .rounded(radius::lg())
                     .cursor_pointer()
                     .when(selected, |d| {
-                        d.bg(k.row_selected()).text_color(k.text_primary)
+                        d.bg(k.row_fill(false)).text_color(k.row_text(false))
                     })
                     .when(!selected, |d| d.hover(|s| s.bg(k.surface_tertiary)))
                     .on_click(cx.listener(move |this, _, window, cx| this.select(i, window, cx)))
@@ -625,14 +626,10 @@ impl VerseEditor {
             .border_r_1()
             .border_color(k.surface_line)
             .child(
-                div()
+                section_heading(format!("Slides · {}", self.parts.len()), cx)
                     .px_4()
                     .pt_4()
-                    .pb_2()
-                    .text_size(text::LABEL.size)
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(k.text(TextStep::T400))
-                    .child(format!("SLIDES · {}", self.parts.len())),
+                    .pb_2(),
             )
             .child(
                 v_flex()

@@ -15,6 +15,7 @@ use kairo_ui_kit::ControlSize;
 use kairo_ui_kit::components::PopoverTriggerExt;
 use kairo_ui_kit::components::{
     ModalLayout, MovableDialog, MovableDialogEvent, TrafficLights, confirm, messages, modal_path,
+    section_heading,
 };
 use kairo_ui_kit::tokens::{Appearance, TextStep, radius, text};
 use kairo_ui_kit::{KairoIcon, KairoThemeExt};
@@ -605,7 +606,7 @@ impl ScreensWindow {
         }
         self.edit(Edit::Bind { key, display }, window, cx);
     }
-    fn sidebar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn sidebar(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let k = *cx.kairo();
         let entity = cx.entity();
         let snapshot = self.snapshot.clone();
@@ -685,6 +686,7 @@ impl ScreensWindow {
                         .ghost()
                         .icon(KairoIcon::Plus)
                         .accessibility_label("Add stage display")
+                        .tooltip("Add stage display")
                         .on_click(move |_, w, cx| e.update(cx, |t, cx| t.add_stage(w, cx)))
                         .into_any_element()
                 } else {
@@ -694,6 +696,7 @@ impl ScreensWindow {
                         .ghost()
                         .icon(KairoIcon::Plus)
                         .accessibility_label("Add to Audience")
+                        .tooltip("Add to Audience")
                         .popover_trigger()
                         .dropdown_menu(move |mut menu, _, _| {
                             for kind in &additions {
@@ -713,21 +716,23 @@ impl ScreensWindow {
                 };
                 // Rows as `SidebarRow`: name, then the display, card or kind,
                 // and the status as a dot (its text in the tooltip).
-                let rows: Vec<(String, String, String, String, bool)> = if stage {
+                let rows: Vec<(String, String, String, String, String, bool)> = if stage {
                     settings
                         .presentation
                         .stage_displays
                         .iter()
                         .map(|s| {
+                            let detail = model::describe_binding(
+                                s.display_id,
+                                &s.display_label,
+                                &s.display_size,
+                                &snapshot.displays,
+                            );
                             (
                                 format!("stage:{}", s.id),
                                 s.name.clone(),
-                                model::describe_binding(
-                                    s.display_id,
-                                    &s.display_label,
-                                    &s.display_size,
-                                    &snapshot.displays,
-                                ),
+                                detail.clone(),
+                                detail,
                                 if s.enabled {
                                     self.stage_status(&s.id)
                                 } else {
@@ -745,6 +750,7 @@ impl ScreensWindow {
                                 o.id.clone(),
                                 o.name.clone(),
                                 model::row_detail(o, &snapshot.displays, &snapshot.devices),
+                                model::row_full_detail(o, &snapshot.displays, &snapshot.devices),
                                 self.output_status(o),
                                 o.enabled,
                             )
@@ -760,12 +766,9 @@ impl ScreensWindow {
                     .pt_2()
                     .pb_1()
                     .child(
-                        div()
+                        section_heading(if stage { "Stage" } else { "Audience" }, cx)
                             .flex_1()
-                            .min_w_0()
-                            .text_size(text::LABEL.size)
-                            .text_color(k.text(TextStep::T500))
-                            .child(if stage { "Stage" } else { "Audience" }),
+                            .min_w_0(),
                     )
                     .when(!rows.is_empty(), |el| el.child(toggle))
                     .child(add);
@@ -809,7 +812,8 @@ impl ScreensWindow {
                             ),
                     );
                 }
-                for (key, name, detail, status, on) in rows {
+                for (key, name, detail, full, status, on) in rows {
+                    let tip = SharedString::from(format!("{name}: {full}"));
                     let e = entity.clone();
                     let target = key.clone();
                     let selected = self.selected.as_ref() == Some(&key);
@@ -835,20 +839,20 @@ impl ScreensWindow {
                         .px(px(10.))
                         .py(px(6.))
                         .cursor_pointer()
-                        .bg(kairo_ui_kit::motion::selection(
-                            format!("screens-selection-{key}"),
-                            selected,
-                            window,
-                            cx,
-                        ))
+                        .when(selected, |el| el.bg(k.row_fill(false)))
                         .when(!selected, |el| el.hover(move |s| s.bg(hover)))
                         .on_click(move |_, w, cx| {
                             e.update(cx, |t, cx| t.select(target.clone(), w, cx))
                         })
                         .child(
                             v_flex()
+                                .id(SharedString::from(format!("screens-text-{key}")))
                                 .flex_1()
                                 .min_w_0()
+                                .tooltip(move |w, cx| {
+                                    gpui_kit::component::tooltip::Tooltip::new(tip.clone())
+                                        .build(w, cx)
+                                })
                                 .child(
                                     div()
                                         .truncate()
@@ -864,7 +868,8 @@ impl ScreensWindow {
                                 )
                                 .child(
                                     div()
-                                        .truncate()
+                                        .line_clamp(2)
+                                        .text_ellipsis()
                                         .text_size(px(11.))
                                         .text_color(if selected {
                                             k.text(TextStep::T300)
@@ -936,7 +941,7 @@ impl ScreensWindow {
                         .text_size(text::XS.size)
                         .text_color(k.text_primary)
                         .cursor_pointer()
-                        .when(current, |el| el.bg(k.row_current()))
+                        .when(current, |el| el.bg(k.row_fill(false)))
                         .when(!current, |el| el.hover(move |s| s.bg(k.ink(0.05))))
                         .child(Icon::new(icon).size(px(15.)))
                         .child(label)
@@ -1297,7 +1302,7 @@ impl Render for ScreensWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let _ = &self.events;
         let k = *cx.kairo();
-        let sidebar = self.sidebar(window, cx);
+        let sidebar = self.sidebar(cx);
         let content = self.content(window, cx);
         let grip = div()
             .id("screens-resize")

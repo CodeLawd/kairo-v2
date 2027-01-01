@@ -40,7 +40,9 @@ use super::queue::QueuePanel;
 use super::text::{
     format_time_of_day, format_timer_padded, hex_or, parse_duration, read_time_of_day, time_of_day,
 };
-use super::widgets::{PressedExt, hint, icon_button, primary_button, secondary_button, section};
+use super::widgets::{
+    PressedExt, eyebrow, hint, icon_button, primary_button, secondary_button, section,
+};
 use super::{Booth, BoothCall, BoothEvent, OnScreensLayer, ToolTab, now_ms};
 
 /// `MAX_SAVED_MESSAGE_LENGTH`.
@@ -692,6 +694,11 @@ impl TimersPanel {
                     } else {
                         format!("Edit {}", def.name)
                     })
+                    .tooltip(if expanded {
+                        "Close timer"
+                    } else {
+                        "Edit timer"
+                    })
                     .on_click(cx.listener({
                         let id = id.clone();
                         move |this, _, window, cx| this.toggle(&id, window, cx)
@@ -885,7 +892,7 @@ impl TimersPanel {
                 .pt_2p5()
                 .child(
                     Input::new(&e.name)
-                        .kairo_size()
+                        .compact_size()
                         .small()
                         .aria_label("Timer name"),
                 )
@@ -946,7 +953,7 @@ impl TimersPanel {
                                 .child(
                                     div().flex_1().child(
                                         Input::new(&e.duration)
-                                            .kairo_size()
+                                            .compact_size()
                                             .small()
                                             .aria_label("Duration"),
                                     ),
@@ -965,7 +972,7 @@ impl TimersPanel {
                                         .child(
                                             div().w_16().child(
                                                 Input::new(&e.hour)
-                                                    .kairo_size()
+                                                    .compact_size()
                                                     .small()
                                                     .aria_label("Hour"),
                                             ),
@@ -974,7 +981,7 @@ impl TimersPanel {
                                         .child(
                                             div().w_16().child(
                                                 Input::new(&e.minute)
-                                                    .kairo_size()
+                                                    .compact_size()
                                                     .small()
                                                     .aria_label("Minute"),
                                             ),
@@ -984,6 +991,8 @@ impl TimersPanel {
                                                 .cursor_pointer()
                                                 .outline()
                                                 .small()
+                                                // As tall as the fields beside it.
+                                                .h(px(28.))
                                                 .label(if pm { "PM" } else { "AM" })
                                                 .dropdown_caret(true)
                                                 .accessibility_label("AM or PM")
@@ -1211,13 +1220,16 @@ impl Render for TimersPanel {
                         .child(
                             div().id(ids::STAGE_INPUT).flex_1().child(
                                 Input::new(&self.stage)
-                                    .kairo_size()
+                                    .compact_size()
                                     .small()
                                     .aria_label("Stage message"),
                             ),
                         )
                         .child(
                             primary_button(ids::STAGE_SEND, "Send", cx)
+                                .compact_size()
+                                // As tall as the field beside it.
+                                .h(px(28.))
                                 .icon(Icon::new(KairoIcon::Send).size(px(12.)))
                                 .disabled(draft_empty)
                                 .on_click(cx.listener(|this, _, _, cx| this.send_stage(cx))),
@@ -1240,13 +1252,7 @@ impl Render for TimersPanel {
                             .items_center()
                             .justify_between()
                             .px_0p5()
-                            .child(
-                                div()
-                                    .text_size(text::LABEL.size)
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(k.text(TextStep::T400))
-                                    .child("TIMERS"),
-                            )
+                            .child(eyebrow("Timers", cx))
                             .child(
                                 icon_button(ids::NEW_TIMER, KairoIcon::Plus, "New timer", cx)
                                     .disabled(timers.len() >= MAX_PROGRAM_TIMERS)
@@ -1686,6 +1692,7 @@ impl Render for MessagesPanel {
                                 .gap_2()
                                 .child(
                                     secondary_button(ids::MESSAGE_SAVE, "Save", cx)
+                                        .compact_size()
                                         .disabled(draft_empty)
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.save_draft(window, cx)
@@ -1693,6 +1700,7 @@ impl Render for MessagesPanel {
                                 )
                                 .child(
                                     primary_button(ids::MESSAGE_SHOW, "Show", cx)
+                                        .compact_size()
                                         .icon(Icon::new(KairoIcon::Send).size(px(12.)))
                                         .disabled(draft_empty)
                                         .on_click(cx.listener(|this, _, window, cx| {
@@ -2012,7 +2020,12 @@ impl Render for PropsPanel {
                             )
                         })
                         .when_some(renaming, |this, input| {
-                            this.child(Input::new(&input).kairo_size().xsmall().aria_label("Name"))
+                            this.child(
+                                Input::new(&input)
+                                    .compact_size()
+                                    .xsmall()
+                                    .aria_label("Name"),
+                            )
                         })
                         .when(on, |this| {
                             this.child(
@@ -2108,15 +2121,7 @@ impl Render for PropsPanel {
                     .items_center()
                     .gap_1()
                     .px_0p5()
-                    .child(
-                        div()
-                            .min_w_0()
-                            .flex_1()
-                            .text_size(text::LABEL.size)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(k.text(TextStep::T400))
-                            .child("PROPS"),
-                    )
+                    .child(eyebrow("Props", cx).min_w_0().flex_1())
                     .when(active.len() > 1, |this| {
                         this.child(
                             Button::new(ids::PROPS_DOWN)
@@ -2711,6 +2716,7 @@ impl Render for VideoPanel {
         if cameras.is_empty() {
             body = body.child(
                 secondary_button(ids::CAMERA_ACCESS, "Allow video access to list inputs", cx)
+                    .compact_size()
                     .w_full()
                     .on_click(cx.listener(|this, _, _, cx| {
                         program(&this.booth, BoothCall::RequestCameraAccess, cx)
@@ -2761,6 +2767,7 @@ impl Render for VideoPanel {
                         let camera = self.camera.clone();
                         let audio = self.camera_audio.clone();
                         primary_button(ids::CAMERA_LIVE, "Go live", cx)
+                            .compact_size()
                             .icon(Icon::new(KairoIcon::Video).size(px(12.)))
                             .disabled(camera.is_empty())
                             .on_click(cx.listener(move |this, _, _, cx| {

@@ -284,6 +284,7 @@ pub struct Lyrics {
     translating: bool,
     translate_error: Option<String>,
     translate_language: String,
+    hotkeys_off: bool,
     _listening: Option<Listening>,
     _feed: Option<Task<()>>,
 }
@@ -297,6 +298,8 @@ pub struct LastView {
     pub song: Option<String>,
     pub playlist: Option<String>,
     pub library: String,
+    /// Section hotkeys were turned off.
+    pub hotkeys_off: bool,
 }
 
 impl Lyrics {
@@ -363,6 +366,7 @@ impl Lyrics {
             translating: false,
             translate_error: None,
             translate_language: "auto".into(),
+            hotkeys_off: false,
             _listening: None,
             _feed: None,
         };
@@ -705,6 +709,7 @@ impl Lyrics {
             song: self.pending_open.clone().or(self.selected.clone()),
             playlist: self.viewing_setlist.clone(),
             library: self.active_library.clone(),
+            hotkeys_off: self.hotkeys_off,
         }
     }
 
@@ -722,6 +727,7 @@ impl Lyrics {
             .playlist
             .filter(|id| self.setlists.lists.iter().any(|l| &l.id == id));
         self.pending_open = last.song;
+        self.hotkeys_off = last.hotkeys_off;
         self.refresh();
         cx.notify();
     }
@@ -1976,9 +1982,19 @@ impl Lyrics {
         Some(step)
     }
 
+    /// Whether a section's letter or digit may put it live.
+    pub fn hotkeys_on(&self) -> bool {
+        !self.hotkeys_off
+    }
+
+    pub fn toggle_hotkeys(&mut self, cx: &mut Context<Self>) {
+        self.hotkeys_off = !self.hotkeys_off;
+        cx.notify();
+    }
+
     /// A letter or digit: that section's first slide goes live.
     pub fn hotkey(&mut self, key: &str, cx: &mut Context<Self>) -> Option<usize> {
-        if self.busy || self.pushing.is_some() || self.quick_edit.is_some() {
+        if self.hotkeys_off || self.busy || self.pushing.is_some() || self.quick_edit.is_some() {
             return None;
         }
         let key = hotkey_from_event(key)?;

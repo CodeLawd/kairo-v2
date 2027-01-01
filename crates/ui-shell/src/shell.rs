@@ -11,7 +11,7 @@ use gpui_kit::component::Theme;
 use gpui_kit::component::input::TextareaState;
 use gpui_kit::{
     AnyView, App, AppContext, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyDownEvent,
-    SharedString, Subscription, Task, Window,
+    ScrollHandle, SharedString, Subscription, Task, Window,
 };
 use kairo_core::quit::QuitConfirmation;
 use kairo_domain::import_menu::ImportKind;
@@ -82,6 +82,7 @@ pub const ALWAYS_QUIT_FILE: &str = "quit-without-asking";
 pub struct Shell {
     pub(crate) focus: FocusHandle,
     pub(crate) route: Route,
+    pub(crate) rail_scroll: ScrollHandle,
     pub(crate) mounted: HashSet<Route>,
     pub(crate) state: ShellState,
     pub(crate) version: SharedString,
@@ -242,6 +243,7 @@ impl Shell {
         Self {
             focus: cx.focus_handle(),
             route: Route::Operator,
+            rail_scroll: ScrollHandle::new(),
             mounted,
             state: ShellState::default(),
             version: options.version,

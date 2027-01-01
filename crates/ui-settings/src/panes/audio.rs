@@ -334,7 +334,7 @@ impl SettingsWindow {
                         .cursor_pointer()
                         .map(|this| {
                             if active {
-                                this.bg(k.row_selected()).text_color(k.text_primary)
+                                this.bg(k.row_fill(false)).text_color(k.row_text(false))
                             } else {
                                 this.text_color(k.text(TextStep::T200))
                                     .hover(|s| s.bg(k.surface_tertiary))

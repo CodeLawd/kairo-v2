@@ -614,6 +614,26 @@ impl KairoColors {
         }
     }
 
+    /// The chosen row of a list: solid accent while the keyboard controls that
+    /// list, neutral otherwise. `row_selected` is for items picked in bulk.
+    pub fn row_fill(&self, focused: bool) -> Hsla {
+        if focused {
+            self.control_accent
+        } else {
+            self.row_current()
+        }
+    }
+
+    /// Text on `row_fill`. On the solid accent, secondary text and icons take
+    /// it too: greys do not read there.
+    pub fn row_text(&self, focused: bool) -> Hsla {
+        if focused {
+            self.on_accent
+        } else {
+            self.text_primary
+        }
+    }
+
     /// The line inside a `.pref-group` on a normal (`surface-secondary`)
     /// group. `.pref-group-dim` drops it a step.
     pub fn pref_line(&self, dim: bool) -> Hsla {
@@ -915,6 +935,10 @@ mod tests {
             assert!(contrast(k.text(TextStep::T500), surface) >= 4.5);
         }
         assert!(contrast(k.on_accent, k.control_accent) >= 4.5);
+        for focused in [true, false] {
+            assert!(contrast(k.row_text(focused), k.row_fill(focused)) >= 4.5);
+        }
+        assert_ne!(k.row_fill(true), k.row_fill(false));
     }
 
     #[test]

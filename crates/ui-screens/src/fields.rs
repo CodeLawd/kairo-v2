@@ -543,6 +543,7 @@ impl ScreensWindow {
                     .small()
                     .icon(KairoIcon::MonitorPlay)
                     .accessibility_label("Show the frame on this display")
+                    .tooltip("Show the frame on this display")
                     .disabled(o.display_id.is_none() || self.busy)
                     .on_click({
                         let o = o.clone();

@@ -31,7 +31,7 @@ use kairo_domain::lyrics::{LyricsOnlineResult, LyricsReview};
 use kairo_ui_kit::coach::{anchors, coach_anchor};
 use kairo_ui_kit::components::{
     ConfirmRequest, LibraryDragItem, LibraryKind, LibraryRow, LibrarySection, LibrarySectionEvent,
-    SelectionAction, SelectionBar, confirm, grouped, messages,
+    SelectionAction, SelectionBar, confirm, grouped, messages, section_heading,
 };
 use kairo_ui_kit::tokens::{Hue, Step, TextStep, radius, text};
 use kairo_ui_kit::{KairoColors, KairoIcon, KairoThemeExt};
@@ -274,9 +274,15 @@ impl LyricsWorkspace {
             }
         }));
         let song = song_view::SongControls::new(&model, window, cx);
-        // Whether hotkeys would fire is on screen, so focus moves redraw.
+        // Whether hotkeys would fire and the arrows step the list is on screen,
+        // so focus moves redraw.
         let song_focus = cx.focus_handle();
-        for handle in [song_focus.clone(), song.search_focus(cx)] {
+        let list_focus = cx.focus_handle();
+        for handle in [
+            song_focus.clone(),
+            song.search_focus(cx),
+            list_focus.clone(),
+        ] {
             subs.push(cx.on_focus_in(&handle, window, |_, _, cx| cx.notify()));
             subs.push(cx.on_focus_out(&handle, window, |_, _, _, cx| cx.notify()));
         }
@@ -322,7 +328,7 @@ impl LyricsWorkspace {
             usage_open: false,
             library,
             scroll: VirtualListScrollHandle::new(),
-            list_focus: cx.focus_handle(),
+            list_focus,
             drop_over: None,
             drop_end: false,
             quick_open: None,
@@ -713,7 +719,7 @@ impl LyricsWorkspace {
                             if over {
                                 d.bg(k.surface_border).text_color(k.text_primary)
                             } else if landed || selected {
-                                d.bg(k.row_current()).text_color(k.text_primary)
+                                d.bg(k.row_fill(false)).text_color(k.row_text(false))
                             } else {
                                 d.text_color(k.text(TextStep::T400))
                                     .hover(|s| s.bg(k.white.opacity(0.05)))
@@ -840,9 +846,7 @@ impl LyricsWorkspace {
                         .pt_2()
                         .pb_1()
                         .text_size(text::LABEL.size)
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(k.text(TextStep::T400))
-                        .child(div().flex_1().child("PLAYLISTS"))
+                        .child(section_heading("Playlists", cx).flex_1())
                         .when(section_drop, |d| {
                             d.child(div().text_color(k.text(TextStep::T300)).child(drop_label))
                         }),
@@ -1173,7 +1177,7 @@ impl LyricsWorkspace {
             .text_size(text::XS.size)
             .map(|d| {
                 if favorites_on {
-                    d.bg(k.row_current()).text_color(k.text_primary)
+                    d.bg(k.row_fill(false)).text_color(k.row_text(false))
                 } else {
                     d.text_color(k.text(TextStep::T400))
                         .hover(|s| s.bg(k.white.opacity(0.05)))
@@ -1365,7 +1369,7 @@ impl LyricsWorkspace {
             .into_any_element()
     }
 
-    fn render_song_row(&self, row: usize, cx: &mut Context<Self>) -> AnyElement {
+    fn render_song_row(&self, row: usize, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let k = *cx.kairo();
         let m = self.model.read(cx);
         let Some(song) = m.shown_song(row).cloned() else {
@@ -1374,6 +1378,9 @@ impl LyricsWorkspace {
         let in_setlist = m.viewing_setlist_id().is_some();
         let selected = m.selected_id() == Some(song.id.as_str());
         let picked = in_setlist && m.picks().contains(&song.id);
+        let focused = self.list_focus.contains_focused(window, cx);
+        // Everything on the solid accent takes its one readable colour.
+        let on_solid = (selected && !picked && focused).then(|| k.row_text(true));
         let favorite = song.is_favorite == Some(true);
         let model = self.model.clone();
         let tip = [
@@ -1451,7 +1458,7 @@ impl LyricsWorkspace {
                 if picked {
                     d.bg(k.row_selected())
                 } else if selected {
-                    d.bg(k.row_current())
+                    d.bg(k.row_fill(focused))
                 } else {
                     d.hover(|s| s.bg(k.white.opacity(0.05)))
                 }
@@ -1480,7 +1487,7 @@ impl LyricsWorkspace {
                         .w_4()
                         .flex_none()
                         .text_size(text::LABEL.size)
-                        .text_color(k.text(TextStep::T500))
+                        .text_color(on_solid.unwrap_or(k.text(TextStep::T500)))
                         .child((row + 1).to_string()),
                 )
             })
@@ -1501,11 +1508,11 @@ impl LyricsWorkspace {
                             } else {
                                 FontWeight::NORMAL
                             })
-                            .text_color(if selected {
-                                k.text_primary
+                            .text_color(on_solid.unwrap_or(if selected {
+                                k.row_text(false)
                             } else {
                                 k.text(TextStep::T200)
-                            })
+                            }))
                             .child(song.title.clone()),
                     )
                     .when(!song.artist.is_empty(), |d| {
@@ -1520,7 +1527,7 @@ impl LyricsWorkspace {
                                 .max_w(px(108.))
                                 .truncate()
                                 .text_size(text::LABEL.size)
-                                .text_color(k.text(TextStep::T500))
+                                .text_color(on_solid.unwrap_or(k.text(TextStep::T500)))
                                 .child(byline),
                         )
                     }),
@@ -1540,12 +1547,12 @@ impl LyricsWorkspace {
                     .rounded(radius::sm())
                     .map(|d| {
                         if favorite {
-                            d.text_color(k.favorite)
+                            d.text_color(on_solid.unwrap_or(k.favorite))
                         } else {
-                            d.text_color(k.text(TextStep::T600))
+                            d.text_color(on_solid.unwrap_or(k.text(TextStep::T600)))
                                 .opacity(0.)
                                 .group_hover("song-row", |s| s.opacity(1.))
-                                .hover(|s| s.text_color(k.favorite))
+                                .hover(|s| s.text_color(on_solid.unwrap_or(k.favorite)))
                         }
                     })
                     .cursor_pointer()
@@ -1569,8 +1576,8 @@ impl LyricsWorkspace {
                         .p_0p5()
                         .opacity(0.)
                         .group_hover("song-row", |s| s.opacity(1.))
-                        .text_color(k.text(TextStep::T600))
-                        .hover(|s| s.text_color(k.danger_text))
+                        .text_color(on_solid.unwrap_or(k.text(TextStep::T600)))
+                        .hover(|s| s.text_color(on_solid.unwrap_or(k.danger_text)))
                         .cursor_pointer()
                         .on_click(move |_, _, cx| {
                             cx.stop_propagation();
@@ -1617,11 +1624,9 @@ impl LyricsWorkspace {
                 h_flex()
                     .gap_1p5()
                     .px_1()
-                    .text_size(text::LABEL.size)
-                    .font_weight(FontWeight::BOLD)
                     .text_color(k.text(TextStep::T400))
                     .child(Icon::new(KairoIcon::Globe).size_2p5())
-                    .child("FROM THE WEB")
+                    .child(section_heading("From the web", cx))
                     .when(online.searching, |d| {
                         d.child(
                             Icon::new(KairoIcon::Loader)
@@ -1780,9 +1785,9 @@ impl LyricsWorkspace {
             )
         });
         let end_model = model.clone();
-        let list = v_virtual_list(cx.entity(), ids::LIST, sizes, |this, range, _, cx| {
+        let list = v_virtual_list(cx.entity(), ids::LIST, sizes, |this, range, window, cx| {
             range
-                .map(|i| this.render_song_row(i, cx))
+                .map(|i| this.render_song_row(i, window, cx))
                 .collect::<Vec<_>>()
         })
         .track_scroll(&self.scroll)
@@ -1859,7 +1864,7 @@ impl LyricsWorkspace {
             .child(
                 div().id(ids::QUERY).test_support().child(
                     Input::new(&self.query)
-                        .kairo_size()
+                        .compact_size()
                         .small()
                         .prefix(Icon::new(KairoIcon::ScanSearch).size_3())
                         .when(has_query, |i| {
@@ -1870,6 +1875,7 @@ impl LyricsWorkspace {
                                     .xsmall()
                                     .icon(Icon::new(KairoIcon::X))
                                     .accessibility_label("Clear search")
+                                    .tooltip("Clear search")
                                     .on_click(move |_, _, cx| {
                                         model.update(cx, |m, cx| m.set_query(String::new(), cx))
                                     }),
@@ -2296,6 +2302,7 @@ impl LyricsWorkspace {
                                             .xsmall()
                                             .icon(Icon::new(KairoIcon::X))
                                             .accessibility_label("Close")
+                                            .tooltip("Close (Esc)")
                                             .on_click(move |_, _, cx| {
                                                 close.update(cx, |m, cx| m.close_usage(cx))
                                             }),
@@ -2527,7 +2534,7 @@ fn web_row(
         .rounded(radius::lg())
         .map(|d| {
             if selected {
-                d.bg(k.row_selected())
+                d.bg(k.row_fill(false))
             } else {
                 d.hover(|s| s.bg(k.surface_tertiary))
             }

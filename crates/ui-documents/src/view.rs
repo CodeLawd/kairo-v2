@@ -1723,7 +1723,6 @@ impl Render for DocumentsPage {
                             .min_h_0()
                             .min_w_0()
                             .bg(k.surface)
-                            .child(self.render_header(cx))
                             .children(error)
                             .child(
                                 h_flex()
@@ -1736,7 +1735,14 @@ impl Render for DocumentsPage {
                                         None,
                                         cx,
                                     ))
-                                    .child(v_flex().flex_1().min_w_0().min_h_0().child(main)),
+                                    .child(
+                                        v_flex()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .min_h_0()
+                                            .children(self.render_header(cx))
+                                            .child(main),
+                                    ),
                             )
                             .children(dialogs),
                     )
@@ -1747,11 +1753,12 @@ impl Render for DocumentsPage {
 }
 
 impl DocumentsPage {
-    /// The title line (Electron put it in the header's toolbar row).
-    fn render_header(&self, cx: &mut Context<Self>) -> AnyElement {
+    /// The title line: the open deck and any status, or nothing. It sits beside
+    /// the sidebar so opening a deck does not move the list under the pointer.
+    fn render_header(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let k = *cx.kairo();
-        let title = match self.current() {
-            Some(d) => h_flex()
+        let title = self.current().map(|d| {
+            h_flex()
                 .gap_1()
                 .min_w_0()
                 .child(
@@ -1765,12 +1772,7 @@ impl DocumentsPage {
                     self.page + 1,
                     d.pages.len()
                 )))
-                .into_any_element(),
-            None => div()
-                .text_color(k.text(TextStep::T600))
-                .child("No slides selected")
-                .into_any_element(),
-        };
+        });
         let status = (self.busy && self.import.is_none() && !self.status.is_empty()).then(|| {
             div()
                 .id(ids::STATUS)
@@ -1789,19 +1791,24 @@ impl DocumentsPage {
                 .text_color(k.text(TextStep::T400))
                 .child(self.status.clone())
         });
-        h_flex()
-            .id(ids::HEADER)
-            .test_support()
-            .flex_none()
-            .h(px(28.))
-            .px_3()
-            .gap_3()
-            .min_w_0()
-            .text_size(text::XS.size)
-            .child(title)
-            .children(status)
-            .children(preview_only)
-            .into_any_element()
+        if title.is_none() && status.is_none() && preview_only.is_none() {
+            return None;
+        }
+        Some(
+            h_flex()
+                .id(ids::HEADER)
+                .test_support()
+                .flex_none()
+                .h(px(28.))
+                .px_3()
+                .gap_3()
+                .min_w_0()
+                .text_size(text::XS.size)
+                .children(title)
+                .children(status)
+                .children(preview_only)
+                .into_any_element(),
+        )
     }
 
     fn render_sidebar(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -1947,7 +1954,7 @@ impl DocumentsPage {
                 .py_1()
                 .mb_0p5()
                 .rounded(radius::sm())
-                .bg(k.row_selected())
+                .bg(k.row_fill(false))
                 .child(icon)
                 .child(
                     div()
@@ -1988,7 +1995,7 @@ impl DocumentsPage {
             .rounded(radius::sm())
             .cursor_pointer()
             .when(active, |e| {
-                e.bg(k.row_selected()).text_color(k.text_primary)
+                e.bg(k.row_fill(false)).text_color(k.row_text(false))
             })
             .when(!active, |e| {
                 e.text_color(k.text(TextStep::T400))
@@ -2057,6 +2064,7 @@ impl DocumentsPage {
     fn render_empty(&self, cx: &mut Context<Self>) -> AnyElement {
         let k = *cx.kairo();
         let page = cx.entity();
+        let no_decks = self.documents.is_empty();
         v_flex()
             .id(ids::EMPTY)
             .test_support()
@@ -2069,17 +2077,22 @@ impl DocumentsPage {
                 div()
                     .text_size(text::SM.size)
                     .text_color(k.text(TextStep::T500))
-                    .child("Import a PowerPoint or PDF to show it slide by slide"),
+                    .child(if no_decks {
+                        "Import a PowerPoint or PDF to show it slide by slide"
+                    } else {
+                        "Choose a deck on the left to show its slides"
+                    }),
             )
-            .child(
+            // With decks, the sidebar's Import button is enough.
+            .children(no_decks.then(|| {
                 Button::new(ids::IMPORT_EMPTY)
                     .cursor_pointer()
                     .small()
                     .icon(Icon::new(KairoIcon::Upload))
                     .label("Import slides")
                     .disabled(self.busy)
-                    .on_click(move |_, _, cx| page.update(cx, |p, cx| p.ask_import(None, cx))),
-            )
+                    .on_click(move |_, _, cx| page.update(cx, |p, cx| p.ask_import(None, cx)))
+            }))
             .into_any_element()
     }
 
@@ -2403,6 +2416,7 @@ impl DocumentsPage {
                                         KairoIcon::Play
                                     }))
                                     .accessibility_label(if playing { "Pause" } else { "Play" })
+                                    .tooltip(if playing { "Pause" } else { "Play" })
                                     .on_click(move |_, _, cx| {
                                         let command = if playing {
                                             DocumentVideoCommand::Pause
@@ -2419,6 +2433,7 @@ impl DocumentsPage {
                                     .ghost()
                                     .icon(Icon::new(KairoIcon::RotateCcw))
                                     .accessibility_label("Restart")
+                                    .tooltip("Restart")
                                     .on_click(move |_, _, cx| {
                                         r.update(cx, |p, cx| {
                                             p.control(i, DocumentVideoCommand::Restart, cx)
@@ -2432,6 +2447,7 @@ impl DocumentsPage {
                                     .ghost()
                                     .icon(Icon::new(KairoIcon::SkipBack))
                                     .accessibility_label("Back 5 seconds")
+                                    .tooltip("Back 5 seconds")
                                     .on_click(move |_, _, cx| {
                                         let seconds = (now - SKIP).max(0.);
                                         b.update(cx, |p, cx| {
@@ -2446,6 +2462,7 @@ impl DocumentsPage {
                                     .ghost()
                                     .icon(Icon::new(KairoIcon::SkipForward))
                                     .accessibility_label("Forward 5 seconds")
+                                    .tooltip("Forward 5 seconds")
                                     .on_click(move |_, _, cx| {
                                         f.update(cx, |p, cx| {
                                             p.control(

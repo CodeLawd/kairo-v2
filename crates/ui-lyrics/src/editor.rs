@@ -673,6 +673,7 @@ impl SongEditor {
                                     .accessibility_label(SharedString::from(format!(
                                         "Slide {n} actions"
                                     )))
+                                    .tooltip("Slide actions")
                                     .popover_trigger()
                                     .dropdown_menu(move |menu, window, cx| {
                                         let e = menu_entity.clone();

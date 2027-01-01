@@ -763,3 +763,32 @@ fn delete_after_adding_a_picture_removes_it(cx: &mut TestAppContext) {
         "Delete removes it"
     );
 }
+
+#[gpui_kit::test]
+fn many_screens_never_push_the_readout_out_of_the_footer(cx: &mut TestAppContext) {
+    let core = Core::new();
+    {
+        let outputs = &mut core.0.lock().unwrap().settings.overlay.outputs;
+        let first = outputs[0].clone();
+        for i in 0..8 {
+            let mut o = first.clone();
+            o.id = format!("extra-{i}");
+            o.name = format!("Auditorium screen {i}");
+            outputs.push(o);
+        }
+    }
+    let o = open(cx, core);
+    act(cx, &o, |e, _, cx| e.select_layer(Some("box".into()), cx));
+    draw(cx, &o);
+    cx.update_window(o.handle, |_, w, _| {
+        let bar = w.find(ids::STATUS).bounds();
+        let readout = w.find(ids::READOUT).bounds();
+        assert!(readout.right() <= bar.right(), "{readout:?} in {bar:?}");
+        for i in 0..8 {
+            let id = gpui_kit::SharedString::from(ids::screen(&format!("extra-{i}")));
+            let chip = w.find(id).bounds();
+            assert!(chip.right() <= readout.left() && chip.bottom() <= bar.bottom());
+        }
+    })
+    .unwrap();
+}

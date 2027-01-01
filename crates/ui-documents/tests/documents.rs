@@ -317,6 +317,21 @@ fn an_empty_library_offers_import(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_library_with_decks_asks_to_choose_one(cx: &mut TestAppContext) {
+    let o = open(cx, Core::new(vec![]));
+    assert!(exists(cx, &o, ids::IMPORT_EMPTY));
+    assert!(!exists(cx, &o, ids::HEADER));
+    let o = open(cx, Core::new(vec![doc("a", "A", 2)]));
+    assert!(exists(cx, &o, ids::EMPTY));
+    assert!(!exists(cx, &o, ids::IMPORT_EMPTY));
+    assert!(exists(cx, &o, ids::IMPORT));
+    assert!(!exists(cx, &o, ids::HEADER));
+    click(cx, &o, &ids::document("a"));
+    assert!(!exists(cx, &o, ids::EMPTY));
+    assert!(exists(cx, &o, ids::HEADER));
+}
+
+#[gpui_kit::test]
 fn import_shows_progress_then_selects_the_new_document(cx: &mut TestAppContext) {
     let core = Core::new(vec![]);
     let o = open(cx, core.clone());

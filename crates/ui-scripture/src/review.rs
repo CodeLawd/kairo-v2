@@ -675,6 +675,7 @@ impl Render for SermonReview {
                     .small()
                     .icon(Icon::new(KairoIcon::X))
                     .accessibility_label("Close review")
+                    .tooltip("Close review (Esc)")
                     .disabled(self.confirming)
                     .on_click(cx.listener(|this, _, _, cx| this.cancel(cx))),
             );
@@ -868,19 +869,14 @@ impl Render for SermonReview {
                             .items_start()
                             .gap_3()
                             .rounded(radius::lg())
-                            .border_1()
                             .px_3()
                             .py_2()
                             .cursor_pointer()
                             .map(|d| {
                                 if on {
-                                    d.border_color(
-                                        k.accent(kairo_ui_kit::tokens::Step::S400).opacity(0.45),
-                                    )
-                                    .bg(k.accent(kairo_ui_kit::tokens::Step::S500).opacity(0.18))
+                                    d.bg(k.row_fill(false))
                                 } else {
-                                    d.border_color(gpui_kit::transparent_black())
-                                        .hover(|s| s.bg(k.surface_tertiary))
+                                    d.hover(|s| s.bg(k.surface_tertiary))
                                 }
                             })
                             .when(busy, |d| d.opacity(0.6).on_click(|_, _, _| {}))
@@ -985,6 +981,7 @@ impl Render for SermonReview {
                                     .small()
                                     .icon(Icon::new(KairoIcon::ArrowUp))
                                     .accessibility_label("Previous reference")
+                                    .tooltip("Previous reference")
                                     .disabled(busy || visible.is_empty())
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.step(false, window, cx)
@@ -997,6 +994,7 @@ impl Render for SermonReview {
                                     .small()
                                     .icon(Icon::new(KairoIcon::ArrowDown))
                                     .accessibility_label("Next reference")
+                                    .tooltip("Next reference")
                                     .disabled(busy || visible.is_empty())
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.step(true, window, cx)
@@ -1018,6 +1016,7 @@ impl Render for SermonReview {
                                     .xsmall()
                                     .icon(Icon::new(KairoIcon::X))
                                     .accessibility_label("Clear scripture search")
+                                    .tooltip("Clear search")
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.search.update(cx, |s, cx| {
                                             s.set_value("", window, cx);

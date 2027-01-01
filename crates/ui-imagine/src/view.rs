@@ -2381,6 +2381,7 @@ impl ImaginePage {
                     .rounded_full()
                     .icon(Icon::new(KairoIcon::ChevronLeft))
                     .accessibility_label(format!("Previous {thing}"))
+                    .tooltip(format!("Previous {thing}"))
                     .disabled(c.page == 0)
                     .on_click(move |_, _, cx| prev.update(cx, |p, cx| p.step_page(-1, cx))),
             )
@@ -2400,6 +2401,7 @@ impl ImaginePage {
                     .rounded_full()
                     .icon(Icon::new(KairoIcon::ChevronRight))
                     .accessibility_label(format!("Next {thing}"))
+                    .tooltip(format!("Next {thing}"))
                     .disabled(c.page + 1 >= c.slides.len())
                     .on_click(move |_, _, cx| next.update(cx, |p, cx| p.step_page(1, cx))),
             );
@@ -3251,6 +3253,7 @@ impl ImaginePage {
                             .ghost()
                             .icon(Icon::new(KairoIcon::XCircle))
                             .accessibility_label("Remove the style")
+                            .tooltip("Remove the style")
                             .on_click(move |_, _, cx| {
                                 clear.update(cx, |p, cx| {
                                     p.template = None;
@@ -3278,6 +3281,11 @@ impl ImaginePage {
                     "Refine"
                 } else {
                     "Generate"
+                })
+                .tooltip(if project.is_some() {
+                    "Refine (↵)"
+                } else {
+                    "Generate (↵)"
                 })
                 .rounded_full()
                 .disabled(empty)
@@ -3312,6 +3320,7 @@ impl ImaginePage {
                         .ghost()
                         .icon(Icon::new(KairoIcon::XCircle))
                         .accessibility_label("Remove the attachment")
+                        .tooltip("Remove the attachment")
                         .on_click(move |_, _, cx| {
                             clear.update(cx, |p, cx| {
                                 p.attachment = None;

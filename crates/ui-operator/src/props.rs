@@ -47,7 +47,7 @@ use kairo_domain::prop_geometry::{
 use kairo_domain::serde_util::Extra;
 use kairo_ui_kit::components::{
     MovableDialog, MovableDialogEvent, NumberField, NumberFieldChanged, NumberModel, SegmentOption,
-    SegmentedControl,
+    SegmentedControl, section_heading,
 };
 use kairo_ui_kit::tokens::{TextStep, radius, text};
 use kairo_ui_kit::{KairoIcon, KairoThemeExt};
@@ -1349,7 +1349,10 @@ impl PropsEditor {
                 .py_1p5()
                 .rounded(radius::lg())
                 .cursor_pointer()
-                .when(selected, |d| d.bg(k.accent[5]).text_color(k.on_accent))
+                // Keys here edit the object on the stage, never this list.
+                .when(selected, |d| {
+                    d.bg(k.row_fill(false)).text_color(k.row_text(false))
+                })
                 .when(!selected, |d| d.hover(|s| s.bg(k.surface_tertiary)))
         };
         let props = p.props.iter().map(|prop| {
@@ -1448,7 +1451,7 @@ impl PropsEditor {
                             .flex_none()
                             .size_1p5()
                             .rounded_full()
-                            .bg(if selected { k.surface } else { k.accent[4] })
+                            .bg(k.accent[4])
                             .role(Role::Status)
                             .aria_label("On screens"),
                     )
@@ -1466,13 +1469,7 @@ impl PropsEditor {
                 .flex_none()
                 .gap_2()
                 .px_3()
-                .child(
-                    div()
-                        .flex_1()
-                        .text_size(if timer { text::XS.size } else { text::SM.size })
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(title),
-                )
+                .child(section_heading(title, cx).flex_1())
                 .child(
                     Button::new(id)
                         .cursor_pointer()
@@ -2087,6 +2084,7 @@ impl PropsEditor {
                             .when(!on, |b| b.ghost())
                             .toggled(on)
                             .accessibility_label(format!("Align {name}"))
+                            .tooltip(format!("Align {name}"))
                             .on_click(move |_, _, cx| {
                                 this.update(cx, |t, cx| {
                                     t.patch_selected(
@@ -2408,6 +2406,7 @@ impl PropsEditor {
                                     "Align {} on the slide",
                                     label.to_lowercase()
                                 ))
+                                .tooltip(format!("Align {} on the slide", label.to_lowercase()))
                                 .on_click(move |_, _, cx| {
                                     this.update(cx, |t, cx| {
                                         t.origin = None;

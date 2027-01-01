@@ -5,7 +5,7 @@
 //! menus, the selection bar and the Media Inspector.
 
 use kairo_ui_kit::ControlSize;
-use kairo_ui_kit::components::PopoverTriggerExt;
+use kairo_ui_kit::components::{PopoverTriggerExt, section_heading};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -572,8 +572,9 @@ impl MediaDockView {
                 .text_size(text::XS.size)
                 .map(|d| {
                     if active {
-                        d.bg(k.accent(Step::S500).opacity(0.16))
-                            .text_color(k.text_primary)
+                        // The dock's keys act on the cards, never this list.
+                        d.bg(k.row_fill(false))
+                            .text_color(k.row_text(false))
                             .font_weight(FontWeight::MEDIUM)
                     } else {
                         d.text_color(k.text(TextStep::T300)).hover(|s| {
@@ -604,15 +605,6 @@ impl MediaDockView {
                         })
                         .when(count > 0, |d| d.child(count.to_string())),
                 )
-        };
-        let heading = |label: &'static str| {
-            div()
-                .px_2()
-                .flex_1()
-                .text_size(text::MICRO.size)
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(k.text(TextStep::T500))
-                .child(label)
         };
         let all = {
             let m = model.clone();
@@ -764,16 +756,7 @@ impl MediaDockView {
             .border_r_1()
             .border_color(k.panel_border)
             .overflow_y_scroll()
-            .child(
-                div()
-                    .px_2()
-                    .pt_1()
-                    .pb_1p5()
-                    .text_size(text::LABEL.size)
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(k.text(TextStep::T500))
-                    .child("MEDIA"),
-            )
+            .child(section_heading("Media", cx).px_2().pt_1().pb_1p5())
             .child(all)
             .child(
                 h_flex()
@@ -781,7 +764,7 @@ impl MediaDockView {
                     .mb_0p5()
                     .h_6()
                     .items_center()
-                    .child(heading("Playlists"))
+                    .child(section_heading("Playlists", cx).px_2().flex_1())
                     .child(
                         Button::new(ids::NEW_PLAYLIST)
                             .cursor_pointer()

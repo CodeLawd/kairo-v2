@@ -366,7 +366,7 @@ impl LibrarySection {
             if self.context_selection {
                 (Some(k.sidebar_pick_sources), k.text_primary)
             } else {
-                (Some(k.row_selected()), k.text_primary)
+                (Some(k.row_fill(false)), k.row_text(false))
             }
         } else {
             (None, k.text(TextStep::T400))
@@ -510,11 +510,6 @@ impl LibrarySection {
 impl Render for LibrarySection {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let k = *cx.kairo();
-        let heading_text = if self.banded {
-            k.text(TextStep::T400)
-        } else {
-            k.text(TextStep::T600)
-        };
         let plus_variant = ButtonCustomVariant::new(cx)
             .foreground(k.text(TextStep::T600))
             .hover(k.surface_tertiary)
@@ -621,22 +616,7 @@ impl Render for LibrarySection {
                             this.px_2().pb_1()
                         }
                     })
-                    .child(
-                        div()
-                            .flex_1()
-                            .text_size(if self.banded {
-                                text::LABEL.size
-                            } else {
-                                text::MICRO.size
-                            })
-                            .font_weight(if self.banded {
-                                gpui_kit::FontWeight::BOLD
-                            } else {
-                                gpui_kit::FontWeight::SEMIBOLD
-                            })
-                            .text_color(heading_text)
-                            .child("LIBRARY"),
-                    )
+                    .child(super::section_heading("Library", cx).flex_1())
                     .child(add),
             )
             .child(v_flex().gap_0p5().children(rows))

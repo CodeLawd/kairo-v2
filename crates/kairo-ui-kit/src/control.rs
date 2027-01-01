@@ -12,6 +12,9 @@ use gpui_kit::{Styled, px};
 pub trait ControlSize: Sized {
     /// The size of Electron's `.btn-*` and `.input` classes.
     fn kairo_size(self) -> Self;
+    /// The tighter size for booth and list toolbars, where controls are
+    /// scanned. Settings and dialogs keep `kairo_size`.
+    fn compact_size(self) -> Self;
 }
 
 impl ControlSize for Button {
@@ -20,11 +23,18 @@ impl ControlSize for Button {
         self.with_size(gpui_kit::component::Size::Medium)
             .px(px(14.))
     }
+    fn compact_size(self) -> Self {
+        // 24 px tall.
+        self.with_size(gpui_kit::component::Size::Small).px(px(10.))
+    }
 }
 
 impl ControlSize for Input {
     fn kairo_size(self) -> Self {
         // A floor, not a height, so multi-line fields still grow.
         self.px(px(12.)).min_h(px(36.))
+    }
+    fn compact_size(self) -> Self {
+        self.px(px(8.)).min_h(px(28.))
     }
 }

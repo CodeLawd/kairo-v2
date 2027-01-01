@@ -7,6 +7,7 @@ use gpui_kit::component::{Disableable, Icon, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use kairo_domain::teleprompter::Script;
+use kairo_ui_kit::components::section_heading;
 use kairo_ui_kit::tokens::{TextStep, metrics, radius, text};
 use kairo_ui_kit::{KairoIcon, KairoThemeExt};
 
@@ -57,7 +58,10 @@ impl Teleprompter {
                     .py_1p5()
                     .gap_0p5()
                     .rounded(radius::sm())
-                    .when(selected, |row| row.bg(k.row_selected()))
+                    // The arrow keys drive the prompter, never this list.
+                    .when(selected, |row| {
+                        row.bg(k.row_fill(false)).text_color(k.row_text(false))
+                    })
                     .when(!selected, |row| {
                         row.hover(|row| row.bg(k.surface_menu_hover))
                     })
@@ -112,13 +116,7 @@ impl Teleprompter {
                     .pb_2()
                     .gap_1()
                     .items_center()
-                    .child(
-                        div()
-                            .flex_1()
-                            .text_size(text::SM.size)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child("Scripts"),
-                    )
+                    .child(section_heading("Scripts", cx).flex_1())
                     .child(
                         Button::new("teleprompter-new")
                             .ghost()
@@ -215,6 +213,7 @@ impl Teleprompter {
                             .ghost()
                             .icon(Icon::new(KairoIcon::MoreHorizontal))
                             .accessibility_label("More script actions")
+                            .tooltip("More script actions")
                             .disabled(self.busy || selected.is_none())
                             .dropdown_menu(move |menu, _, _| {
                                 let Some(script) = selected.clone() else {

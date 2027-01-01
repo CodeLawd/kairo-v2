@@ -6,6 +6,7 @@
 
 use kairo_ui_kit::ControlSize;
 use kairo_ui_kit::components::modal::OverlaySurface;
+use kairo_ui_kit::components::section_heading;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -203,12 +204,17 @@ impl QuickOpen {
             this.reindex(cx);
             cx.notify();
         }));
-        subs.push(cx.subscribe(&input, |this, _, event: &InputEvent, cx| {
-            if let InputEvent::Change = event {
-                let value = this.input.read(cx).value().to_string();
-                this.set_query(value, cx);
-            }
-        }));
+        subs.push(
+            cx.subscribe(&input, |this, _, event: &InputEvent, cx| match event {
+                InputEvent::Change => {
+                    let value = this.input.read(cx).value().to_string();
+                    this.set_query(value, cx);
+                }
+                // The active row shows whether the arrows move it.
+                InputEvent::Focus | InputEvent::Blur => cx.notify(),
+                _ => {}
+            }),
+        );
         let weak = cx.entity().downgrade();
         let input_focus = input.read(cx).focus_handle(cx);
         subs.push(cx.intercept_keystrokes(move |event, window, cx| {
@@ -642,12 +648,15 @@ impl QuickOpen {
         size(px(440.), px(h))
     }
 
-    fn render_row(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
+    fn render_row(&self, index: usize, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let k = *cx.kairo();
         let Some(row) = self.row(index) else {
             return div().into_any_element();
         };
         let active = index == self.active;
+        let focused = self.input.read(cx).focus_handle(cx).is_focused(window);
+        // Everything on the solid accent takes its one readable colour.
+        let on_solid = (active && focused).then(|| k.row_text(true));
         let lyrics = self.lyrics.read(cx);
         let (title, source_tag, snippet, importing) = match &row {
             Row::Local(hit) => {
@@ -694,11 +703,6 @@ impl QuickOpen {
         } else {
             k.panel_border.opacity(0.55)
         };
-        let row_active_bg = if dark {
-            k.accent(kairo_ui_kit::tokens::Step::S500).opacity(0.22)
-        } else {
-            k.surface_elevated
-        };
         let row_hover_bg = if dark {
             k.white.opacity(0.06)
         } else {
@@ -733,13 +737,7 @@ impl QuickOpen {
                         .justify_between()
                         .px_4()
                         .pb_1()
-                        .child(
-                            div()
-                                .text_size(text::MICRO.size)
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(k.accent(kairo_ui_kit::tokens::Step::S400))
-                                .child("FROM THE WEB"),
-                        )
+                        .child(section_heading("From the web", cx))
                         .child(div().text_size(text::MICRO.size).text_color(tag_fg).child(
                             if web_count == 1 {
                                 "1 match".to_owned()
@@ -765,7 +763,7 @@ impl QuickOpen {
                     .cursor_pointer()
                     .map(|d| {
                         if active {
-                            d.bg(row_active_bg)
+                            d.bg(k.row_fill(focused))
                         } else {
                             d.hover(move |s| s.bg(row_hover_bg))
                         }
@@ -793,14 +791,14 @@ impl QuickOpen {
                                     } else {
                                         FontWeight::NORMAL
                                     })
-                                    .text_color(title_fg)
+                                    .text_color(on_solid.unwrap_or(title_fg))
                                     .child(title),
                             )
                             .children(snippet.map(|s| {
                                 div()
                                     .truncate()
                                     .text_size(text::MICRO.size)
-                                    .text_color(snippet_fg)
+                                    .text_color(on_solid.unwrap_or(snippet_fg))
                                     .child(format!("“{s}”"))
                             })),
                     )
@@ -808,11 +806,11 @@ impl QuickOpen {
                         div()
                             .flex_none()
                             .text_size(text::XS.size)
-                            .text_color(if importing {
+                            .text_color(on_solid.unwrap_or(if importing {
                                 k.accent(kairo_ui_kit::tokens::Step::S400)
                             } else {
                                 tag_fg
-                            })
+                            }))
                             .child(if importing {
                                 "Importing…".to_owned()
                             } else {
@@ -958,13 +956,7 @@ impl QuickOpen {
                     .px_4()
                     .border_b_1()
                     .border_color(k.panel_border)
-                    .child(
-                        div()
-                            .text_size(text::LABEL.size)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(k.text(TextStep::T400))
-                            .child("LYRICS PREVIEW"),
-                    )
+                    .child(section_heading("Lyrics preview", cx))
                     .child(
                         Button::new("lyrics-quick-open-preview-close")
                             .cursor_pointer()
@@ -1114,8 +1106,10 @@ impl Render for QuickOpen {
         let sizes: Rc<Vec<_>> = Rc::new((0..rows_n).map(|i| self.row_size(i)).collect());
         let entity = cx.entity();
         let list: AnyElement = if rows_n > 0 {
-            v_virtual_list(cx.entity(), ids::LIST, sizes, |this, range, _, cx| {
-                range.map(|i| this.render_row(i, cx)).collect::<Vec<_>>()
+            v_virtual_list(cx.entity(), ids::LIST, sizes, |this, range, window, cx| {
+                range
+                    .map(|i| this.render_row(i, window, cx))
+                    .collect::<Vec<_>>()
             })
             .track_scroll(&self.scroll)
             .flex_1()
@@ -1386,6 +1380,7 @@ impl Render for QuickOpen {
                 .xsmall()
                 .icon(Icon::new(KairoIcon::X))
                 .accessibility_label("Clear search")
+                .tooltip("Clear search")
                 .on_click(move |_, window, cx| e.update(cx, |this, cx| this.clear(window, cx)))
         });
         let close_btn = {

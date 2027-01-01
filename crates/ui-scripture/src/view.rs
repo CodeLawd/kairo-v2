@@ -35,7 +35,7 @@ use kairo_domain::scripture::query::{Direction, is_likely_phrase_query};
 use kairo_ui_kit::coach::{anchors, coach_anchor};
 use kairo_ui_kit::components::{
     ConfirmRequest, LibraryKind, LibraryRow, LibrarySection, LibrarySectionEvent, SelectionAction,
-    SelectionBar, ZoomChanged, ZoomControl, ZoomRange, confirm,
+    SelectionBar, ZoomChanged, ZoomControl, ZoomRange, confirm, section_heading,
 };
 use kairo_ui_kit::tokens::{Step, TextStep, radius, text};
 use kairo_ui_kit::{KairoIcon, KairoThemeExt};
@@ -741,7 +741,7 @@ impl ScriptureWorkspace {
             .read(cx)
             .selected_plan()
             .is_some()
-            .then(|| self.render_items(cx));
+            .then(|| self.render_items(window, cx));
         let model_keys = self.model.clone();
         let passage_keys = cx.listener(move |this, event: &KeyDownEvent, window, cx| {
             let k = &event.keystroke;
@@ -821,7 +821,7 @@ impl ScriptureWorkspace {
                                 .truncate()
                                 .text_size(text::LABEL.size)
                                 .text_color(k.text(TextStep::T400))
-                                .child("PDF, Word, TXT, Markdown or RTF"),
+                                .child("PDF, Word or text files"),
                         ),
                 ),
         );
@@ -942,14 +942,7 @@ impl ScriptureWorkspace {
             .pt_3()
             .pb_1()
             .gap_1()
-            .child(
-                div()
-                    .flex_1()
-                    .text_size(text::XS.size)
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(k.text(TextStep::T300))
-                    .child("Playlists"),
-            )
+            .child(section_heading("Playlists", cx).flex_1())
             .child(
                 icon_button(
                     ids::IMPORT,
@@ -1036,7 +1029,7 @@ impl ScriptureWorkspace {
             div().flex_none().p_2().child(
                 div().id(ids::ITEM_FILTER).test_support().child(
                     Input::new(&self.filter)
-                        .kairo_size()
+                        .compact_size()
                         .small()
                         .prefix(Icon::new(KairoIcon::ScanSearch).size_3()),
                 ),
@@ -1220,7 +1213,7 @@ impl ScriptureWorkspace {
         let shell = div()
             .mx_1()
             .rounded(radius::md())
-            .when(selected, |d| d.bg(k.row_selected()));
+            .when(selected, |d| d.bg(k.row_fill(false)));
         if m.renaming() == Some(plan.id.as_str()) {
             let save_model = model.clone();
             let rename = self.rename.clone();
@@ -1386,7 +1379,7 @@ impl ScriptureWorkspace {
             .into_any_element()
     }
 
-    fn render_items(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_items(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let k = *cx.kairo();
         let m = self.model.read(cx);
         let total = m.open_plan_items().len();
@@ -1406,6 +1399,7 @@ impl ScriptureWorkspace {
             .collect();
         let item_page = cx.entity();
         let model = self.model.clone();
+        let focused = self.items_focus.contains_focused(window, cx);
         let band = h_flex()
             .flex_none()
             .px_3()
@@ -1474,6 +1468,8 @@ impl ScriptureWorkspace {
                 .children(filtered.into_iter().map(|(index, item)| {
                     let picked = picks.contains(&item.id);
                     let current = active.as_deref() == Some(item.id.as_str());
+                    let lit = focused && current && !picked;
+                    let tone = |step| if lit { k.row_text(true) } else { k.text(step) };
                     let over = self
                         .drag_over
                         .as_ref()
@@ -1544,7 +1540,7 @@ impl ScriptureWorkspace {
                             if picked {
                                 d.bg(k.row_selected()).text_color(k.text_primary)
                             } else if current {
-                                d.bg(k.surface_tertiary).text_color(k.text_primary)
+                                d.bg(k.row_fill(focused)).text_color(k.row_text(focused))
                             } else {
                                 d.text_color(k.text(TextStep::T300))
                                     .hover(|s| s.bg(k.surface_tertiary))
@@ -1585,7 +1581,7 @@ impl ScriptureWorkspace {
                         .child(
                             Icon::new(KairoIcon::GripVertical)
                                 .size_3()
-                                .text_color(k.text(TextStep::T600))
+                                .text_color(tone(TextStep::T600))
                                 .when(!can_reorder, |i| {
                                     i.text_color(gpui_kit::transparent_black())
                                 }),
@@ -1595,7 +1591,7 @@ impl ScriptureWorkspace {
                                 .w_4()
                                 .flex_none()
                                 .text_size(text::MICRO.size)
-                                .text_color(k.text(TextStep::T500))
+                                .text_color(tone(TextStep::T500))
                                 .child((index + 1).to_string()),
                         )
                         .child(
@@ -1609,11 +1605,11 @@ impl ScriptureWorkspace {
                             div()
                                 .flex_none()
                                 .text_size(text::MICRO.size)
-                                .text_color(if item.available {
-                                    k.text(TextStep::T500)
+                                .text_color(tone(if item.available {
+                                    TextStep::T500
                                 } else {
-                                    k.text(TextStep::T600)
-                                })
+                                    TextStep::T600
+                                }))
                                 .when(!item.available, |d| d.line_through())
                                 .child(item.translation.to_uppercase()),
                         )
@@ -1678,11 +1674,11 @@ impl ScriptureWorkspace {
         } else {
             translation.clone()
         };
-        // Toolbar controls share the search field's 36 px height.
+        // Toolbar controls share the search field's 28 px height.
         let translation_select = Button::new(ids::TRANSLATION)
             .cursor_pointer()
-            .with_size(gpui_kit::component::Size::Medium)
-            .h(px(36.))
+            .compact_size()
+            .h(px(28.))
             .w(px(96.))
             .label(label.clone())
             .dropdown_caret(true)
@@ -1736,7 +1732,7 @@ impl ScriptureWorkspace {
                                 .flex_1()
                                 .child(
                                     Input::new(&self.query)
-                                        .kairo_size()
+                                        .compact_size()
                                         .small()
                                         .prefix(
                                             Icon::new(if loading {
@@ -1768,8 +1764,8 @@ impl ScriptureWorkspace {
                         .child(
                             Button::new(ids::RECENTS)
                                 .cursor_pointer()
-                                .with_size(gpui_kit::component::Size::Medium)
-                                .size(px(36.))
+                                .small()
+                                .size(px(28.))
                                 .icon(Icon::new(KairoIcon::ChevronDown))
                                 .disabled(recents_empty)
                                 .accessibility_label("Recent lookups")
@@ -1791,7 +1787,8 @@ impl ScriptureWorkspace {
             let in_use = m.live_plan().and_then(|l| l.plan_id.as_deref()) == Some(plan.id.as_str());
             Button::new(ids::USE_FOR_SERVICE)
                 .cursor_pointer()
-                .small()
+                .compact_size()
+                .h(px(28.))
                 .icon(Icon::new(KairoIcon::BookOpen))
                 .label(if in_use {
                     "In use for this service"
@@ -1818,9 +1815,8 @@ impl ScriptureWorkspace {
                 let model = model.clone();
                 Button::new(ids::SAVE_TO_PLAYLIST)
                     .cursor_pointer()
-                    .with_size(gpui_kit::component::Size::Medium)
-                    .h(px(36.))
-                    .px(px(12.))
+                    .compact_size()
+                    .h(px(28.))
                     .icon(Icon::new(KairoIcon::Plus))
                     .label("Add to playlist")
                     .dropdown_caret(true)
@@ -1874,6 +1870,8 @@ impl ScriptureWorkspace {
     ) -> AnyElement {
         let k = *cx.kairo();
         let active = self.bar.active;
+        // Enter takes the lit row only while the field has the keys.
+        let focused = self.bar.focused;
         let footer = items
             .iter()
             .any(|i| matches!(i, BarItem::Verse(r) if rows::is_within_chapter(r)));
@@ -1884,7 +1882,7 @@ impl ScriptureWorkspace {
                 .test_support()
                 .role(Role::ListBox)
                 .absolute()
-                .top(px(36.))
+                .top(px(28.))
                 .left_0()
                 .w_full()
                 .min_w(px(460.))
@@ -1897,6 +1895,8 @@ impl ScriptureWorkspace {
                 })
                 .children(items.into_iter().enumerate().map(|(index, item)| {
                     let on = active == Some(index);
+                    let lit = on && focused;
+                    let tone = |step| if lit { k.row_text(true) } else { k.text(step) };
                     let pick = item.clone();
                     let chapter_pick = item.clone();
                     let row = h_flex()
@@ -1921,7 +1921,7 @@ impl ScriptureWorkspace {
                         .text_size(text::XS.size)
                         .map(|d| {
                             if on {
-                                d.bg(k.surface_tertiary)
+                                d.bg(k.row_fill(focused))
                             } else {
                                 d.hover(|s| s.bg(k.surface_tertiary))
                             }
@@ -1940,35 +1940,35 @@ impl ScriptureWorkspace {
                             .child(
                                 Icon::new(KairoIcon::Clock)
                                     .size_3()
-                                    .text_color(k.text(TextStep::T500)),
+                                    .text_color(tone(TextStep::T500)),
                             )
                             .child(
                                 div()
                                     .flex_1()
                                     .truncate()
                                     .font_weight(FontWeight::MEDIUM)
-                                    .text_color(k.text(TextStep::T200))
+                                    .text_color(tone(TextStep::T200))
                                     .child(reference.clone()),
                             ),
                         BarItem::Book(book) => row
                             .child(
                                 Icon::new(KairoIcon::BookOpen)
                                     .size_3()
-                                    .text_color(k.text(TextStep::T500)),
+                                    .text_color(tone(TextStep::T500)),
                             )
                             .child(
                                 div()
                                     .flex_1()
                                     .truncate()
                                     .font_weight(FontWeight::MEDIUM)
-                                    .text_color(k.text(TextStep::T200))
+                                    .text_color(tone(TextStep::T200))
                                     .child(book.value.trim().to_owned()),
                             )
                             .when(index == 0, |d| {
                                 d.child(
                                     div()
                                         .text_size(text::MICRO.size)
-                                        .text_color(k.text(TextStep::T500))
+                                        .text_color(tone(TextStep::T500))
                                         .child("Tab"),
                                 )
                             }),
@@ -1984,7 +1984,7 @@ impl ScriptureWorkspace {
                                         ranges.push((
                                             start..plain.len(),
                                             HighlightStyle {
-                                                color: Some(k.text_primary),
+                                                color: Some(k.row_text(lit)),
                                                 font_weight: Some(FontWeight::SEMIBOLD),
                                                 ..Default::default()
                                             },
@@ -1999,7 +1999,7 @@ impl ScriptureWorkspace {
                                             div()
                                                 .text_size(text::SM.size)
                                                 .line_height(px(20.))
-                                                .text_color(k.text(TextStep::T300))
+                                                .text_color(tone(TextStep::T300))
                                                 .line_clamp(2)
                                                 .child(
                                                     StyledText::new(plain).with_highlights(ranges),
@@ -2010,7 +2010,7 @@ impl ScriptureWorkspace {
                                                 .mt_1()
                                                 .text_size(text::LABEL.size)
                                                 .font_weight(FontWeight::MEDIUM)
-                                                .text_color(k.text(TextStep::T500))
+                                                .text_color(tone(TextStep::T500))
                                                 .child(format!(
                                                     "{} · {}",
                                                     result.reference, result.translation
@@ -2024,14 +2024,14 @@ impl ScriptureWorkspace {
                                         .flex_none()
                                         .truncate()
                                         .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(k.text_primary)
+                                        .text_color(k.row_text(lit))
                                         .child(result.reference.clone()),
                                 )
                                 .child(
                                     div()
                                         .flex_1()
                                         .truncate()
-                                        .text_color(k.text(TextStep::T400))
+                                        .text_color(tone(TextStep::T400))
                                         .child(text_body),
                                 )
                             };
@@ -2054,6 +2054,7 @@ impl ScriptureWorkspace {
                                                 )),
                                                 "Verse",
                                             )
+                                            .when(lit, |b| b.text_color(k.row_text(true)))
                                             .tooltip(SharedString::from(format!(
                                                 "Add {} only (Enter)",
                                                 result.reference
@@ -2073,6 +2074,7 @@ impl ScriptureWorkspace {
                                                 SharedString::from(ids::suggestion_chapter(index)),
                                                 "Chapter",
                                             )
+                                            .when(lit, |b| b.text_color(k.row_text(true)))
                                             .tooltip(SharedString::from(format!(
                                                 "Add all of {book} (Shift+Enter)"
                                             )))
@@ -2113,9 +2115,8 @@ impl ScriptureWorkspace {
             .button_trigger(
                 Button::new("scripture-options-trigger")
                     .cursor_pointer()
-                    .with_size(gpui_kit::component::Size::Medium)
-                    .h(px(36.))
-                    .px(px(12.))
+                    .compact_size()
+                    .h(px(28.))
                     .icon(Icon::new(KairoIcon::SlidersHorizontal))
                     .label("Options")
                     .accessibility_label("Scripture options"),
@@ -2173,13 +2174,6 @@ impl ScriptureWorkspace {
                 };
                 let pick_model = model.clone();
                 let settings_model = model.clone();
-                let heading = |title: &'static str| {
-                    div()
-                        .text_size(text::LABEL.size)
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(k.text(TextStep::T500))
-                        .child(title)
-                };
                 let example = format!("John 3:16 ({current})");
                 v_flex()
                     .w(px(320.))
@@ -2188,7 +2182,7 @@ impl ScriptureWorkspace {
                     .child(
                         v_flex()
                             .gap_2()
-                            .child(heading("Bible"))
+                            .child(section_heading("Bible", cx))
                             .child(
                                 Button::new("scripture-default-bible")
                                     .cursor_pointer()
@@ -2251,7 +2245,7 @@ impl ScriptureWorkspace {
                     .child(
                         v_flex()
                             .gap_1()
-                            .child(heading("On slides"))
+                            .child(section_heading("On slides", cx))
                             .child(toggle(
                                 "scripture-opt-numbers",
                                 "Show verse numbers",

@@ -1475,6 +1475,7 @@ impl ThemeInspector {
             .xsmall()
             .icon(Icon::new(KairoIcon::ChevronDown))
             .accessibility_label("Preset sizes")
+            .tooltip("Preset sizes")
             .popover_trigger()
             .dropdown_menu(move |mut menu, _, _| {
                 for size in panels::SIZE_PRESETS {
@@ -1901,6 +1902,7 @@ impl ThemeInspector {
                     KairoIcon::EyeOff
                 }))
                 .accessibility_label(if on { "Hide backdrop" } else { "Show backdrop" })
+                .tooltip(if on { "Hide backdrop" } else { "Show backdrop" })
                 .on_click(move |_, _, cx| {
                     this.update(cx, |t, cx| {
                         t.edit(
@@ -2307,6 +2309,7 @@ impl ThemeInspector {
             let stroke_on = el.stroke.enabled;
             let eye = {
                 let (this, sid) = (this.clone(), id.clone());
+                let eye_label = format!("{} {noun}", if stroke_on { "Hide" } else { "Show" });
                 Button::new(ids::STROKE_EYE)
                     .cursor_pointer()
                     .ghost()
@@ -2316,10 +2319,8 @@ impl ThemeInspector {
                     } else {
                         KairoIcon::EyeOff
                     }))
-                    .accessibility_label(format!(
-                        "{} {noun}",
-                        if stroke_on { "Hide" } else { "Show" }
-                    ))
+                    .accessibility_label(eye_label.clone())
+                    .tooltip(eye_label)
                     .on_click(move |_, _, cx| {
                         let id = sid.clone();
                         this.update(cx, |t, cx| {

@@ -1314,9 +1314,9 @@ impl ImportDialog {
                     .rounded(radius::lg())
                     .map(|d| {
                         if selected {
-                            d.bg(k.row_selected())
+                            d.bg(k.row_fill(false))
                         } else {
-                            d.hover(|s| s.bg(k.surface_elevated))
+                            d.hover(|s| s.bg(k.surface_tertiary))
                         }
                     })
                     .cursor_pointer()
@@ -1749,7 +1749,7 @@ impl ImportDialog {
             .when(q.action == FileAction::Skip, |d| d.opacity(0.6))
             .map(|d| {
                 if selected {
-                    d.bg(k.row_selected())
+                    d.bg(k.row_fill(false))
                 } else {
                     d.hover(|s| s.bg(k.surface_tertiary))
                 }
@@ -1812,6 +1812,7 @@ impl ImportDialog {
                         "Remove {} from this import",
                         q.song.title
                     )))
+                    .tooltip("Remove from this import")
                     .on_click(move |_, _, cx| {
                         cx.stop_propagation();
                         rm.update(cx, |this, cx| this.remove_queued(&k2, cx))
@@ -2205,6 +2206,7 @@ impl Render for ImportDialog {
                                 .small()
                                 .icon(Icon::new(KairoIcon::X))
                                 .accessibility_label("Close")
+                                .tooltip("Close")
                                 .on_click(move |_, _, cx| {
                                     close.update(cx, |this, cx| this.close(cx))
                                 }),
