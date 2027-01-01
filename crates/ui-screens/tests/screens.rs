@@ -206,25 +206,25 @@ fn opens_selected_screen_and_group_switch_saves(cx: &mut TestAppContext) {
     );
 }
 #[gpui_kit::test]
-fn show_panels_persist_and_reopen(cx: &mut TestAppContext) {
+fn screens_always_opens_on_the_first_screen(cx: &mut TestAppContext) {
     let fake = Arc::new(Fake::new());
     let o = open(cx, fake.clone(), None);
     click(cx, &o, "screens-show");
-    assert_eq!(
-        fake.ui
-            .lock()
-            .unwrap()
-            .get("show:selected")
-            .map(String::as_str),
-        Some("show:setup")
-    );
     assert!(shows(cx, &o, "screens-transition"));
+    // Saved by older versions, which reopened on Looks & transition.
+    fake.ui
+        .lock()
+        .unwrap()
+        .insert("show:selected".into(), "show:setup".into());
+    let first = fake.snapshot.lock().unwrap().settings.overlay.outputs[0]
+        .id
+        .clone();
     let reopened = open(cx, fake, None);
     assert_eq!(
         reopened
             .view
             .read_with(cx, |v, _| v.selected().map(str::to_owned)),
-        Some("show:setup".into())
+        Some(first)
     );
 }
 #[gpui_kit::test]

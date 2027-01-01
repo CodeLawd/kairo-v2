@@ -2,7 +2,7 @@ use kairo_domain::overlay::*;
 use kairo_domain::overlay_defaults::make_overlay_output;
 use kairo_domain::settings::AppSettings;
 use serde_json::json;
-use ui_screens::model::{Edit, apply, initial_selection, look_applies};
+use ui_screens::model::{Edit, apply, look_applies};
 
 #[test]
 fn edits_use_current_outputs_and_delete_the_context_target() {
@@ -69,14 +69,7 @@ fn last_audience_and_missing_targets_are_rejected() {
 }
 
 #[test]
-fn remembered_show_panels_and_lobby_layers() {
-    let mut s = AppSettings::defaults(kairo_domain::overlay_defaults::normalize_overlay_settings(
-        None,
-    ));
-    s.overlay.outputs.clear();
-    for key in ["show:setup", "show:looks", "show:transition", "show:check"] {
-        assert_eq!(initial_selection(&s, None, Some(key)).as_deref(), Some(key));
-    }
+fn lobby_layers() {
     let mut output = make_overlay_output("lobby", OverlayOutputKind::Screen);
     output.source = OutputSource::Playlist;
     assert!(!look_applies(&output, "scripture"));

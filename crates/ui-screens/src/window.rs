@@ -197,11 +197,8 @@ impl ScreensWindow {
             Ok(next) => {
                 let first = self.snapshot.is_none();
                 if first {
-                    self.selected = model::initial_selection(
-                        &next.settings,
-                        self.initial.as_deref(),
-                        self.backend.read_ui(model::SELECTION_KEY).as_deref(),
-                    );
+                    self.selected =
+                        model::initial_selection(&next.settings, self.initial.as_deref());
                 }
                 self.snapshot = Some(next);
                 if first {
@@ -343,7 +340,6 @@ impl ScreensWindow {
     }
     pub fn select(&mut self, key: String, window: &mut Window, cx: &mut Context<Self>) {
         if model::SHOW_KEYS.contains(&key.as_str()) {
-            self.backend.write_ui(model::SELECTION_KEY, key.clone());
             self.backend.write_ui(&key, "true".into());
         }
         self.selected = Some(key);

@@ -9,7 +9,6 @@ use kairo_domain::settings::AppSettings;
 use kairo_domain::theme_library::{assign_theme_to_output, with_default_themes};
 use serde_json::{Value, json};
 
-pub const SELECTION_KEY: &str = "show:selected";
 pub const SHOW_KEYS: &[&str] = &["show:setup", "show:looks", "show:transition", "show:check"];
 
 #[derive(Clone, Debug)]
@@ -58,11 +57,7 @@ pub fn kind_title(kind: OverlayOutputKind) -> &'static str {
     }
 }
 
-pub fn initial_selection(
-    s: &AppSettings,
-    initial: Option<&str>,
-    remembered: Option<&str>,
-) -> Option<String> {
+pub fn initial_selection(s: &AppSettings, initial: Option<&str>) -> Option<String> {
     if let Some(kind) = initial.and_then(|s| s.strip_prefix("kind:")) {
         return s
             .overlay
@@ -73,7 +68,6 @@ pub fn initial_selection(
     }
     initial
         .filter(|s| !s.starts_with("add:"))
-        .or(remembered.filter(|s| SHOW_KEYS.contains(s)))
         .map(str::to_owned)
         .or_else(|| s.overlay.outputs.first().map(|o| o.id.clone()))
         .or_else(|| {
