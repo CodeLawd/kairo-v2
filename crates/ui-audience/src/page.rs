@@ -2095,7 +2095,7 @@ impl AudiencePage {
         let new_button = |id: &'static str, cx: &mut Context<Self>| {
             Button::new(id)
                 .cursor_pointer()
-                .primary()
+                .outline()
                 .small()
                 .w_full()
                 .mt_2p5()
@@ -2944,12 +2944,13 @@ impl AudiencePage {
                 }))
                 .into_any_element()
         } else if questions.is_empty() {
+            let closed = self.state.session.is_none() && self.state.sources.is_empty();
             let (title, body) = if searching {
                 (
                     "No questions match",
                     "Try fewer words, or look in another tab.",
                 )
-            } else if self.state.session.is_none() && self.state.sources.is_empty() {
+            } else if closed {
                 (
                     "No engagement open",
                     "Start or open an engagement to take questions.",
@@ -2960,6 +2961,9 @@ impl AudiencePage {
             EmptyState::new(ids::QUESTIONS_EMPTY, title)
                 .icon(KairoIcon::MessageSquare)
                 .body(body)
+                .when(closed && !searching, |e| {
+                    e.action(new_engagement("engage-new-questions", cx))
+                })
                 .into_any_element()
         } else {
             let this = cx.entity();
@@ -3458,6 +3462,7 @@ impl AudiencePage {
             let none = EmptyState::new(ids::POLLS_NONE, "No engagement open")
                 .icon(KairoIcon::ListChecks)
                 .body("Start or open an engagement to run polls.")
+                .action(new_engagement("engage-new-polls", cx))
                 .into_any_element();
             return (None, None, none);
         }
@@ -3478,10 +3483,13 @@ impl AudiencePage {
             .on_click(cx.listener(|t, _, w, cx| t.open_poll(None, w, cx)))
             .into_any_element();
         let body = if polls.is_empty() {
-            EmptyState::new(ids::POLLS_EMPTY, "No polls yet")
+            // The button sits with the words, not in the toolbar too.
+            let none = EmptyState::new(ids::POLLS_EMPTY, "No polls yet")
                 .icon(KairoIcon::ListChecks)
                 .body("Ask the room a question with a few answers to pick from.")
-                .into_any_element()
+                .action(new_poll)
+                .into_any_element();
+            return (None, None, none);
         } else {
             v_flex()
                 .id("engage-polls")
@@ -4953,6 +4961,17 @@ impl Render for AudiencePage {
 
 /// The middle column's toolbar extras (leading, trailing) and its body.
 type Pane = (Option<AnyElement>, Option<AnyElement>, AnyElement);
+
+/// Starts an engagement from an empty pane.
+fn new_engagement(id: &'static str, cx: &mut Context<AudiencePage>) -> Button {
+    Button::new(id)
+        .cursor_pointer()
+        .primary()
+        .small()
+        .icon(Icon::new(KairoIcon::Plus))
+        .label("New engagement")
+        .on_click(cx.listener(|t, _, w, cx| t.open_new(w, cx)))
+}
 
 /// The accessible name of a question-style control: its row's label.
 fn style_label(key: &str) -> &'static str {

@@ -37,6 +37,17 @@ impl Teleprompter {
                 EmptyState::new("teleprompter-empty", "No saved scripts yet")
                     .icon(KairoIcon::FileText)
                     .body("Write one in the editor, or import a Word or PDF file.")
+                    .action(
+                        Button::new("teleprompter-empty-import")
+                            .outline()
+                            .xsmall()
+                            .icon(Icon::new(KairoIcon::Upload))
+                            .label("Import script")
+                            .disabled(self.busy)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.request(Request::Import, window, cx)
+                            })),
+                    )
                     .compact()
             } else {
                 EmptyState::new("teleprompter-no-match", "No scripts match")

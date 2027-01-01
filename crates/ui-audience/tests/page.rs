@@ -880,6 +880,8 @@ fn without_an_engagement_polls_say_so(cx: &mut TestAppContext) {
     let o = open(cx, core);
     act(cx, &o, |p, _, cx| p.set_activity(Activity::Polls, cx));
     assert!(exists(cx, &o, ids::POLLS_NONE));
+    click(cx, &o, "engage-new-polls");
+    assert!(exists(cx, &o, ids::NEW_START));
 }
 
 #[gpui_kit::test]

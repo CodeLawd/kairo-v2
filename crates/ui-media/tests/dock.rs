@@ -425,6 +425,18 @@ fn dragging_the_edge_resizes_and_far_down_closes(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn an_empty_library_offers_to_add_files(cx: &mut TestAppContext) {
+    let core = Core::new(library(0, &[]));
+    let o = open(cx, core.clone(), true);
+    assert!(exists(cx, &o, ids::NO_ITEMS));
+    click(cx, &o, "media-empty-images");
+    assert!(
+        core.calls()
+            .contains(&MediaCall::ImportFiles(ImportKind::Image))
+    );
+}
+
+#[gpui_kit::test]
 fn no_folder_shows_the_choose_folder_state(cx: &mut TestAppContext) {
     let mut empty = library(0, &[]);
     empty.folder.clear();

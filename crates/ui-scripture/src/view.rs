@@ -1011,7 +1011,20 @@ impl ScriptureWorkspace {
                 d.child(
                     EmptyState::new("scripture-no-playlists", "No playlists yet")
                         .icon(KairoIcon::ListMusic)
-                        .body("Upload sermon notes above, or create one with ＋.")
+                        .body("Upload sermon notes above, or start an empty one.")
+                        .action({
+                            let model = model.clone();
+                            Button::new("scripture-empty-new-playlist")
+                                .cursor_pointer()
+                                .outline()
+                                .xsmall()
+                                .icon(Icon::new(KairoIcon::Plus))
+                                .label("New playlist")
+                                .disabled(m.creating())
+                                .on_click(move |_, _, cx| {
+                                    model.update(cx, |m, cx| m.create_playlist(false, cx))
+                                })
+                        })
                         .compact(),
                 )
             })
@@ -2429,7 +2442,16 @@ impl ScriptureWorkspace {
                     ),
                 )
                 .icon(KairoIcon::ListMusic)
-                .body("Search a passage above, then add it to this playlist.")
+                .body("Find a passage, then add it to this playlist.")
+                .action(
+                    Button::new("scripture-empty-find")
+                        .cursor_pointer()
+                        .primary()
+                        .small()
+                        .icon(Icon::new(KairoIcon::ScanSearch))
+                        .label("Find a passage")
+                        .on_click(cx.listener(|this, _, window, cx| this.focus_query(window, cx))),
+                )
             } else {
                 EmptyState::new(ids::EMPTY, "Find a passage")
                     .icon(KairoIcon::BookOpen)

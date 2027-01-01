@@ -1081,7 +1081,35 @@ impl MediaDockView {
             div().absolute().size_full().flex().child(
                 EmptyState::new(ids::NO_ITEMS, "No backgrounds yet")
                     .icon(KairoIcon::Images)
-                    .body("Drop images or videos here, or open a playlist and add media.")
+                    .body("Drop images or videos here, or choose files.")
+                    .action({
+                        let model = self.model.clone();
+                        Button::new("media-empty-images")
+                            .cursor_pointer()
+                            .outline()
+                            .xsmall()
+                            .label("Add images")
+                            .disabled(adding)
+                            .on_click(move |_, _, cx| {
+                                model.update(cx, |m, cx| {
+                                    m.import_files(crate::backend::ImportKind::Image, cx)
+                                })
+                            })
+                    })
+                    .action({
+                        let model = self.model.clone();
+                        Button::new("media-empty-videos")
+                            .cursor_pointer()
+                            .outline()
+                            .xsmall()
+                            .label("Add videos")
+                            .disabled(adding)
+                            .on_click(move |_, _, cx| {
+                                model.update(cx, |m, cx| {
+                                    m.import_files(crate::backend::ImportKind::Video, cx)
+                                })
+                            })
+                    })
                     .compact(),
             )
         });
