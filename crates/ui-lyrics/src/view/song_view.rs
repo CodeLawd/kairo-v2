@@ -333,6 +333,9 @@ impl SongControls {
     }
 }
 
+/// The song header is one row from this pane width, two below it.
+const ONE_ROW_HEADER: f32 = 780.;
+
 impl LyricsWorkspace {
     /// The song view answers keys: it has focus, and nobody is typing in it.
     fn takes_keys(&self, window: &Window, cx: &App) -> bool {
@@ -1002,8 +1005,10 @@ impl LyricsWorkspace {
             .button_trigger(
                 Button::new(ids::TRANSITION)
                     .cursor_pointer()
-                    .outline()
+                    .ghost()
                     .small()
+                    .h_7()
+                    .icon(Icon::new(KairoIcon::MonitorPlay))
                     .label(label)
                     .accessibility_label(format!("Lyrics transition: {label}"))
                     .tooltip("How lyrics change on each screen")
@@ -1029,7 +1034,8 @@ impl LyricsWorkspace {
         Button::new(ids::ACTIONS)
             .cursor_pointer()
             .ghost()
-            .xsmall()
+            .small()
+            .size_7()
             .icon(Icon::new(KairoIcon::MoreHorizontal))
             .accessibility_label("Song actions")
             .tooltip("Song actions")
@@ -1204,6 +1210,7 @@ impl LyricsWorkspace {
             Button::new(ids::DONE)
                 .cursor_pointer()
                 .small()
+                .h_7()
                 .icon(Icon::new(KairoIcon::Check))
                 .label("Done")
                 .on_click(move |_, _, cx| model.update(cx, |m, cx| m.clear_slide_picks(cx)))
@@ -1228,6 +1235,7 @@ impl LyricsWorkspace {
                 .cursor_pointer()
                 .ghost()
                 .small()
+                .h_7()
                 .icon(Icon::new(KairoIcon::Keyboard))
                 .label(if on { "Hotkeys on" } else { "Hotkeys off" })
                 .accessibility_label(label)
@@ -1253,8 +1261,9 @@ impl LyricsWorkspace {
             };
             Button::new(ids::BACK)
                 .cursor_pointer()
-                .outline()
+                .ghost()
                 .small()
+                .size_7()
                 .icon(Icon::new(KairoIcon::Undo))
                 .accessibility_label(label)
                 .tooltip(format!("{label} (⌫)"))
@@ -1347,6 +1356,72 @@ impl LyricsWorkspace {
                 })
                 .collect()
         };
+        // Live, view, song: space tells the groups apart.
+        let live_group = h_flex()
+            .flex_none()
+            .gap_1()
+            .child(back)
+            .children(hotkeys)
+            .children(done);
+        let search = div().id(ids::SEARCH).test_support().min_w_0().child(
+            Input::new(&self.song.search)
+                .compact_size()
+                .small()
+                .cleanable(true)
+                .prefix(Icon::new(KairoIcon::Search).size_3())
+                .when_some(count, |i, c| i.suffix(c)),
+        );
+        let edit = self.model.clone();
+        let song_group = h_flex()
+            .flex_none()
+            .gap_1()
+            .child(self.render_transition(cx))
+            .child(
+                Button::new(super::ids::EDIT)
+                    .cursor_pointer()
+                    .outline()
+                    .small()
+                    .h_7()
+                    .icon(Icon::new(KairoIcon::Edit2))
+                    .label("Edit")
+                    .on_click(move |_, _, cx| edit.update(cx, |m, cx| m.edit(cx))),
+            )
+            .child(self.render_actions(&song, cx));
+        let title = div().flex_1().min_w_0().child(header);
+        let zoom = self.song.zoom.clone();
+        let toolbar = v_flex()
+            .flex_none()
+            .gap_2()
+            .px_4()
+            .py_3()
+            .bg(k.surface)
+            .map(|d| {
+                if self.song.width.get() >= ONE_ROW_HEADER {
+                    d.child(
+                        h_flex()
+                            .gap_4()
+                            .child(title)
+                            .child(live_group)
+                            .child(
+                                h_flex()
+                                    .flex_none()
+                                    .gap_1()
+                                    .child(search.w_48())
+                                    .child(zoom),
+                            )
+                            .child(song_group),
+                    )
+                } else {
+                    d.child(h_flex().gap_4().child(title).child(song_group))
+                        .child(
+                            h_flex()
+                                .gap_2()
+                                .child(live_group)
+                                .child(search.flex_1())
+                                .child(zoom),
+                        )
+                }
+            });
         let measured = self.song.width.clone();
         let view = cx.entity();
         v_flex()
@@ -1367,50 +1442,7 @@ impl LyricsWorkspace {
             .flex_1()
             .min_h_0()
             .min_w_0()
-            .child(
-                h_flex()
-                    .flex_none()
-                    .flex_wrap()
-                    .justify_between()
-                    .gap_3()
-                    .px_4()
-                    .py_3()
-                    .bg(k.surface)
-                    .child(div().flex_1().min_w_0().child(header))
-                    .child(
-                        h_flex()
-                            .max_w_full()
-                            .flex_wrap()
-                            .justify_end()
-                            .gap_2()
-                            .children(hotkeys)
-                            .children(done)
-                            .child(back)
-                            .child(
-                                div().id(ids::SEARCH).test_support().w_48().child(
-                                    Input::new(&self.song.search)
-                                        .compact_size()
-                                        .small()
-                                        .cleanable(true)
-                                        .prefix(Icon::new(KairoIcon::Search).size_3())
-                                        .when_some(count, |i, c| i.suffix(c)),
-                                ),
-                            )
-                            .child(self.song.zoom.clone())
-                            .child(self.render_transition(cx))
-                            .child(self.render_actions(&song, cx))
-                            .child({
-                                let edit = self.model.clone();
-                                Button::new(super::ids::EDIT)
-                                    .cursor_pointer()
-                                    .outline()
-                                    .small()
-                                    .icon(Icon::new(KairoIcon::Edit2))
-                                    .label("Edit")
-                                    .on_click(move |_, _, cx| edit.update(cx, |m, cx| m.edit(cx)))
-                            }),
-                    ),
-            )
+            .child(toolbar)
             .children(error.map(|e| {
                 div()
                     .id(ids::SEND_ERROR)
