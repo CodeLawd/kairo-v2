@@ -27,6 +27,7 @@ use gpui_kit::{
     ScrollStrategy, SharedString, StatefulInteractiveElement, Styled, StyledText, Subscription,
     Window, canvas, deferred, div, prelude::FluentBuilder, px, size,
 };
+use kairo_core_gpui::thumbnails::{Thumbnail, ThumbnailRequest, Thumbnails};
 use kairo_domain::collections::{DEFAULT_LIBRARY_ID, LibrariesCommand, LibraryKind as DomainKind};
 use kairo_domain::media_order::DropPosition;
 use kairo_domain::overlay_content::format_overlay_verse_text;
@@ -162,6 +163,8 @@ pub struct ScriptureWorkspace {
     grid_width: Rc<Cell<f32>>,
     lines: Rc<Vec<GridLine>>,
     card_size: (f32, f32),
+    /// The cards' words as the output draws them.
+    words: Entity<Thumbnails>,
     page_focus: FocusHandle,
     items_focus: FocusHandle,
     passages_focus: FocusHandle,
@@ -298,6 +301,10 @@ impl ScriptureWorkspace {
                 cx.stop_propagation();
             }
         }));
+        // Room for every card in view at the smallest zoom, so none is
+        // evicted and drawn again on each frame.
+        let words = cx.new(|cx| Thumbnails::new((640, 360), 160, 2, cx));
+        subs.push(cx.observe(&words, |_, _, cx| cx.notify()));
         Self {
             model,
             rail: None,
@@ -312,6 +319,7 @@ impl ScriptureWorkspace {
             grid_width: Rc::new(Cell::new(800.0)),
             lines: Rc::new(Vec::new()),
             card_size: (180.0, 101.0),
+            words,
             page_focus: cx.focus_handle(),
             items_focus: cx.focus_handle(),
             passages_focus: cx.focus_handle(),
@@ -2574,6 +2582,7 @@ impl ScriptureWorkspace {
                 row, first, count, ..
             } => {
                 let options = m.options().clone();
+                let cards = rows[*row].cards[*first..first + count].to_vec();
                 let start = rows::flat_index_at(rows, *row, 0);
                 let (w, slide_h) = self.card_size;
                 let cue = m.cue();
@@ -2583,65 +2592,72 @@ impl ScriptureWorkspace {
                 h_flex()
                     .items_start()
                     .gap(px(rows::CARD_GAP))
-                    .children(
-                        rows[*row].cards[*first..first + count]
-                            .iter()
-                            .enumerate()
-                            .map(|(offset, card)| {
-                                let local = first + offset;
-                                let flat = start + local;
-                                let reference =
-                                    kairo_domain::scripture::query::verse_reference_line(
-                                        card.result.verses.first(),
-                                        &card.result.reference,
-                                        &card.result.translation,
-                                        options.show_translation,
-                                    );
-                                let body = format_overlay_verse_text(
-                                    &card.result.verses,
-                                    options.show_verse_numbers,
-                                    Some(options.max_verses),
+                    .children(cards.iter().enumerate().map(|(offset, card)| {
+                        let local = first + offset;
+                        let flat = start + local;
+                        let reference = kairo_domain::scripture::query::verse_reference_line(
+                            card.result.verses.first(),
+                            &card.result.reference,
+                            &card.result.translation,
+                            options.show_translation,
+                        );
+                        let body = format_overlay_verse_text(
+                            &card.result.verses,
+                            options.show_verse_numbers,
+                            Some(options.max_verses),
+                        );
+                        let words = options
+                            .background
+                            .theme
+                            .as_ref()
+                            .zip(body.as_ref())
+                            .and_then(|(theme, body)| {
+                                let request = ThumbnailRequest::new(
+                                    theme.clone(),
+                                    reference.clone(),
+                                    body.clone(),
+                                    vec![],
                                 );
-                                let model = self.model.clone();
-                                let focus = self.page_focus.clone();
-                                let page = page.clone();
-                                let item_id = card.plan_item_id.clone();
-                                let card =
-                                    VerseCard::new(
-                                        SharedString::from(ids::card(flat)),
-                                        card.result.reference.clone(),
-                                    )
-                                    .slide(reference, body.map(Into::into))
-                                    .number(local + 1)
-                                    .size(w, slide_h)
-                                    .background(options.background.clone())
-                                    .live(cue && flat == active)
-                                    .current(picks.contains(&flat) || flat == active)
-                                    .sending(card.send_status == SendStatus::Sending)
-                                    .on_click(
-                                        move |event, window, cx| {
-                                            focus.focus(window, cx);
-                                            match gesture(event) {
-                                                Some(g) => model
-                                                    .update(cx, |m, cx| m.pick_card(flat, g, cx)),
-                                                None => model
-                                                    .update(cx, |m, cx| m.select_card(flat, cx)),
-                                            }
-                                        },
-                                    );
-                                let Some(item_id) = item_id else {
-                                    return card.into_any_element();
-                                };
-                                // Playlist verses: edit their words or remove them.
-                                div()
-                                    .id(SharedString::from(ids::card_menu(flat)))
-                                    .child(card)
-                                    .context_menu(move |menu, _, _| {
-                                        playlist_item_menu(menu, &page, &item_id, Some(local))
-                                    })
-                                    .into_any_element()
-                            }),
-                    )
+                                match self.words.update(cx, |w, cx| w.get(&request, cx)) {
+                                    Thumbnail::Ready(image) => Some(image),
+                                    Thumbnail::Pending | Thumbnail::Failed => None,
+                                }
+                            });
+                        let model = self.model.clone();
+                        let focus = self.page_focus.clone();
+                        let page = page.clone();
+                        let item_id = card.plan_item_id.clone();
+                        let card = VerseCard::new(
+                            SharedString::from(ids::card(flat)),
+                            card.result.reference.clone(),
+                        )
+                        .slide(reference, body.map(Into::into))
+                        .words(words)
+                        .number(local + 1)
+                        .size(w, slide_h)
+                        .background(options.background.clone())
+                        .live(cue && flat == active)
+                        .current(picks.contains(&flat) || flat == active)
+                        .sending(card.send_status == SendStatus::Sending)
+                        .on_click(move |event, window, cx| {
+                            focus.focus(window, cx);
+                            match gesture(event) {
+                                Some(g) => model.update(cx, |m, cx| m.pick_card(flat, g, cx)),
+                                None => model.update(cx, |m, cx| m.select_card(flat, cx)),
+                            }
+                        });
+                        let Some(item_id) = item_id else {
+                            return card.into_any_element();
+                        };
+                        // Playlist verses: edit their words or remove them.
+                        div()
+                            .id(SharedString::from(ids::card_menu(flat)))
+                            .child(card)
+                            .context_menu(move |menu, _, _| {
+                                playlist_item_menu(menu, &page, &item_id, Some(local))
+                            })
+                            .into_any_element()
+                    }))
                     .into_any_element()
             }
         }

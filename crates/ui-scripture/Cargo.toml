@@ -8,6 +8,7 @@ publish = false
 futures-channel = "0.3"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 gpui-kit.workspace = true
+kairo-core-gpui = { path = "../kairo-core-gpui" }
 kairo-domain = { path = "../kairo-domain" }
 kairo-scene = { path = "../kairo-scene" }
 kairo-ui-kit = { path = "../kairo-ui-kit" }

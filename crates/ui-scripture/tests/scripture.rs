@@ -1090,6 +1090,41 @@ fn the_grid_builds_only_what_is_on_screen(cx: &mut TestAppContext) {
     assert!(!exists(cx, &opened, &ids::card(0)));
 }
 
+/// The default scripture theme with a box behind the verse and one over it.
+fn boxed_theme() -> kairo_domain::overlay::OverlayTheme {
+    use kairo_domain::overlay::{OverlayElementKind, OverlayOutputKind};
+    use kairo_domain::overlay_elements::create_overlay_element;
+    let output =
+        kairo_domain::overlay_defaults::make_overlay_output("main", OverlayOutputKind::Screen);
+    let mut theme = output.theme;
+    theme.verse.shadow.enabled = true;
+    let under = create_overlay_element(OverlayElementKind::Rectangle, None, "under", None);
+    let mut over = create_overlay_element(OverlayElementKind::Ellipse, None, "over", None);
+    over.above_text = true;
+    theme.elements = vec![under, over];
+    theme
+}
+
+/// Cards with a whole theme (shapes, shadowed words) draw, take a click, and
+/// draw again once the words arrive from the workers.
+#[gpui_kit::test]
+fn cards_draw_the_whole_theme(cx: &mut TestAppContext) {
+    let mut snap = base();
+    snap.options.background.theme = Some(Arc::new(boxed_theme()));
+    let core = Core::new(snap);
+    core.script(bible());
+    let opened = open(cx, core);
+    lookup(cx, &opened, "John 3:16-18");
+    for _ in 0..20 {
+        std::thread::sleep(Duration::from_millis(10));
+        cx.executor().advance_clock(Duration::from_millis(16));
+        draw(cx, &opened);
+    }
+    assert!(exists(cx, &opened, &ids::card(2)));
+    click(cx, &opened, &ids::card(1));
+    assert_eq!(read(cx, &opened, |m| m.active()), 1);
+}
+
 /// `scripture-grid.bench` equivalent: frame time to show a 360-card playlist
 /// (60 items × 6 verses) after it opens. Run with
 /// `cargo test -p ui-scripture --release -- --ignored --nocapture grid_bench`.
@@ -1112,6 +1147,10 @@ fn grid_bench(cx: &mut TestAppContext) {
         .collect();
     let mut snap = base();
     snap.plans = vec![plan("bench", items)];
+    // `KAIRO_BENCH_THEMED=1`: two boxes and shadowed text on every card.
+    if std::env::var_os("KAIRO_BENCH_THEMED").is_some() {
+        snap.options.background.theme = Some(Arc::new(boxed_theme()));
+    }
     let opened = open(cx, Core::new(snap));
     let mut times = Vec::new();
     for _ in 0..15 {

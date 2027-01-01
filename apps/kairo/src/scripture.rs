@@ -88,7 +88,7 @@ pub(crate) fn card_background(
             theme: None,
         },
         OverlayBackgroundType::Transparent => ui_scripture::backend::CardBackground::default(),
-        // A video or gradient shows its base colour.
+        // A video shows its base colour; the card draws a gradient from the theme.
         _ => ui_scripture::backend::CardBackground {
             color: color(),
             image: None,
@@ -96,7 +96,7 @@ pub(crate) fn card_background(
             theme: None,
         },
     };
-    card.theme = Some(Box::new(theme.clone()));
+    card.theme = Some(Arc::new(theme.clone()));
     card
 }
 

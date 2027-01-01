@@ -1,15 +1,24 @@
-//! One verse card (`VerseThemePreview` in the grid): the slide over the
-//! projected theme's background (the checkerboard when it is transparent),
-//! and a black label bar under it. Square, borderless unless live or picked
-//! (owner design, 2026-11-16, DECISIONS 113). Projected slides and the Live monitor keep the full theme;
-//! the monitor is the engine's own frame (076).
+//! One verse card (`VerseThemePreview` in the grid): the slide with the
+//! whole projected theme (background, shapes and text; the checkerboard when
+//! the background is transparent), and a black label bar under it. Square,
+//! borderless unless live or picked (owner design, 2026-11-16, DECISIONS 113).
+//! The Live monitor is the engine's own frame (076).
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui_kit::StyledImage;
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::{
-    App, Bounds, ClickEvent, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    Pixels, RenderOnce, Role, SharedString, StatefulInteractiveElement, Styled, Window, canvas,
-    div, fill, point, prelude::FluentBuilder, px, size,
+    AnyElement, App, Bounds, ClickEvent, ElementId, FontWeight, InteractiveElement, IntoElement,
+    ParentElement, Pixels, RenderImage, RenderOnce, Role, SharedString, StatefulInteractiveElement,
+    Styled, Window, canvas, div, fill, img, point, prelude::FluentBuilder, px, relative, size,
+};
+use kairo_core_gpui::thumbnails::{ElementPicture, element_picture};
+use kairo_domain::overlay::{
+    MediaFit, OverlayBackgroundType, OverlayElement, OverlayElementKind, OverlayTheme,
 };
 use kairo_ui_kit::KairoThemeExt;
 use kairo_ui_kit::tokens::{TextStep, text};
@@ -38,6 +47,8 @@ pub struct VerseCard {
     /// Drawn in the verse's and the reference's theme frames instead of
     /// their text, sized for the verse text given.
     layers: Option<EditLayers>,
+    /// The slide's words as the output draws them, once drawn.
+    words: Option<Arc<RenderImage>>,
     /// No label bar under the slide.
     bare: bool,
 }
@@ -58,6 +69,7 @@ impl VerseCard {
             background: Default::default(),
             on_click: None,
             layers: None,
+            words: None,
             bare: false,
         }
     }
@@ -112,6 +124,12 @@ impl VerseCard {
             reference: reference.into_any_element(),
             verse_text: verse_text.into(),
         });
+        self
+    }
+    /// The slide's words drawn by the output's own code (shadow, outline and
+    /// backdrop included). Until it is given, the card sets the text itself.
+    pub fn words(mut self, words: Option<Arc<RenderImage>>) -> Self {
+        self.words = words;
         self
     }
     /// Just the slide, without the label bar.
@@ -229,6 +247,11 @@ impl RenderOnce for VerseCard {
         let background = self.background.clone();
         let themed = background.theme.clone();
         let checker = background.image.is_none() && background.color.is_none();
+        let gradient = themed.as_deref().and_then(gradient);
+        let (below, above) = match themed.as_deref() {
+            Some(theme) => (elements(theme, false, cx), elements(theme, true, cx)),
+            None => Default::default(),
+        };
         // Text scales with the slide: a 1080-line slide's ~54 px body.
         let body = (f32::from(self.slide_height) * 0.07).clamp(7.0, 40.0);
         div()
@@ -280,7 +303,10 @@ impl RenderOnce for VerseCard {
                             div()
                                 .absolute()
                                 .size_full()
-                                .bg(gpui_kit::rgb(rgb))
+                                .map(|d| match gradient {
+                                    Some(gradient) => d.bg(gradient),
+                                    None => d.bg(gpui_kit::rgb(rgb)),
+                                })
                                 .opacity(background.opacity),
                         )
                     })
@@ -293,15 +319,7 @@ impl RenderOnce for VerseCard {
                                 .opacity(background.opacity),
                         )
                     })
-                    // A scrim over the artwork so white text reads clearly.
-                    .when(!checker, |d| {
-                        d.child(
-                            div()
-                                .absolute()
-                                .size_full()
-                                .bg(gpui_kit::black().opacity(0.4)),
-                        )
-                    })
+                    .children(below)
                     .map(|d| match (themed, self.text.clone(), self.layers) {
                         (theme, _, Some(layers)) => d.child(edit_layers(
                             theme.as_deref(),
@@ -311,6 +329,14 @@ impl RenderOnce for VerseCard {
                             self.slide_height,
                             body,
                         )),
+                        (Some(_), Some(_), None) if self.words.is_some() => {
+                            d.children(self.words.map(|words| {
+                                img(words)
+                                    .absolute()
+                                    .size_full()
+                                    .object_fit(gpui_kit::ObjectFit::Fill)
+                            }))
+                        }
                         // As the output lays it out: the theme's verse and
                         // reference frames, fonts and colours at card scale.
                         (Some(theme), Some(text), None) => d.child(themed_text(
@@ -357,7 +383,8 @@ impl RenderOnce for VerseCard {
                                     ),
                                 }),
                         ),
-                    }),
+                    })
+                    .children(above),
             )
             .when(!self.bare, |d| {
                 d.child(
@@ -402,6 +429,99 @@ impl RenderOnce for VerseCard {
                 )
             })
     }
+}
+
+/// The theme's gradient background, when it has one.
+fn gradient(theme: &OverlayTheme) -> Option<gpui_kit::Background> {
+    let bg = &theme.background;
+    if bg.kind != OverlayBackgroundType::Gradient {
+        return None;
+    }
+    let from = css_color(&bg.color, 1.0)?;
+    let to = bg
+        .color2
+        .as_deref()
+        .and_then(|c| css_color(c, 1.0))
+        .unwrap_or(from);
+    Some(gpui_kit::linear_gradient(
+        bg.angle_deg.unwrap_or(0.0) as f32,
+        gpui_kit::linear_color_stop(from, 0.0),
+        gpui_kit::linear_color_stop(to, 1.0),
+    ))
+}
+
+/// The theme's shapes, pictures and fixed words under or over the slide's
+/// text.
+// shortcut: a video element is left out and a picture ignores turns, flips
+// and colour filters; draw cards from the engine's frames if themes need them.
+fn elements(theme: &OverlayTheme, above_text: bool, cx: &mut App) -> Vec<AnyElement> {
+    theme
+        .elements
+        .iter()
+        .filter(|el| el.above_text == above_text)
+        .filter_map(|el| {
+            let opacity = kairo_scene::vector::element_opacity(el.opacity);
+            if el.kind == OverlayElementKind::Image {
+                let path = el.media_path.as_deref().filter(|p| !p.is_empty())?;
+                let pct = |v: f64| relative((v / 100.0) as f32);
+                return Some(
+                    img(std::path::PathBuf::from(path))
+                        .absolute()
+                        .left(pct(el.frame.x_pct))
+                        .top(pct(el.frame.y_pct))
+                        .w(pct(el.frame.width_pct))
+                        .h(pct(el.frame.height_pct))
+                        .object_fit(match el.media_fit {
+                            MediaFit::Contain => gpui_kit::ObjectFit::Contain,
+                            MediaFit::Fill => gpui_kit::ObjectFit::Fill,
+                            MediaFit::Cover => gpui_kit::ObjectFit::Cover,
+                        })
+                        .opacity(opacity)
+                        .into_any_element(),
+                );
+            }
+            let picture = cached_element(el, cx)?;
+            Some(
+                img(picture.image.clone())
+                    .absolute()
+                    .left(relative(picture.left))
+                    .top(relative(picture.top))
+                    .w(relative(picture.width))
+                    .h(relative(picture.height))
+                    .object_fit(gpui_kit::ObjectFit::Fill)
+                    .opacity(opacity)
+                    .into_any_element(),
+            )
+        })
+        .collect()
+}
+
+/// An element's picture, drawn once and shared by every card.
+fn cached_element(el: &OverlayElement, cx: &mut App) -> Option<Rc<ElementPicture>> {
+    type Pictures = HashMap<String, Option<Rc<ElementPicture>>>;
+    thread_local! {
+        static PICTURES: RefCell<Pictures> = RefCell::default();
+    }
+    let key = serde_json::to_string(el).ok()?;
+    if let Some(hit) = PICTURES.with(|p| p.borrow().get(&key).cloned()) {
+        return hit;
+    }
+    let picture = element_picture(el).map(Rc::new);
+    // Each step of a theme edit is a new picture: let go of the old ones.
+    let old = PICTURES.with(|p| {
+        let mut p = p.borrow_mut();
+        let old = if p.len() >= 64 {
+            std::mem::take(&mut *p)
+        } else {
+            Pictures::new()
+        };
+        p.insert(key, picture.clone());
+        old
+    });
+    for old in old.into_values().flatten() {
+        cx.drop_image(old.image.clone(), None);
+    }
+    picture
 }
 
 /// `#rrggbb` (or `#rgb`) with an opacity.

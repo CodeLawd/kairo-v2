@@ -19,7 +19,7 @@
 
 use gpui_kit::*;
 use image::{Frame, RgbaImage};
-use kairo_domain::overlay::OverlayTheme;
+use kairo_domain::overlay::{OverlayElement, OverlayTheme};
 use kairo_engine_proto::preview::box_pixel;
 use kairo_scene::{ColoredLine, RasterPool, SlideScene, TextRaster};
 use std::collections::hash_map::DefaultHasher;
@@ -278,6 +278,39 @@ pub fn thumbnail_element(thumbnail: &Thumbnail) -> AnyElement {
     }
 }
 
+/// A theme element's picture and its place, as fractions of the frame. Drawn
+/// at [`FRAME`] by the engine's own code, then halved. The element's opacity
+/// is left to the caller. `None` for media and for an element that shows
+/// nothing.
+pub struct ElementPicture {
+    pub image: Arc<RenderImage>,
+    pub left: f32,
+    pub top: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
+pub fn element_picture(el: &OverlayElement) -> Option<ElementPicture> {
+    let tile = kairo_scene::element_text::render_element(el, FRAME)?;
+    let source = (tile.width, tile.height);
+    let size = (source.0.div_ceil(2), source.1.div_ceil(2));
+    let raster = TextRaster {
+        x: 0,
+        y: 0,
+        width: tile.width,
+        height: tile.height,
+        pixels: tile.pixels,
+    };
+    let buffer = RgbaImage::from_raw(size.0, size.1, downscale(Some(&raster), source, size))?;
+    Some(ElementPicture {
+        image: Arc::new(RenderImage::new([Frame::new(buffer)])),
+        left: tile.x as f32 / FRAME.0 as f32,
+        top: tile.y as f32 / FRAME.1 as f32,
+        width: source.0 as f32 / FRAME.0 as f32,
+        height: source.1 as f32 / FRAME.1 as f32,
+    })
+}
+
 /// The text raster (premultiplied RGBA at its place in `frame`) reduced to
 /// `size` as straight-alpha BGRA: each pixel is the mean of at most 8 × 8
 /// source pixels under it, transparent outside what was drawn.
@@ -329,5 +362,37 @@ mod tests {
         assert_eq!(px(0, 0), &[0, 0, 0, 0]);
         assert_eq!(px(3, 1), &[0, 0, 0, 0]);
         assert_eq!(downscale(None, (16, 8), (4, 2)), vec![0; 32]);
+    }
+
+    #[test]
+    fn an_element_picture_keeps_its_place_and_colour() {
+        use kairo_domain::overlay::OverlayElementKind;
+        use kairo_domain::overlay_boxes::overlay_box;
+        let mut el = kairo_domain::overlay_elements::create_overlay_element(
+            OverlayElementKind::Rectangle,
+            None,
+            "box",
+            None,
+        );
+        el.frame = overlay_box(25.0, 50.0, 50.0, 25.0);
+        el.fill = "#938f15".into();
+        el.fill_opacity = 1.0;
+        el.stroke.enabled = false;
+        let p = super::element_picture(&el).expect("drawn");
+        for (got, want) in [
+            (p.left, 0.25),
+            (p.top, 0.5),
+            (p.width, 0.5),
+            (p.height, 0.25),
+        ] {
+            assert!((got - want).abs() < 0.002, "{got} for {want}");
+        }
+        let pixels = p.image.as_bytes(0).expect("one frame");
+        let middle = (p.image.size(0).height.0 / 2 * p.image.size(0).width.0
+            + p.image.size(0).width.0 / 2) as usize
+            * 4;
+        assert_eq!(&pixels[middle..middle + 4], &[0x15, 0x8f, 0x93, 255]);
+        el.kind = OverlayElementKind::Image;
+        assert!(super::element_picture(&el).is_none(), "media is the card's");
     }
 }
