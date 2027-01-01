@@ -249,7 +249,7 @@ fn is_sep(gap: &str, seps: &[char]) -> bool {
 }
 
 /// Comma-separated verses and dash ranges after the chapter separator, e.g.
-/// `8, 12` or `2, 6-9, 12`.
+/// `8, 12` or `2, 6-9, 12`. A space also makes a range: `1 10, 15 18`.
 fn format_verse_list(runs: &[(bool, &str)]) -> Option<String> {
     let n = |digits: &str| js::number_to_string(js::number_from_digits(digits));
     let mut parts = Vec::new();
@@ -259,7 +259,10 @@ fn format_verse_list(runs: &[(bool, &str)]) -> Option<String> {
             return None;
         };
         i += 1;
-        if i + 1 < runs.len() && !runs[i].0 && is_sep(runs[i].1, &['-', '–', '—']) && runs[i + 1].0
+        if i + 1 < runs.len()
+            && !runs[i].0
+            && is_gap(runs[i].1, &['-', '–', '—', ' '])
+            && runs[i + 1].0
         {
             parts.push(format!("{}–{}", n(start), n(runs[i + 1].1)));
             i += 2;
@@ -596,11 +599,24 @@ mod tests {
             resolve_submitted_scripture_query("jn 1:2, 6-9, 12"),
             "John 1:2, 6–9, 12"
         );
+        // Numbers alone: a space makes the range, as in "jos 1 5 9".
+        for typed in [
+            "john 12 1 10, 15 18",
+            "jn 12:1 10,15 18",
+            "john 12 1-10, 15 - 18",
+        ] {
+            assert_eq!(
+                normalize_scripture_query(typed).as_deref(),
+                Some("John 12:1–10, 15–18"),
+                "{typed}"
+            );
+        }
+        assert!(should_live_suggest_scripture_query("john 12 1 10, 15 18"));
         assert!(should_live_suggest_scripture_query("Deuteronomy 28:8, 12"));
         // Malformed comma lists stay rejected.
         assert_eq!(normalize_scripture_query("John 1:2,"), None);
         assert_eq!(normalize_scripture_query("John 1:2,, 6"), None);
         assert_eq!(normalize_scripture_query("John 1:2, 6-9-12"), None);
-        assert_eq!(normalize_scripture_query("John 1:2 6, 12"), None);
+        assert_eq!(normalize_scripture_query("John 1:2, 6 9 12"), None);
     }
 }
