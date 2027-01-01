@@ -147,8 +147,13 @@ pub enum LyricsCall {
     ExportKairo(KairoExport),
     /// `importKairo()`.
     ImportKairo,
-    /// `lyrics.pushSlide(songId, slideIndex)`.
-    PushSlide { song_id: String, index: usize },
+    /// `lyrics.pushSlide(songId, slideIndex)`; `next` is the song and slide
+    /// that Next would show after it, for the stage screens.
+    PushSlide {
+        song_id: String,
+        index: usize,
+        next: Option<(String, usize)>,
+    },
     /// Saves `presentation.transition`; [`LyricsFeed::Transition`] follows.
     SetTransition(ProgramTransition),
     /// Saves one transition for every screen, dropping any of their own;

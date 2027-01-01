@@ -1465,7 +1465,7 @@ fn pushes(core: &Core) -> Vec<(String, usize)> {
     core.calls()
         .into_iter()
         .filter_map(|c| match c {
-            LyricsCall::PushSlide { song_id, index } => Some((song_id, index)),
+            LyricsCall::PushSlide { song_id, index, .. } => Some((song_id, index)),
             _ => None,
         })
         .collect()
@@ -2124,4 +2124,112 @@ fn searching_an_open_song_marks_its_matches_and_hides_nothing(cx: &mut TestAppCo
         exists(cx, &opened, &song_ids::found(&other, false))
             || exists(cx, &opened, &song_ids::found(&other, true))
     );
+}
+
+/// Hymn-shaped: the chorus is saved once, and no section has a key.
+fn hymn_core() -> Arc<Core> {
+    let hymn = serde_json::from_value(json!({
+        "id": "h", "title": "Hymn", "artist": "",
+        "sections": [
+            {"type": "verse", "label": "Verse 1", "lines": ["one"]},
+            {"type": "chorus", "label": "Chorus", "lines": ["sing", "", "again"]},
+            {"type": "verse", "label": "Verse 2", "lines": ["two"]},
+            {"type": "verse", "label": "Verse 3", "lines": ["three"]},
+            {"type": "bridge", "label": "Bridge", "lines": ["over"]}
+        ],
+        "createdAt": 1.0, "updatedAt": 1.0,
+    }))
+    .unwrap();
+    Core::new(LyricsSnapshot {
+        songs: vec![hymn, sectioned("y", "Yonder")],
+        setlists: SetlistState {
+            lists: vec![list("p", "Service", &["h", "y"])],
+            active_id: Some("p".into()),
+            extra: Default::default(),
+        },
+        ..Default::default()
+    })
+}
+
+fn slides(core: &Core) -> Vec<usize> {
+    pushes(core).into_iter().map(|(_, i)| i).collect()
+}
+
+/// What the last push told the stage screens is coming.
+fn told(core: &Core) -> Option<(String, usize)> {
+    core.calls()
+        .into_iter()
+        .rev()
+        .find_map(|c| match c {
+            LyricsCall::PushSlide { next, .. } => Some(next),
+            _ => None,
+        })
+        .flatten()
+}
+
+#[gpui_kit::test]
+fn one_key_repeats_the_chorus_and_next_resumes_the_song(cx: &mut TestAppContext) {
+    let core = hymn_core();
+    let opened = open_song(cx, core.clone(), "h");
+    focus_song(cx, &opened);
+    assert!(!exists(cx, &opened, song_ids::UP_NEXT), "nothing is live");
+    press(cx, &opened, "c");
+    assert!(pushes(&core).is_empty(), "no keys until the bar shows them");
+
+    // Verse 1, the chorus, the chorus again from its second slide.
+    for key in ["right", "right", "right", "r"] {
+        press(cx, &opened, key);
+    }
+    assert_eq!(slides(&core), [0, 1, 2, 1]);
+    assert!(exists(cx, &opened, song_ids::UP_NEXT));
+    press(cx, &opened, "right");
+    assert_eq!(told(&core), Some(("h".into(), 3)), "verse 2 on the stage");
+    // Verse 2, the chorus by its key, then Next: verse 3, not verse 2.
+    for key in ["right", "c", "right"] {
+        press(cx, &opened, key);
+    }
+    assert_eq!(told(&core), Some(("h".into(), 4)));
+    press(cx, &opened, "right");
+    assert_eq!(slides(&core)[4..], [2, 3, 1, 2, 4]);
+    // Previous goes back to the chorus it came from.
+    press(cx, &opened, "left");
+    assert_eq!(slides(&core).last(), Some(&2));
+    press(cx, &opened, "right");
+    assert_eq!(slides(&core).last(), Some(&4), "going back loses nothing");
+
+    // Something else on the screens: no choices, and no keys of theirs.
+    core.push(LyricsFeed::OnScreen(false));
+    cx.run_until_parked();
+    assert!(!exists(cx, &opened, song_ids::UP_NEXT));
+    let before = slides(&core).len();
+    press(cx, &opened, "b");
+    press(cx, &opened, "r");
+    assert_eq!(slides(&core).len(), before);
+}
+
+#[gpui_kit::test]
+fn the_bar_goes_live_by_click_and_names_the_next_song(cx: &mut TestAppContext) {
+    let core = hymn_core();
+    let opened = open(cx, core.clone());
+    act(cx, &opened, |m, cx| m.select_setlist("p".into(), cx));
+    act(cx, &opened, |m, cx| m.push_slide("h".into(), 0, cx));
+    assert!(!exists(cx, &opened, song_ids::AGAIN), "one slide stays up");
+    click(cx, &opened, song_ids::NEXT);
+    assert_eq!(slides(&core), [0, 1]);
+    assert!(exists(cx, &opened, song_ids::AGAIN));
+    // The bridge is the likeliest jump from the chorus.
+    click(cx, &opened, &song_ids::choice(0));
+    assert_eq!(slides(&core), [0, 1, 5]);
+    let next = read(cx, &opened, |m| m.up_next().unwrap().next.unwrap());
+    assert_eq!(
+        (next.label.as_str(), next.words.as_str()),
+        ("Yonder", "one")
+    );
+    assert_eq!(told(&core), Some(("y".into(), 0)));
+    // Another song opened: its keys are not the live song's.
+    act(cx, &opened, |m, cx| m.select_song("y".into(), cx));
+    let others = read(cx, &opened, |m| m.up_next().unwrap().others);
+    assert!(others.iter().all(|c| c.key.is_none()));
+    click(cx, &opened, song_ids::NEXT);
+    assert_eq!(pushes(&core).last(), Some(&("y".to_string(), 0)));
 }

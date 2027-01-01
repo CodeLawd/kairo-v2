@@ -497,10 +497,14 @@ async fn run(
             crate::transfer::pick(services).await;
             Ok(LyricsAnswer::Done)
         }
-        LyricsCall::PushSlide { song_id, index } => {
+        LyricsCall::PushSlide {
+            song_id,
+            index,
+            next,
+        } => {
             services
                 .actions()
-                .push_lyrics(&song_id, index as f64)
+                .push_lyrics(&song_id, index as f64, next)
                 .await?;
             Ok(LyricsAnswer::Done)
         }

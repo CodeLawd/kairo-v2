@@ -60,7 +60,7 @@ impl LyricsBackend for LyricsCore {
     }
     fn call(&self, call: LyricsCall, reply: ui_lyrics::backend::Reply) {
         let answer = match call {
-            LyricsCall::PushSlide { song_id, index } => {
+            LyricsCall::PushSlide { song_id, index, .. } => {
                 self.pushes.lock().unwrap().push((song_id, index));
                 LyricsAnswer::Done
             }

@@ -1995,7 +1995,7 @@ mod tests {
             configured.core.call(kairo_output::actor::Reconcile { outputs:None }).await.unwrap();
             let song=serde_json::from_value(serde_json::json!({"id":"wiring-check","title":"Application wiring verified","artist":"","sections":[{"type":"verse","label":"Verse 1","lines":["Application wiring verified"]}],"source":"text","isFavorite":false,"createdAt":1,"updatedAt":1})).unwrap();
             configured.lyrics.add_song(song).await.unwrap();
-            configured.actions().push_lyrics("wiring-check",0.).await.unwrap();
+            configured.actions().push_lyrics("wiring-check",0.,None).await.unwrap();
         }).await.unwrap();
         eprintln!("067 real engine output ready");
         let hold = std::env::var("KAIRO_HOLD_OUTPUT")
