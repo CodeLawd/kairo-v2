@@ -30,6 +30,27 @@ export type ChangelogEntry = {
 
 export const changelog: ChangelogEntry[] = [
   {
+    version: '2.4.3',
+    date: '2027-01-02',
+    title: 'Know what comes next',
+    notes: [
+      'While a song is on screen, a bar under the slides shows what comes next. One key goes to the next slide, sings the section again, or jumps to the chorus or bridge. After a repeated chorus, Next carries on where the song left off.',
+      'Back to previous, or Backspace, returns to the lyric slide you were on before. Section letters can be turned off while you practise.',
+      'The transition you choose in Lyrics now changes lyrics only. Scripture, backgrounds and messages keep their own, under Looks & transition in Screens.',
+      'Verse cards in Bible show your whole theme, with its boxes, backgrounds and text shadow.',
+      'Type verses the way you say them: “john 12 1 10, 15 18” opens John 12:1–10 and 15–18. Passages with a gap are named by the verses they hold.',
+      'Import songs, themes and playlists from ProPresenter 7 to 21, as well as 22.',
+      'Engage cards can be tall or wide and sit left, centre or right. Poll results can stay hidden while people vote.',
+      'A new look shows at once on what is already on screen, and the Live monitor keeps its picture with every screen off.',
+      'Clearer throughout: red is for what is live, blue shows which list the keyboard controls, and empty pages offer the next step.',
+    ],
+    highlights: [
+      { icon: 'lyrics', title: 'Up next in every song', body: 'Repeat a chorus or jump to the bridge with one key.' },
+      { icon: 'scripture', title: 'Verses in your theme', body: 'Bible cards look the way your screens will.' },
+      { icon: 'operator', title: 'Easier to read at a glance', body: 'Clearer live signals, selected rows and next steps.' },
+    ],
+  },
+  {
     version: '2.4.2',
     date: '2026-12-31',
     title: 'A transition for every screen',
