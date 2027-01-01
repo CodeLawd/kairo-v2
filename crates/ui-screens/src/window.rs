@@ -12,6 +12,7 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use kairo_domain::{overlay::*, settings::AppSettings};
 use kairo_ui_kit::ControlSize;
+use kairo_ui_kit::components::EmptyState;
 use kairo_ui_kit::components::PopoverTriggerExt;
 use kairo_ui_kit::components::{
     ModalLayout, MovableDialog, MovableDialogEvent, TrafficLights, confirm, messages, modal_path,
@@ -776,29 +777,11 @@ impl ScreensWindow {
                 if rows.is_empty() && !stage {
                     let e = entity.clone();
                     group = group.child(
-                        v_flex()
-                            .items_center()
-                            .gap_1()
-                            .px_3()
-                            .pt_4()
-                            .pb_3()
-                            .text_center()
-                            .child(
-                                div()
-                                    .text_size(px(12.))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(k.text(TextStep::T300))
-                                    .child("No audience screens yet"),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(11.))
-                                    .text_color(k.text(TextStep::T500))
-                                    .child(
-                                        "A projector or TV, a video card, an NDI feed or Syphon.",
-                                    ),
-                            )
-                            .child(
+                        EmptyState::new("screens-no-audience", "No audience screens yet")
+                            .icon(KairoIcon::Monitor)
+                            .body("A projector or TV, a video card, an NDI feed or Syphon.")
+                            .compact()
+                            .action(
                                 Button::new("screens-empty-add")
                                     .cursor_pointer()
                                     .small()
@@ -1098,10 +1081,9 @@ impl ScreensWindow {
         } else if stage.is_some() {
             &["display", "layout"]
         } else {
-            return v_flex()
-                .p_8()
-                .gap_3()
-                .child("Select a screen, or add one to get started.")
+            return EmptyState::new("screens-none-chosen", "Choose a screen")
+                .icon(KairoIcon::Monitor)
+                .body("Pick one on the left to set its display, look and theme, or add one.")
                 .into_any_element();
         };
         let active = if tabs.contains(&self.tab.as_str()) {

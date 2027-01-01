@@ -14,6 +14,7 @@
 //! object is in view.
 
 use kairo_ui_kit::ControlSize;
+use kairo_ui_kit::components::EmptyState;
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -1571,33 +1572,10 @@ impl PropsEditor {
         let body: AnyElement = match &design {
             None => {
                 let this = this.clone();
-                v_flex()
-                    .id(ids::EMPTY)
-                    .test_support()
-                    .size_full()
-                    .items_center()
-                    .justify_center()
-                    .gap_3()
-                    .text_center()
-                    .child(
-                        div()
-                            .size_11()
-                            .rounded_full()
-                            .bg(k.surface_secondary)
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(Icon::new(KairoIcon::Layers).size_5().text_color(k.text(TextStep::T400))),
-                    )
-                    .child(div().text_size(text::BASE.size).font_weight(FontWeight::SEMIBOLD).child("No props yet"))
-                    .child(
-                        div()
-                            .max_w(px(352.))
-                            .text_size(text::XS.size)
-                            .text_color(k.text(TextStep::T400))
-                            .child("A prop sits over the slides — a logo in the corner, a welcome banner, a giving card. Build one here, then show it from Operator → Show."),
-                    )
-                    .child(
+                EmptyState::new(ids::EMPTY, "No props yet")
+                    .icon(KairoIcon::Layers)
+                    .body("A prop sits over the slides: a logo in the corner, a welcome banner, a giving card. Build one here, then show it from Props in the live panel.")
+                    .action(
                         Button::new(ids::EMPTY_NEW).cursor_pointer()
                             .primary()
                             .small()

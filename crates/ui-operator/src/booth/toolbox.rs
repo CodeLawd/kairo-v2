@@ -6,6 +6,7 @@
 //! show at once and are saved behind (`useDraftPresentation`).
 
 use kairo_ui_kit::ControlSize;
+use kairo_ui_kit::components::EmptyState;
 use kairo_ui_kit::components::PopoverButtonTriggerExt;
 use kairo_ui_kit::components::PopoverTriggerExt;
 use std::time::Duration;
@@ -1664,12 +1665,9 @@ impl Render for MessagesPanel {
                     }))
                     .when(empty, |this| {
                         this.child(
-                            div()
-                                .py_1()
-                                .text_center()
-                                .text_size(text::LABEL.size)
-                                .text_color(k.text(TextStep::T500))
-                                .child("No saved messages yet. Write one below."),
+                            EmptyState::new("messages-empty", "No saved messages yet")
+                                .body("Write one below to use it again.")
+                                .compact(),
                         )
                     }),
                 cx,
@@ -1899,43 +1897,11 @@ impl Render for PropsPanel {
         let props = booth.presentation.props.clone();
         let active = booth.program.active_prop_ids.clone();
         if props.is_empty() {
-            return v_flex()
-                .id(ids::PROPS_EMPTY)
-                .test_support()
-                .size_full()
-                .items_center()
-                .justify_center()
-                .gap_2p5()
-                .px_6()
-                .text_center()
-                .child(
-                    div()
-                        .size_10()
-                        .rounded_full()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .bg(k.surface_tertiary)
-                        .text_color(k.text(TextStep::T400))
-                        .child(Icon::new(KairoIcon::Layers).size(px(18.))),
-                )
-                .child(
-                    div()
-                        .text_size(text::SM.size)
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(k.text_primary)
-                        .child("No props yet"),
-                )
-                .child(
-                    div()
-                        .max_w(px(272.))
-                        .text_size(text::LABEL.size)
-                        .text_color(k.text(TextStep::T500))
-                        .child("A prop sits over the slides — a logo in the corner, a welcome banner, a giving card."),
-                )
-                .child(
-                    primary_button("props-create", "Create a prop", cx)
-                        .mt_1()
+            return EmptyState::new(ids::PROPS_EMPTY, "No props yet")
+                .icon(KairoIcon::Layers)
+                .body("A prop sits over the slides: a logo in the corner, a welcome banner, a giving card.")
+                .action(
+                    primary_button("props-create", "New prop", cx)
                         .icon(Icon::new(KairoIcon::Plus).size(px(12.)))
                         .on_click(cx.listener(|this, _, _, cx| this.open_editor(None, cx))),
                 )

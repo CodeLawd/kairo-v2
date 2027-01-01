@@ -7,6 +7,7 @@ use gpui_kit::component::{Disableable, Icon, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use kairo_domain::teleprompter::Script;
+use kairo_ui_kit::components::EmptyState;
 use kairo_ui_kit::components::section_heading;
 use kairo_ui_kit::tokens::{TextStep, metrics, radius, text};
 use kairo_ui_kit::{KairoIcon, KairoThemeExt};
@@ -32,18 +33,16 @@ impl Teleprompter {
             .px_1()
             .pb_2();
         if scripts.is_empty() {
-            list = list.child(
-                div()
-                    .px_2()
-                    .py_3()
-                    .text_size(text::SM.size)
-                    .text_color(k.text(TextStep::T400))
-                    .child(if self.scripts.is_empty() {
-                        "No saved scripts yet. Write one in the editor or import a Word or PDF file."
-                    } else {
-                        "No scripts match the search."
-                    }),
-            );
+            list = list.child(if self.scripts.is_empty() {
+                EmptyState::new("teleprompter-empty", "No saved scripts yet")
+                    .icon(KairoIcon::FileText)
+                    .body("Write one in the editor, or import a Word or PDF file.")
+                    .compact()
+            } else {
+                EmptyState::new("teleprompter-no-match", "No scripts match")
+                    .body("Try fewer words.")
+                    .compact()
+            });
         }
         for (index, script) in scripts.into_iter().enumerate() {
             let selected = self.selected.as_deref() == Some(script.id.as_str());

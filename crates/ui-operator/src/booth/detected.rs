@@ -5,6 +5,7 @@
 //! The latency trace closes here: after a frame that paints a new card, the
 //! booth stamps `markRendered` from a frame callback.
 
+use kairo_ui_kit::components::EmptyState;
 use kairo_ui_kit::components::PopoverTriggerExt;
 use std::collections::HashSet;
 use std::hash::{Hash, Hasher};
@@ -1054,9 +1055,12 @@ impl Render for DetectedPanel {
             0.
         };
         let compact = available - width < 380.;
-        let column=v_flex()
-            .id("detected-panel").test_support()
-            .relative().min_h_0().flex_1()
+        let column = v_flex()
+            .id("detected-panel")
+            .test_support()
+            .relative()
+            .min_h_0()
+            .flex_1()
             .min_w_0()
             .bg(k.surface)
             // A press anywhere but a verse card hands the clicker back to selection.
@@ -1065,15 +1069,35 @@ impl Render for DetectedPanel {
             }))
             .child(div().relative().child(coach_anchor("detected")))
             .children(banners)
-            .child(self.header(compact,cx))
+            .child(self.header(compact, cx))
             .children(self.reading_prompt(cx))
             .when_some(lookup, |column, label| {
-                column.child(h_flex().id(ids::LOOKUP).test_support()
-                    .px_4().py_2().gap_2().items_center().flex_shrink_0()
-                    .child(div().min_w_0().truncate().text_size(text::BASE.size)
-                        .font_weight(FontWeight::SEMIBOLD).text_color(k.text_primary).child(label))
-                    .child(div().flex_shrink_0().text_size(text::LABEL.size)
-                        .text_color(k.text(TextStep::T400)).child("Loading…")))
+                column.child(
+                    h_flex()
+                        .id(ids::LOOKUP)
+                        .test_support()
+                        .px_4()
+                        .py_2()
+                        .gap_2()
+                        .items_center()
+                        .flex_shrink_0()
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(text::BASE.size)
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(k.text_primary)
+                                .child(label),
+                        )
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .text_size(text::LABEL.size)
+                                .text_color(k.text(TextStep::T400))
+                                .child("Loading…"),
+                        ),
+                )
             })
             .child(
                 v_flex()
@@ -1087,36 +1111,20 @@ impl Render for DetectedPanel {
                     .child(v_flex().w_full().min_w_0().gap_1p5().children(rows))
                     .when(empty, |this| {
                         this.child(
-                            v_flex()
-                                .id(ids::EMPTY)
-                                .test_support()
-                                .flex_1()
-                                .items_center()
-                                .justify_center()
-                                .text_center()
-                                .child(
-                                    div()
-                                        .text_size(text::SM.size)
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(k.text(TextStep::T400))
-                                        .child(if transcribing {
-                                            "Listening for scripture"
-                                        } else {
-                                            "Nothing detected yet"
-                                        }),
-                                )
-                                .child(
-                                    div()
-                                        .mt_1()
-                                        .max_w(px(256.))
-                                        .text_size(text::LABEL.size)
-                                        .text_color(k.text(TextStep::T600))
-                                        .child(if transcribing {
-                                            "Quoted verses land here as slides. Click one to send it live."
-                                        } else {
-                                            "Start listening to detect verses as they are read."
-                                        }),
-                                ),
+                            EmptyState::new(
+                                ids::EMPTY,
+                                if transcribing {
+                                    "Listening for scripture"
+                                } else {
+                                    "Nothing detected yet"
+                                },
+                            )
+                            .icon(KairoIcon::BookOpen)
+                            .body(if transcribing {
+                                "Quoted verses land here as slides. Click one to send it live."
+                            } else {
+                                "Start listening to detect verses as they are read."
+                            }),
                         )
                     }),
             );

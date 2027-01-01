@@ -6,6 +6,7 @@
 //! only while a track plays.
 
 use kairo_ui_kit::ControlSize;
+use kairo_ui_kit::components::EmptyState;
 use kairo_ui_kit::components::PopoverTriggerExt;
 use std::sync::Arc;
 use std::time::Duration;
@@ -663,17 +664,11 @@ impl Render for TracksPanel {
             (entity.clone(), entity.clone(), entity.clone(), entity);
         let items = self.library.items.clone();
         let list: AnyElement = if items.is_empty() {
-            v_flex()
-                .id(ids::EMPTY)
-                .test_support()
-                .items_center()
-                .gap_2()
-                .px_4()
-                .py_6()
-                .child(div().flex().items_center().justify_center().size_9().rounded_full().bg(k.surface_tertiary).child(Icon::new(KairoIcon::Music2).size_4().text_color(k.text(TextStep::T400))))
-                .child(div().text_size(text::XS.size).font_weight(FontWeight::MEDIUM).text_color(k.text(TextStep::T300)).child("No walk-in tracks yet"))
-                .child(div().max_w(px(256.)).text_center().text_size(text::LABEL.size).text_color(k.text(TextStep::T500)).child("Music for before and after the service. It plays on this Mac, from a folder next to your Media."))
-                .child(Button::new(ids::ADD_FIRST).cursor_pointer().primary().xsmall().icon(Icon::new(KairoIcon::Plus)).label("Add tracks").disabled(busy).on_click(move |_, _, cx| add_first.update(cx, |p, cx| p.add(cx))))
+            EmptyState::new(ids::EMPTY, "No walk-in tracks yet")
+                .icon(KairoIcon::Music2)
+                .body("Music for before and after the service. It plays on this Mac, from a folder next to your Media.")
+                .action(Button::new(ids::ADD_FIRST).cursor_pointer().primary().xsmall().icon(Icon::new(KairoIcon::Plus)).label("Add tracks").disabled(busy).on_click(move |_, _, cx| add_first.update(cx, |p, cx| p.add(cx))))
+                .compact()
                 .into_any_element()
         } else {
             v_flex()

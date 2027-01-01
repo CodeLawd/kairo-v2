@@ -7,6 +7,7 @@
 
 use gpui_kit::component::FocusTrapElement;
 use kairo_ui_kit::ControlSize;
+use kairo_ui_kit::components::EmptyState;
 use kairo_ui_kit::components::ModalLayout;
 use kairo_ui_kit::components::PopoverTriggerExt;
 use kairo_ui_kit::components::modal::OverlaySurface;
@@ -1681,32 +1682,9 @@ impl LyricsWorkspace {
         };
         Some(match footer {
             ListFooter::None => return None,
-            ListFooter::NoSongs => v_flex()
-                .id(ids::NO_SONGS)
-                .test_support()
-                .items_center()
-                .gap_3()
-                .py_16()
-                .px_4()
-                .child(
-                    Icon::new(KairoIcon::Music2)
-                        .size_5()
-                        .text_color(k.text(TextStep::T600)),
-                )
-                .child(
-                    div()
-                        .text_size(text::SM.size)
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(k.text(TextStep::T400))
-                        .child("No songs yet"),
-                )
-                .child(
-                    div()
-                        .text_center()
-                        .text_size(text::XS.size)
-                        .text_color(k.text(TextStep::T600))
-                        .child("Use Import to search online, upload a file, or paste lyrics"),
-                )
+            ListFooter::NoSongs => EmptyState::new(ids::NO_SONGS, "No songs yet")
+                .body("Songs you import or write are listed here.")
+                .compact()
                 .into_any_element(),
             ListFooter::Searching => note(ids::SEARCHING, "Searching library…").into_any_element(),
             ListFooter::NoMatch => {
@@ -2117,74 +2095,41 @@ impl LyricsWorkspace {
         if let Some((editor, _)) = &self.editor {
             return self.render_edit_pane(editor.clone(), cx);
         }
-        let k = *cx.kairo();
         let m = self.model.read(cx);
         let Some(song) = m.selected_song().cloned() else {
             let new = self.model.clone();
-            return v_flex()
-                .id(ids::EMPTY)
-                .test_support()
-                .flex_1()
-                .items_center()
-                .justify_center()
-                .gap_4()
-                .p_8()
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .size_16()
-                        .rounded(radius::xl2())
-                        .bg(k.surface_secondary)
-                        .child(
-                            Icon::new(KairoIcon::Music2)
-                                .size_6()
-                                .text_color(k.text(TextStep::T600)),
-                        ),
+            let (title, body) = if m.songs().is_empty() {
+                (
+                    "Add your first song",
+                    "Import lyrics from a file or the web, or write your own.",
                 )
-                .child(
-                    v_flex()
-                        .items_center()
-                        .child(
-                            div()
-                                .text_size(text::SM.size)
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(k.text(TextStep::T400))
-                                .child("Select a song from your library"),
-                        )
-                        .child(
-                            div()
-                                .mt_1()
-                                .text_size(text::XS.size)
-                                .text_color(k.text(TextStep::T600))
-                                .child("Or add one to get started"),
-                        ),
+            } else {
+                (
+                    "Choose a song",
+                    "Pick one from the list to see its slides, or add another.",
                 )
-                .child(
-                    h_flex()
-                        .gap_2()
-                        .child({
-                            let import = self.model.clone();
-                            Button::new("lyrics-empty-import")
-                                .cursor_pointer()
-                                .outline()
-                                .small()
-                                .icon(Icon::new(KairoIcon::Upload))
-                                .label("Import")
-                                .on_click(move |_, _, cx| {
-                                    import.update(cx, |m, cx| m.open_import(cx))
-                                })
-                        })
-                        .child(
-                            Button::new("lyrics-empty-new")
-                                .cursor_pointer()
-                                .primary()
-                                .small()
-                                .icon(Icon::new(KairoIcon::Plus))
-                                .label("New song")
-                                .on_click(move |_, _, cx| new.update(cx, |m, cx| m.new_song(cx))),
-                        ),
+            };
+            let import = self.model.clone();
+            return EmptyState::new(ids::EMPTY, title)
+                .icon(KairoIcon::Music2)
+                .body(body)
+                .action(
+                    Button::new("lyrics-empty-import")
+                        .cursor_pointer()
+                        .outline()
+                        .small()
+                        .icon(Icon::new(KairoIcon::Upload))
+                        .label("Import")
+                        .on_click(move |_, _, cx| import.update(cx, |m, cx| m.open_import(cx))),
+                )
+                .action(
+                    Button::new("lyrics-empty-new")
+                        .cursor_pointer()
+                        .primary()
+                        .small()
+                        .icon(Icon::new(KairoIcon::Plus))
+                        .label("New song")
+                        .on_click(move |_, _, cx| new.update(cx, |m, cx| m.new_song(cx))),
                 )
                 .into_any_element();
         };
@@ -2202,15 +2147,9 @@ impl LyricsWorkspace {
         let songs = usage.rows.len();
         let footer = rows::usage_footer(usage.saved.as_deref(), usage.missing_ccli());
         let table: AnyElement = if usage.rows.is_empty() {
-            div()
-                .id(ids::USAGE_EMPTY)
-                .test_support()
-                .px_5()
-                .py_8()
-                .text_center()
-                .text_size(text::XS.size)
-                .text_color(k.text(TextStep::T500))
-                .child("No songs were pushed in this period.")
+            EmptyState::new(ids::USAGE_EMPTY, "No songs used in this period")
+                .body("Songs count once you send them live. Try a longer period.")
+                .compact()
                 .into_any_element()
         } else {
             v_flex()

@@ -2,6 +2,7 @@
 //! meter, the reconnect notice, highlighted speech, the
 //! empty states and the session bar.
 
+use kairo_ui_kit::components::EmptyState;
 use std::hash::{Hash, Hasher};
 
 use gpui_kit::base::TestSupportExt;
@@ -196,44 +197,12 @@ impl TranscriptPanel {
         if booth.transcript_idle() {
             let busy = booth.pipeline_busy;
             return Some(
-                v_flex()
-                    .mx_auto()
-                    .w_full()
-                    .max_w(px(240.))
-                    .flex_1()
-                    .items_center()
-                    .justify_center()
-                    .text_center()
-                    .child(
-                        div()
-                            .size(px(44.))
-                            .rounded_full()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .bg(k.surface_tertiary)
-                            .text_color(k.text(TextStep::T400))
-                            .child(Icon::new(KairoIcon::Mic).size(px(17.))),
-                    )
-                    .child(
-                        div()
-                            .mt_4()
-                            .text_size(text::SM.size)
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(k.text(TextStep::T300))
-                            .child("Ready when you are"),
-                    )
-                    .child(
-                        div()
-                            .mt_1()
-                            .text_size(text::XS.size)
-                            .text_color(k.text(TextStep::T500))
-                            .child("Start when the message begins."),
-                    )
-                    .child(
+                EmptyState::new("transcript-empty", "Ready when you are")
+                    .icon(KairoIcon::Mic)
+                    .body("Start when the message begins.")
+                    .action(
                         div()
                             .relative()
-                            .mt_5()
                             .child(coach_anchor("transcript-start"))
                             .child(
                                 super::widgets::primary_button(ids::START, "Start listening", cx)

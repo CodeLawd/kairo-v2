@@ -5,6 +5,7 @@
 //! menus, the selection bar and the Media Inspector.
 
 use kairo_ui_kit::ControlSize;
+use kairo_ui_kit::components::EmptyState;
 use kairo_ui_kit::components::{PopoverTriggerExt, section_heading};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -1077,14 +1078,12 @@ impl MediaDockView {
         let measured = self.grid_bounds.clone();
         let view = cx.entity();
         let empty = (items.is_empty() && !in_playlist).then(|| {
-            div()
-                .id(ids::NO_ITEMS)
-                .test_support()
-                .px_5()
-                .py_2p5()
-                .text_size(text::XS.size)
-                .text_color(k.text(TextStep::T500))
-                .child("No backgrounds yet — drop files in the folder, or open a playlist and add media.")
+            div().absolute().size_full().flex().child(
+                EmptyState::new(ids::NO_ITEMS, "No backgrounds yet")
+                    .icon(KairoIcon::Images)
+                    .body("Drop images or videos here, or open a playlist and add media.")
+                    .compact(),
+            )
         });
         let page = cx.entity();
         let can_paste = m.can_paste();
@@ -1634,18 +1633,10 @@ impl Render for MediaDockView {
                 .min_h_0()
                 .child(div().flex().justify_end().px_4().py_1().child(Button::new("media-dock-close-empty").cursor_pointer().ghost().xsmall().label("Close media").on_click(move |_, _, cx| close.update(cx, |m, cx| m.set_open(false, cx)))))
                 .child(
-                    v_flex()
-                        .id(ids::EMPTY)
-                        .test_support()
-                        .flex_1()
-                        .items_center()
-                        .justify_center()
-                        .gap_3()
-                        .p_6()
-                        .child(div().flex().items_center().justify_center().size_11().bg(k.surface_secondary).child(Icon::new(KairoIcon::Folder).size_5().text_color(k.text(TextStep::T400))))
-                        .child(div().text_size(text::BASE.size).font_weight(FontWeight::SEMIBOLD).text_color(k.text_primary).child("Choose your backgrounds folder"))
-                        .child(div().max_w(px(460.)).text_center().text_size(text::XS.size).text_color(k.text(TextStep::T400)).child("Point Kairo at the folder your motion backgrounds already live in. Files already there stay put. Adding media to a playlist copies new files in."))
-                        .child(Button::new(ids::CHOOSE).cursor_pointer().primary().small().label("Choose folder…").on_click(move |_, _, cx| choose.update(cx, |m, cx| m.choose_folder(cx)))),
+                    EmptyState::new(ids::EMPTY, "Choose your backgrounds folder")
+                        .icon(KairoIcon::Folder)
+                        .body("Point Kairo at the folder your motion backgrounds already live in. Files already there stay put. Adding media to a playlist copies new files in.")
+                        .action(Button::new(ids::CHOOSE).cursor_pointer().primary().small().label("Choose folder…").on_click(move |_, _, cx| choose.update(cx, |m, cx| m.choose_folder(cx)))),
                 )
                 .into_any_element()
         } else {

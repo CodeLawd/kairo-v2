@@ -2,6 +2,7 @@
 //! its canvas in the middle, and the inspector on the right.
 
 use kairo_ui_kit::ControlSize;
+use kairo_ui_kit::components::EmptyState;
 use kairo_ui_kit::components::PopoverButtonTriggerExt;
 use kairo_ui_kit::components::PopoverTriggerExt;
 use std::sync::Arc;
@@ -975,7 +976,6 @@ impl ThemeEditor {
     }
 
     fn render_empty(&self, cx: &mut Context<Self>) -> AnyElement {
-        let k = *cx.kairo();
         let editor = cx.entity();
         let kind = self.kind;
         let blank = {
@@ -998,37 +998,16 @@ impl ThemeEditor {
                     editor.update(cx, |this, cx| this.create(&theme, &name, window, cx))
                 })
         });
-        v_flex()
-            .id(ids::EMPTY)
-            .test_support()
-            .m_auto()
-            .max_w(px(384.))
-            .gap_4()
-            .p_8()
-            .items_center()
-            .child(
-                div()
-                    .text_size(text::BASE.size)
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(k.text_primary)
-                    .child(format!(
-                        "No {} themes yet",
-                        content_kind_label(kind).to_lowercase()
-                    )),
-            )
-            .child(
-                div()
-                    .text_size(text::XS.size)
-                    .text_color(k.text(TextStep::T500))
-                    .child("Start from a template."),
-            )
-            .child(
-                h_flex()
-                    .flex_wrap()
-                    .justify_center()
-                    .gap_2()
-                    .child(blank)
-                    .children(templates),
+        templates
+            .fold(
+                EmptyState::new(
+                    ids::EMPTY,
+                    format!("No {} themes yet", content_kind_label(kind).to_lowercase()),
+                )
+                .icon(KairoIcon::Palette)
+                .body("Start from a template, or a blank one.")
+                .action(blank),
+                EmptyState::action,
             )
             .into_any_element()
     }

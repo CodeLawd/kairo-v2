@@ -3,6 +3,7 @@
 //! queue (`Operator.tsx`, the rail's `search`).
 
 use kairo_ui_kit::ControlSize;
+use kairo_ui_kit::components::EmptyState;
 use kairo_ui_kit::components::modal::OverlaySurface;
 use std::time::Duration;
 
@@ -786,15 +787,9 @@ impl QueuePanel {
             return v_flex()
                 .child(header)
                 .child(
-                    div()
-                        .id(ids::EMPTY)
-                        .test_support()
-                        .px_2()
-                        .py_6()
-                        .text_center()
-                        .text_size(text::SM.size)
-                        .text_color(k.text(TextStep::T400))
-                        .child("Search above, or press + on a detected verse."),
+                    EmptyState::new(ids::EMPTY, "Nothing queued")
+                        .body("Search above, or press + on a detected verse.")
+                        .compact(),
                 )
                 .into_any_element();
         }

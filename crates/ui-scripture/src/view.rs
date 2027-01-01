@@ -5,6 +5,7 @@
 //! (`QueueDock.tsx`). The live rail is the operator's, handed in by the app.
 
 use kairo_ui_kit::ControlSize;
+use kairo_ui_kit::components::EmptyState;
 use kairo_ui_kit::components::PopoverButtonTriggerExt;
 use kairo_ui_kit::components::PopoverTriggerExt;
 use kairo_ui_kit::components::modal::OverlaySurface;
@@ -1008,16 +1009,10 @@ impl ScriptureWorkspace {
             })
             .when(m.plans().is_empty(), |d| {
                 d.child(
-                    div()
-                        .px_3()
-                        .pt_4()
-                        .pb_6()
-                        .text_center()
-                        .text_size(text::LABEL.size)
-                        .text_color(k.text(TextStep::T600))
-                        .child(
-                            "No playlists yet. Upload sermon notes above, or create one with ＋.",
-                        ),
+                    EmptyState::new("scripture-no-playlists", "No playlists yet")
+                        .icon(KairoIcon::ListMusic)
+                        .body("Upload sermon notes above, or create one with ＋.")
+                        .compact(),
                 )
             })
             .children(
@@ -1427,34 +1422,17 @@ impl ScriptureWorkspace {
                 if total == 1 { "item" } else { "items" }
             ));
         let body: AnyElement = if total == 0 {
-            v_flex()
-                .items_center()
-                .px_3()
-                .pt_1()
-                .pb_4()
-                .gap_2()
-                .child(
-                    Icon::new(KairoIcon::BookOpen)
-                        .size_3p5()
-                        .text_color(k.text(TextStep::T600)),
-                )
-                .child(
-                    div()
-                        .text_size(text::LABEL.size)
-                        .text_color(k.text(TextStep::T500))
-                        .child("No scriptures yet. Search and add verses."),
-                )
+            EmptyState::new("scripture-no-items", "No scriptures yet")
+                .body("Search a passage, then add it here.")
+                .compact()
                 .into_any_element()
         } else if filtered.is_empty() {
-            div()
-                .px_3()
-                .pt_1()
-                .pb_4()
-                .text_center()
-                .text_size(text::LABEL.size)
-                .text_color(k.text(TextStep::T500))
-                .child(format!("No items match “{filter}”"))
-                .into_any_element()
+            EmptyState::new(
+                "scripture-items-no-match",
+                format!("No items match “{filter}”"),
+            )
+            .compact()
+            .into_any_element()
         } else {
             let keys = model.clone();
             div()
@@ -2428,7 +2406,6 @@ impl ScriptureWorkspace {
     }
 
     fn render_grid(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let k = *cx.kairo();
         let m = self.model.read(cx);
         if m.rows().is_empty()
             && !m.loading()
@@ -2443,39 +2420,22 @@ impl ScriptureWorkspace {
                 return div().flex_1().into_any_element();
             }
             let in_plan = m.source() == Some(Source::Plan);
-            let title = if in_plan {
-                format!(
-                    "{} is empty",
-                    m.selected_plan().map_or("Playlist", |p| p.title.as_str())
+            return if in_plan {
+                EmptyState::new(
+                    ids::EMPTY,
+                    format!(
+                        "{} is empty",
+                        m.selected_plan().map_or("Playlist", |p| p.title.as_str())
+                    ),
                 )
+                .icon(KairoIcon::ListMusic)
+                .body("Search a passage above, then add it to this playlist.")
             } else {
-                "Look up a reference or search the text".to_owned()
-            };
-            return v_flex()
-                .id(ids::EMPTY)
-                .test_support()
-                .flex_1()
-                .items_center()
-                .py_20()
-                .child(
-                    div()
-                        .text_size(text::SM.size)
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(k.text(TextStep::T400))
-                        .child(title),
-                )
-                .child(
-                    div()
-                        .mt_1()
-                        .text_size(text::XS.size)
-                        .text_color(k.text(TextStep::T600))
-                        .child(if in_plan {
-                            "Search a passage, then add it to this playlist"
-                        } else {
-                            "“jos 1 5 9” works too · Tab completes a book"
-                        }),
-                )
-                .into_any_element();
+                EmptyState::new(ids::EMPTY, "Find a passage")
+                    .icon(KairoIcon::BookOpen)
+                    .body("Type a reference such as “John 3:16”, or words from the verse. “jos 1 5 9” works too, and Tab completes a book.")
+            }
+            .into_any_element();
         }
         let width = (self.grid_width.get() - GRID_PADDING * 2.0).max(1.0);
         let min = rows::card_min_width(m.zoom());

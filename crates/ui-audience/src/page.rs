@@ -5,6 +5,7 @@
 
 use gpui_kit::component::FocusTrapElement;
 use kairo_ui_kit::ControlSize;
+use kairo_ui_kit::components::EmptyState;
 use kairo_ui_kit::components::modal::OverlaySurface;
 use kairo_ui_kit::components::{ModalLayout, PrefGroup, modal_path, section_heading};
 use std::collections::{HashMap, HashSet};
@@ -2948,16 +2949,18 @@ impl AudiencePage {
                     "No questions match",
                     "Try fewer words, or look in another tab.",
                 )
+            } else if self.state.session.is_none() && self.state.sources.is_empty() {
+                (
+                    "No engagement open",
+                    "Start or open an engagement to take questions.",
+                )
             } else {
                 self.tab.empty()
             };
-            empty_state(
-                ids::QUESTIONS_EMPTY,
-                KairoIcon::MessageSquare,
-                title,
-                body,
-                cx,
-            )
+            EmptyState::new(ids::QUESTIONS_EMPTY, title)
+                .icon(KairoIcon::MessageSquare)
+                .body(body)
+                .into_any_element()
         } else {
             let this = cx.entity();
             let items = Arc::new(questions);
@@ -3452,13 +3455,10 @@ impl AudiencePage {
             return (None, None, loading);
         }
         if self.state.session.is_none() {
-            let none = empty_state(
-                ids::POLLS_NONE,
-                KairoIcon::ListChecks,
-                "No engagement open",
-                "Start or open an engagement to run polls.",
-                cx,
-            );
+            let none = EmptyState::new(ids::POLLS_NONE, "No engagement open")
+                .icon(KairoIcon::ListChecks)
+                .body("Start or open an engagement to run polls.")
+                .into_any_element();
             return (None, None, none);
         }
         let cards: Vec<AnyElement> = polls.iter().map(|p| self.render_poll(p, cx)).collect();
@@ -3478,13 +3478,10 @@ impl AudiencePage {
             .on_click(cx.listener(|t, _, w, cx| t.open_poll(None, w, cx)))
             .into_any_element();
         let body = if polls.is_empty() {
-            empty_state(
-                ids::POLLS_EMPTY,
-                KairoIcon::ListChecks,
-                "No polls yet",
-                "Ask the room a question with a few answers to pick from.",
-                cx,
-            )
+            EmptyState::new(ids::POLLS_EMPTY, "No polls yet")
+                .icon(KairoIcon::ListChecks)
+                .body("Ask the room a question with a few answers to pick from.")
+                .into_any_element()
         } else {
             v_flex()
                 .id("engage-polls")
@@ -4956,49 +4953,6 @@ impl Render for AudiencePage {
 
 /// The middle column's toolbar extras (leading, trailing) and its body.
 type Pane = (Option<AnyElement>, Option<AnyElement>, AnyElement);
-
-/// A centred empty list: what is missing and how it fills up.
-fn empty_state(
-    id: &'static str,
-    icon: KairoIcon,
-    title: &'static str,
-    body: &'static str,
-    cx: &App,
-) -> AnyElement {
-    let k = *cx.kairo();
-    v_flex()
-        .id(id)
-        .test_support()
-        .flex_1()
-        .min_h_0()
-        .items_center()
-        .justify_center()
-        .gap_1()
-        .px_8()
-        .pb_8()
-        .text_center()
-        .child(
-            Icon::new(icon)
-                .size_6()
-                .mb_2()
-                .text_color(k.text(TextStep::T500)),
-        )
-        .child(
-            div()
-                .text_size(text::SM.size)
-                .font_weight(FontWeight::MEDIUM)
-                .child(title),
-        )
-        .child(
-            div()
-                .w_full()
-                .max_w_80()
-                .text_size(text::XS.size)
-                .text_color(k.text(TextStep::T500))
-                .child(body),
-        )
-        .into_any_element()
-}
 
 /// The accessible name of a question-style control: its row's label.
 fn style_label(key: &str) -> &'static str {

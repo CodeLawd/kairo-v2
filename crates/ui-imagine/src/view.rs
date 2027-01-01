@@ -2,6 +2,7 @@
 //! prompt bar (after the Codex "Images" screen), and a project view with the
 //! version strip, compare and restore, refine, and Save to Media.
 
+use kairo_ui_kit::components::EmptyState;
 use kairo_ui_kit::components::modal::OverlaySurface;
 use std::sync::Arc;
 
@@ -1902,52 +1903,11 @@ impl ImaginePage {
 
     /// Nothing made yet: say where creations come from and offer the way in.
     fn render_empty(&self, cx: &mut Context<Self>) -> AnyElement {
-        let k = *cx.kairo();
         let page = cx.entity();
-        v_flex()
-            .id(ids::EMPTY)
-            .test_support()
-            .w_full()
-            .pt_16()
-            .items_center()
-            .gap_4()
-            .child(
-                div()
-                    .size(px(56.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded_full()
-                    .bg(k.surface_secondary)
-                    .border_1()
-                    .border_color(k.surface_border)
-                    .child(
-                        Icon::new(KairoIcon::Images)
-                            .size_6()
-                            .text_color(k.text(TextStep::T400)),
-                    ),
-            )
-            .child(
-                v_flex()
-                    .items_center()
-                    .gap_1()
-                    .child(
-                        div()
-                            .text_size(text::BASE.size)
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(k.text_primary)
-                            .child("No creations yet"),
-                    )
-                    .child(
-                        div()
-                            .max_w(px(380.))
-                            .text_center()
-                            .text_size(text::SM.size)
-                            .text_color(k.text(TextStep::T500))
-                            .child("Describe an image or a deck below, or start from a style. What you make appears here."),
-                    ),
-            )
-            .child(
+        EmptyState::new(ids::EMPTY, "No creations yet")
+            .icon(KairoIcon::Images)
+            .body("Describe an image or a deck below, or start from a style. What you make appears here.")
+            .action(
                 Button::new(ids::BROWSE_STYLES)
                     .small()
                     .outline()

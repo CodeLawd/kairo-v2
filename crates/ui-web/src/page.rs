@@ -13,6 +13,7 @@
 //! scroll position or pointer here is the same place on every screen.
 
 use kairo_ui_kit::ControlSize;
+use kairo_ui_kit::components::EmptyState;
 use kairo_ui_kit::components::section_heading;
 use std::cell::Cell;
 use std::rc::Rc;
@@ -967,14 +968,9 @@ impl WebPage {
                     .pb_2()
                     .when(rows.is_empty(), |d| {
                         d.child(
-                            div()
-                                .id(ids::NO_BOOKMARKS)
-                                .test_support()
-                                .px_2()
-                                .py_1p5()
-                                .text_size(text::XS.size)
-                                .text_color(k.text(TextStep::T600))
-                                .child("Pages you save show here"),
+                            EmptyState::new(ids::NO_BOOKMARKS, "No saved pages yet")
+                                .body("Save a page to open it again from here.")
+                                .compact(),
                         )
                     })
                     .children(rows),
@@ -1055,44 +1051,15 @@ impl WebPage {
         let zoom = self.zoom;
         let cell = self.area.clone();
         let body: AnyElement = match &self.preview {
-            Preview::Unavailable(_) => v_flex()
-                .id(ids::UNAVAILABLE)
-                .test_support()
-                .size_full()
-                .items_center()
-                .justify_center()
-                .gap_2()
-                .px_6()
-                .text_center()
-                .text_color(k.text(TextStep::T500))
-                .child(Icon::new(KairoIcon::Globe).size_8())
-                .child(
-                    div()
-                        .text_size(text::SM.size)
-                        .child("Web pages can't be shown here on this computer."),
-                )
-                .child(
-                    div()
-                        .text_size(text::XS.size)
-                        .child("The system web view did not start. Pages can still go on screens."),
-                )
-                .into_any_element(),
-            Preview::None => v_flex()
-                .id(ids::EMPTY)
-                .test_support()
-                .size_full()
-                .items_center()
-                .justify_center()
-                .gap_2()
-                .px_6()
-                .text_center()
-                .text_color(k.text(TextStep::T600))
-                .child(Icon::new(KairoIcon::Globe).size_8())
-                .child(
-                    div()
-                        .text_size(text::SM.size)
-                        .child("Type a web address or search above"),
-                )
+            Preview::Unavailable(_) => {
+                EmptyState::new(ids::UNAVAILABLE, "No page preview on this computer")
+                    .icon(KairoIcon::Globe)
+                    .body("The system web view did not start. Pages can still go on screens.")
+                    .into_any_element()
+            }
+            Preview::None => EmptyState::new(ids::EMPTY, "Open a web page")
+                .icon(KairoIcon::Globe)
+                .body("Type an address or a search above.")
                 .into_any_element(),
             Preview::Ready(page) => {
                 let cut = if exact { None } else { cut_line(bh, zoom) };

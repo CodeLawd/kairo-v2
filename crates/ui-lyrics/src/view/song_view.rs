@@ -4,6 +4,7 @@
 //! labels, hotkeys, arrows, zoom, picks, paint, quick edit and push, with
 //! every song of an open playlist laid out in order.
 
+use kairo_ui_kit::components::EmptyState;
 use kairo_ui_kit::components::{PopoverButtonTriggerExt, PopoverTriggerExt};
 use std::rc::Rc;
 
@@ -1319,17 +1320,9 @@ impl LyricsWorkspace {
                 .child(format!("{} of {total}", hit + 1))
         });
         let no_match = (!query.is_empty() && total == 0).then(|| {
-            let words = format!("No slides match “{query}”.");
-            div()
-                .id(ids::NO_MATCH)
-                .test_support()
-                .role(Role::Status)
-                .aria_label(SharedString::from(words.clone()))
-                .py_6()
-                .text_center()
-                .text_size(text::SM.size)
-                .text_color(k.text(TextStep::T400))
-                .child(words)
+            EmptyState::new(ids::NO_MATCH, format!("No slides match “{query}”"))
+                .body("Try fewer words.")
+                .compact()
         });
         let blocks: Vec<AnyElement> = if playlist.is_empty() {
             vec![self.render_grid(&song, false, &found[0], current_hit[0], cx)]

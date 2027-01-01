@@ -7,6 +7,7 @@
 
 use gpui_kit::component::FocusTrapElement;
 use kairo_ui_kit::ControlSize;
+use kairo_ui_kit::components::EmptyState;
 use kairo_ui_kit::components::modal::OverlaySurface;
 use std::cell::Cell;
 use std::rc::Rc;
@@ -1823,20 +1824,21 @@ impl DocumentsPage {
             .map(|d| self.render_document_row(d, cx))
             .collect();
         let empty = visible.is_empty().then(|| {
-            div()
-                .id(ids::NO_DOCUMENTS)
-                .test_support()
-                .px_2()
-                .py_3()
-                .text_size(text::XS.size)
-                .text_color(k.text(TextStep::T600))
-                .child(if !self.loaded {
-                    ""
-                } else if self.documents.is_empty() {
-                    "No slides yet"
-                } else {
-                    "Nothing in this library"
-                })
+            if !self.loaded {
+                return div()
+                    .id(ids::NO_DOCUMENTS)
+                    .test_support()
+                    .into_any_element();
+            }
+            if self.documents.is_empty() {
+                EmptyState::new(ids::NO_DOCUMENTS, "No slides yet")
+                    .body("Decks you import are listed here.")
+            } else {
+                EmptyState::new(ids::NO_DOCUMENTS, "Nothing in this library")
+                    .body("Move a deck here, or import one.")
+            }
+            .compact()
+            .into_any_element()
         });
         v_flex()
             .flex_none()
@@ -2062,37 +2064,28 @@ impl DocumentsPage {
     }
 
     fn render_empty(&self, cx: &mut Context<Self>) -> AnyElement {
-        let k = *cx.kairo();
         let page = cx.entity();
         let no_decks = self.documents.is_empty();
-        v_flex()
-            .id(ids::EMPTY)
-            .test_support()
-            .flex_1()
-            .items_center()
-            .justify_center()
-            .gap_3()
-            .px_6()
-            .child(
-                div()
-                    .text_size(text::SM.size)
-                    .text_color(k.text(TextStep::T500))
-                    .child(if no_decks {
-                        "Import a PowerPoint or PDF to show it slide by slide"
-                    } else {
-                        "Choose a deck on the left to show its slides"
-                    }),
-            )
-            // With decks, the sidebar's Import button is enough.
-            .children(no_decks.then(|| {
+        if !no_decks {
+            // The sidebar's Import button is enough.
+            return EmptyState::new(ids::EMPTY, "Choose a deck")
+                .icon(KairoIcon::Presentation)
+                .body("Pick one on the left to show its slides.")
+                .into_any_element();
+        }
+        EmptyState::new(ids::EMPTY, "Import your first deck")
+            .icon(KairoIcon::Presentation)
+            .body("Show a PowerPoint or PDF slide by slide.")
+            .action(
                 Button::new(ids::IMPORT_EMPTY)
                     .cursor_pointer()
+                    .primary()
                     .small()
                     .icon(Icon::new(KairoIcon::Upload))
                     .label("Import slides")
                     .disabled(self.busy)
-                    .on_click(move |_, _, cx| page.update(cx, |p, cx| p.ask_import(None, cx)))
-            }))
+                    .on_click(move |_, _, cx| page.update(cx, |p, cx| p.ask_import(None, cx))),
+            )
             .into_any_element()
     }
 
