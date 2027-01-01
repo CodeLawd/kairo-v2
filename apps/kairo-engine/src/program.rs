@@ -66,6 +66,10 @@ pub struct Shell {
     stage_viewport: (u32, u32),
     ms: u32,
     text_effect: TextEffect,
+    /// `ms` and `text_effect` for lyric slides.
+    lyrics: (u32, TextEffect),
+    /// The slide on screen is lyrics, so clearing it takes their transition.
+    lyrics_shown: bool,
     web_shown: Option<String>,
     output: String,
     /// The slide whose words the operations being built must carry.
@@ -106,6 +110,8 @@ impl Shell {
             stage_viewport: (1920, 1080),
             ms: 0,
             text_effect: TextEffect::Fade,
+            lyrics: (0, TextEffect::Fade),
+            lyrics_shown: false,
             web_shown: None,
             output: output.to_owned(),
             text: None,
@@ -666,6 +672,11 @@ impl Shell {
         };
         self.ms = clamp_transition(config.transition_ms);
         self.text_effect = config.text_effect;
+        self.lyrics = config
+            .lyrics
+            .map_or((self.ms, self.text_effect), |(ms, effect)| {
+                (clamp_transition(ms), effect)
+            });
         vec![Op::Layout(layout)]
     }
 
@@ -676,7 +687,14 @@ impl Shell {
     /// `__setContent`: background (kept when the same file), theme
     /// elements, then the words. Leaves document mode.
     fn set_content(&mut self, slide: Option<&SlideContent>, instant: bool) -> Vec<Op> {
-        let ms = if instant { 0 } else { self.ms };
+        let lyrics = slide.map_or(self.lyrics_shown, |s| s.column.is_some());
+        self.lyrics_shown = lyrics && slide.is_some();
+        let (ms, text_effect) = if lyrics {
+            self.lyrics
+        } else {
+            (self.ms, self.text_effect)
+        };
+        let ms = if instant { 0 } else { ms };
         // `clearDocumentVideos`.
         self.doc_videos = None;
         self.proposed = None;
@@ -749,7 +767,7 @@ impl Shell {
         ops.push(Op::Swap {
             slot: Slot::Text,
             content: slide.map(|_| Content {
-                effect: match self.text_effect {
+                effect: match text_effect {
                     TextEffect::Fade => Effect::Fade,
                     TextEffect::Ease | TextEffect::Scroll => Effect::Ease,
                     TextEffect::Slide => Effect::Slide,
@@ -765,7 +783,7 @@ impl Shell {
             self.text = Some(TextRequest {
                 slide: slide.clone(),
                 frame: (FRAME_WIDTH as u32, self.frame_height),
-                scroll: self.text_effect == TextEffect::Scroll,
+                scroll: text_effect == TextEffect::Scroll,
             });
         }
         ops
@@ -1244,6 +1262,36 @@ mod tests {
                 ms: 5000
             })
         ));
+    }
+
+    #[test]
+    fn lyrics_change_their_own_way_and_scripture_keeps_the_other() {
+        let mut shell = Shell::new("o", 1080);
+        let scripture = state_with(json!({})).last_render.unwrap();
+        let lyric = SlideContent {
+            column: Some(Json::from_value(&json!({}))),
+            ..scripture.clone()
+        };
+        shell.configure(&SurfaceConfig {
+            transition_ms: 0.0,
+            lyrics: Some((800.0, TextEffect::Slide)),
+            ..SurfaceConfig::default()
+        });
+        let mut words = |slide: Option<&SlideContent>| match shell.set_content(slide, false).pop() {
+            Some(Op::Swap {
+                slot: Slot::Text,
+                content,
+                ms,
+            }) => (ms, content.map(|c| c.effect)),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(words(Some(&scripture)), (0, Some(Effect::Fade)));
+        assert_eq!(words(Some(&lyric)), (800, Some(Effect::Slide)));
+        assert_eq!(words(None), (800, None), "lyrics leave their own way");
+        assert_eq!(words(None), (0, None));
+        words(Some(&lyric));
+        assert_eq!(words(Some(&scripture)), (0, Some(Effect::Fade)));
+        assert_eq!(words(None), (0, None), "scripture clears its own way");
     }
 
     #[test]

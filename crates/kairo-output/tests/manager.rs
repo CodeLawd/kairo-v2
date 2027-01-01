@@ -804,13 +804,18 @@ async fn a_reconcile_with_no_change_does_no_engine_work() {
 }
 
 #[tokio::test]
-async fn each_output_changes_slides_its_own_way() {
-    use kairo_domain::program::TransitionKind;
+async fn each_output_changes_lyrics_its_own_way_and_leaves_scripture_alone() {
+    use kairo_domain::program::{ProgramTransition, TransitionKind};
     let mut r = rig();
     {
         let mut p = r.settings.presentation.lock().unwrap();
-        p.transition.kind = TransitionKind::Scroll;
-        p.transition.duration_ms = 800.;
+        p.transition.kind = TransitionKind::Zoom;
+        p.transition.duration_ms = 300.;
+        p.lyrics_transition = Some(ProgramTransition {
+            kind: TransitionKind::Scroll,
+            duration_ms: 800.,
+            ..Default::default()
+        });
         p.screen_transitions
             .insert("side".into(), TransitionKind::Cut);
     }
@@ -827,15 +832,17 @@ async fn each_output_changes_slides_its_own_way() {
             .rev()
             .filter_map(|c| match c {
                 Command::Configure { output, config } if output == id => {
-                    Some((config.text_effect, config.transition_ms))
+                    assert_eq!(config.text_effect, TextEffect::Zoom);
+                    assert_eq!(config.transition_ms, 300.);
+                    config.lyrics
                 }
                 _ => None,
             })
             .next()
             .unwrap()
     };
-    assert_eq!(sent("main"), (TextEffect::Scroll, 800.));
-    assert_eq!(sent("side"), (TextEffect::Fade, 0.));
+    assert_eq!(sent("main"), (800., TextEffect::Scroll));
+    assert_eq!(sent("side"), (0., TextEffect::Fade));
 }
 
 #[tokio::test]

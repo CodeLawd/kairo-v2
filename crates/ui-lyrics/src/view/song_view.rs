@@ -981,8 +981,8 @@ impl LyricsWorkspace {
             .into_any_element()
     }
 
-    /// How slides change, on every screen and on each one, and how long that
-    /// takes: the settings Screens → Looks & transition starts from.
+    /// How lyrics change, on every screen and on each one, and how long that
+    /// takes. Everything else follows Screens → Looks & transition.
     fn render_transition(&self, cx: &mut Context<Self>) -> AnyElement {
         let model = self.model.clone();
         let m = model.read(cx);
@@ -1005,8 +1005,8 @@ impl LyricsWorkspace {
                     .outline()
                     .small()
                     .label(label)
-                    .accessibility_label(format!("Slide transition: {label}"))
-                    .tooltip("How slides change on each screen")
+                    .accessibility_label(format!("Lyrics transition: {label}"))
+                    .tooltip("How lyrics change on each screen")
                     .dropdown_caret(true),
             )
             .content(move |_, _, cx| {

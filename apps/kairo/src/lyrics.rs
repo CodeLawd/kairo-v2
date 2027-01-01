@@ -250,7 +250,7 @@ impl LyricsBackend for ServicesLyrics {
         let hymnal = self.ui_state.get(HYMNAL_OFFER_KEY);
         LyricsSnapshot {
             card_background: card_background_of(&all),
-            transition: presentation_of(&all).transition,
+            transition: presentation_of(&all).lyrics_transition().clone(),
             screens: screens_of(&all),
             offer_hymnal: hymnal.as_ref().is_none_or(|v| v != "done"),
             greet_hymnal: hymnal.is_none(),
@@ -288,7 +288,9 @@ impl LyricsBackend for ServicesLyrics {
                     let crate::services::SettingsChanged(value) = &*value;
                     sink(LyricsFeed::GlossColor(gloss_of(value)));
                     sink(LyricsFeed::CardBackground(card_background_of(value)));
-                    sink(LyricsFeed::Transition(presentation_of(value).transition));
+                    sink(LyricsFeed::Transition(
+                        presentation_of(value).lyrics_transition().clone(),
+                    ));
                     sink(LyricsFeed::Screens(screens_of(value)));
                 }
             })
@@ -513,11 +515,14 @@ async fn run(
             Ok(LyricsAnswer::Done)
         }
         LyricsCall::SetTransition(transition) => {
-            change_presentation(services, |p| p.transition = transition).await
+            change_presentation(services, |p| p.lyrics_transition = Some(transition)).await
         }
         LyricsCall::UseOneTransition(kind) => {
             change_presentation(services, move |p| {
-                p.transition.kind = kind;
+                p.lyrics_transition = Some(kairo_domain::program::ProgramTransition {
+                    kind,
+                    ..p.lyrics_transition().clone()
+                });
                 p.screen_transitions.clear();
             })
             .await
@@ -811,11 +816,19 @@ mod tests {
             duration_ms: 800.,
             ..Default::default()
         };
-        save_presentation(&mut wiring, |p| p.transition = scroll.clone()).unwrap();
-        assert_eq!(presentation_of(&wiring.get_all()).transition, scroll);
+        save_presentation(&mut wiring, |p| p.lyrics_transition = Some(scroll.clone())).unwrap();
+        assert_eq!(
+            presentation_of(&wiring.get_all()).lyrics_transition(),
+            &scroll
+        );
+        assert_eq!(
+            presentation_of(&wiring.get_all()).transition,
+            ProgramTransition::default(),
+            "scripture keeps its own"
+        );
         let heard = announced.0.lock().unwrap();
         assert_eq!(heard.len(), 1);
-        assert_eq!(presentation_of(&heard[0]).transition, scroll);
+        assert_eq!(presentation_of(&heard[0]).lyrics_transition(), &scroll);
     }
 
     #[test]

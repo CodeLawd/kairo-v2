@@ -12,7 +12,7 @@ string_enum!(
         Ease = "ease",
         Slide = "slide",
         Zoom = "zoom",
-        /// Lyrics glide past as one column; everything else eases.
+        /// Lyrics glide past as one column. For lyrics only.
         Scroll = "scroll",
     }
 );
@@ -414,9 +414,13 @@ pub struct ProgramTimerDef {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PresentationSettings {
+    /// Everything but lyrics: scripture, backgrounds, messages, props, logo.
     pub transition: ProgramTransition,
-    /// Outputs that change slides their own way, by output id. The length is
-    /// `transition`'s.
+    /// Unset until settings are normalized: `transition` then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lyrics_transition: Option<ProgramTransition>,
+    /// Outputs that change lyrics their own way, by output id. The length is
+    /// `lyrics_transition`'s.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub screen_transitions: BTreeMap<String, TransitionKind>,
     pub question: ProgramQuestionStyle,
@@ -497,6 +501,7 @@ impl Default for PresentationSettings {
     fn default() -> Self {
         Self {
             transition: ProgramTransition::default(),
+            lyrics_transition: None,
             screen_transitions: BTreeMap::new(),
             question: ProgramQuestionStyle {
                 layout: QuestionLayout::Landscape,
@@ -897,14 +902,16 @@ fn parse_clock_target(target: &str) -> Option<(u8, u8)> {
 }
 
 impl PresentationSettings {
-    /// How slides change on one output.
-    pub fn transition_for(&self, output: &str) -> ProgramTransition {
+    pub fn lyrics_transition(&self) -> &ProgramTransition {
+        self.lyrics_transition.as_ref().unwrap_or(&self.transition)
+    }
+
+    /// How lyrics change on one output.
+    pub fn lyrics_transition_for(&self, output: &str) -> ProgramTransition {
+        let all = self.lyrics_transition();
         ProgramTransition {
-            kind: *self
-                .screen_transitions
-                .get(output)
-                .unwrap_or(&self.transition.kind),
-            ..self.transition.clone()
+            kind: *self.screen_transitions.get(output).unwrap_or(&all.kind),
+            ..all.clone()
         }
     }
 }

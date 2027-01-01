@@ -327,14 +327,23 @@ fn normalize_video(raw: &Value) -> VideoSettings {
 
 pub fn normalize_presentation_settings(raw: &Value) -> PresentationSettings {
     let mut settings = PresentationSettings::default();
-    let t = &raw["transition"];
-    settings.transition.kind = safe_enum(t.get("kind"), settings.transition.kind);
-    settings.transition.duration_ms = rounded(
-        t.get("durationMs"),
-        50.0,
-        3000.0,
-        settings.transition.duration_ms,
-    );
+    let transition = |t: &Value| {
+        let default = ProgramTransition::default();
+        ProgramTransition {
+            kind: safe_enum(t.get("kind"), default.kind),
+            duration_ms: rounded(t.get("durationMs"), 50.0, 3000.0, default.duration_ms),
+            ..default
+        }
+    };
+    settings.transition = transition(&raw["transition"]);
+    // Lyrics once shared `transition`: what was chosen then stays with them.
+    settings.lyrics_transition = Some(match &raw["lyricsTransition"] {
+        Value::Null => settings.transition.clone(),
+        own => transition(own),
+    });
+    if settings.transition.kind == TransitionKind::Scroll {
+        settings.transition.kind = TransitionKind::Cut;
+    }
     settings.screen_transitions = raw["screenTransitions"]
         .as_object()
         .into_iter()

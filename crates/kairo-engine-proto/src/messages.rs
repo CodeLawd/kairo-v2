@@ -148,6 +148,9 @@ pub struct SurfaceConfig {
     /// How words come and go during `transition_ms`; other layers crossfade.
     #[serde(default)]
     pub text_effect: TextEffect,
+    /// `transition_ms` and `text_effect` for lyric slides, when they differ.
+    #[serde(default)]
+    pub lyrics: Option<(f64, TextEffect)>,
     pub audio: AudioConfig,
     pub camera_audible: bool,
     pub ndi_audio: bool,
@@ -184,6 +187,7 @@ impl Default for SurfaceConfig {
             web_enabled: true,
             transition_ms: 0.0,
             text_effect: TextEffect::Fade,
+            lyrics: None,
             audio: AudioConfig {
                 enabled: false,
                 volume: 1.0,
@@ -206,6 +210,7 @@ pub struct SlideContent {
     /// `OverlayColoredLine[]`.
     pub colored_lines: Option<Json>,
     /// `LyricColumn`: the song around a lyric slide, for `TextEffect::Scroll`.
+    /// Having one is what makes a slide lyrics.
     pub column: Option<Json>,
 }
 

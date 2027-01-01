@@ -134,7 +134,18 @@ fn assert_same(label: &str, input: BTreeMap<String, String>, read_only: &[&str])
                 }
             }
         }
-        let differences = kairo_oracle::compare(&a, &electron_shape(b.clone()));
+        // Kairo's own: lyrics once shared `transition`, and start from it.
+        let mut shared = b.clone();
+        let own = shared
+            .get_mut("presentation")
+            .and_then(Value::as_object_mut)
+            .and_then(|p| p.remove("lyricsTransition"));
+        let mut shared_text = ours.clone();
+        if let Some(own) = own {
+            assert_eq!(own, b["presentation"]["transition"], "{label}: {name}");
+            shared_text = kairo_store::json_text::stringify_tabs(&shared);
+        }
+        let differences = kairo_oracle::compare(&a, &electron_shape(shared));
         assert!(
             differences.is_empty(),
             "{label}: {name} differs:\n  {}",
@@ -144,7 +155,7 @@ fn assert_same(label: &str, input: BTreeMap<String, String>, read_only: &[&str])
         if !backfilled {
             assert_eq!(
                 number_texts(text),
-                number_texts(ours),
+                number_texts(&shared_text),
                 "{label}: {name} number text"
             );
         }

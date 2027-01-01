@@ -1319,6 +1319,7 @@ impl ScreensWindow {
             transition.kind.as_str(),
             TransitionKind::ALL
                 .iter()
+                .filter(|kind| **kind != TransitionKind::Scroll)
                 .map(|kind| Choice::new(kind.as_str(), kind.label()))
                 .collect(),
             move |value, w, cx| {
@@ -1348,9 +1349,7 @@ impl ScreensWindow {
                         .child(grid),
                 ),
             );
-        let own = &snapshot.settings.presentation.screen_transitions;
-        let timed = |kind: &TransitionKind| *kind != TransitionKind::Cut;
-        if timed(&transition.kind) || own.values().any(timed) {
+        if transition.kind != TransitionKind::Cut {
             let length = self.number(
                 "screens-fade-length",
                 "Transition length (ms)",
@@ -1366,11 +1365,10 @@ impl ScreensWindow {
         body = body.child(rows_and_notes(
             transition_rows,
             vec![match transition.kind {
-                TransitionKind::Cut | TransitionKind::Fade => "Applies to slides, backgrounds, messages, props and the logo. Document page turns are always instant.",
-                TransitionKind::Ease | TransitionKind::Slide | TransitionKind::Zoom => "Moves the words on slides. Backgrounds, messages, props and the logo fade. Document page turns are always instant.",
-                TransitionKind::Scroll => "Songs show the lines before and after, dimmed, and glide to the next slide. Scripture eases in. Backgrounds, messages, props and the logo fade.",
+                TransitionKind::Cut | TransitionKind::Fade => "Applies to scripture, backgrounds, messages, props and the logo. Document page turns are always instant.",
+                _ => "Moves the words of scripture. Backgrounds, messages, props and the logo fade. Document page turns are always instant.",
             }
-            .into(), "Lyrics can give a screen its own transition, which replaces this one there.".into()],
+            .into(), "Lyrics have their own transition, set on the Lyrics page.".into()],
             cx,
         ));
         let enabled: Vec<_> = snapshot

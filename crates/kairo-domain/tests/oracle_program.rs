@@ -70,7 +70,31 @@ fn normalizes_legacy_and_hostile_program_settings() {
         json!({"transition":{"durationMs":5000,"kind":"fade"},"question":{"fontSizePx":-7,"align":"right"},"audio":{"volume":2},"messages":[{"id":"a","text":" hi "},{"id":"a","text":"duplicate"}]}),
     ].into_iter().map(|raw| {
         let result = normalize_presentation_settings(&raw);
-        (json!([raw]), to_js_value(&result).unwrap())
+        let mut value = to_js_value(&result).unwrap();
+        // Kairo's own; the TypeScript app never had it.
+        value.as_object_mut().unwrap().remove("lyricsTransition");
+        (json!([raw]), value)
     }).collect::<Vec<_>>();
     assert_all_match("program.normalizePresentationSettings", &cases);
+}
+
+#[test]
+fn a_transition_shared_with_lyrics_moves_to_them() {
+    use kairo_domain::program::TransitionKind::{Cut, Fade, Scroll, Zoom};
+    let kinds = |raw: Value| {
+        let p = normalize_presentation_settings(&raw);
+        // What was saved is read back the same.
+        let again = normalize_presentation_settings(&serde_json::to_value(&p).unwrap());
+        assert_eq!(p, again);
+        (p.transition.kind, p.lyrics_transition().kind)
+    };
+    assert_eq!(
+        kinds(json!({"transition":{"kind":"scroll"}})),
+        (Cut, Scroll)
+    );
+    assert_eq!(kinds(json!({"transition":{"kind":"fade"}})), (Fade, Fade));
+    assert_eq!(
+        kinds(json!({"transition":{"kind":"cut"},"lyricsTransition":{"kind":"zoom"}})),
+        (Cut, Zoom)
+    );
 }

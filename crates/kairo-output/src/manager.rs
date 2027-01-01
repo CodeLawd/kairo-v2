@@ -784,18 +784,19 @@ impl SurfaceManager {
             let output = outputs.iter().find(|o| o.id == id);
             let follows = output.is_some_and(|o| follows_program(o.kind, o.source));
             let audible = audio_surface.as_deref() == Some(id.as_str());
-            let transition = presentation.transition_for(&id);
-            let text_effect = match transition.kind {
+            let effect = |kind| match kind {
                 TransitionKind::Cut | TransitionKind::Fade => TextEffect::Fade,
                 TransitionKind::Ease => TextEffect::Ease,
                 TransitionKind::Slide => TextEffect::Slide,
                 TransitionKind::Zoom => TextEffect::Zoom,
                 TransitionKind::Scroll => TextEffect::Scroll,
             };
+            let lyrics = presentation.lyrics_transition_for(&id);
             let config = SurfaceConfig {
                 web_enabled: follows && output.is_some_and(|o| o.show.backgrounds),
-                transition_ms: transition_ms(&transition),
-                text_effect,
+                transition_ms: transition_ms(&presentation.transition),
+                text_effect: effect(presentation.transition.kind),
+                lyrics: Some((transition_ms(&lyrics), effect(lyrics.kind))),
                 audio: AudioConfig {
                     enabled: audio.enabled && audible,
                     volume: audio.volume,
