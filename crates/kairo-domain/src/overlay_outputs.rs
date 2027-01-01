@@ -71,6 +71,41 @@ pub fn preview_outputs(outputs: &[OverlayOutput]) -> Vec<&OverlayOutput> {
     sorted
 }
 
+/// The id of the stand-in when there is no output to borrow.
+const MONITOR_ID: &str = "kairo-monitor";
+
+/// The output drawn for the operator's monitor alone while no output that
+/// follows the program is on: the first such output, else a plain screen. It
+/// never reaches a display, feed or card. `None` once an output is on.
+pub fn monitor_output(outputs: &[OverlayOutput]) -> Option<OverlayOutput> {
+    let program = |o: &OverlayOutput| is_rendered_kind(o.kind) && follows(o);
+    if outputs.iter().any(|o| o.enabled && program(o)) {
+        return None;
+    }
+    Some(
+        preview_outputs(outputs)
+            .into_iter()
+            .find(|o| program(o))
+            .cloned()
+            .unwrap_or_else(|| {
+                crate::overlay_defaults::make_overlay_output(MONITOR_ID, OverlayOutputKind::Screen)
+            }),
+    )
+}
+
+/// `outputs` with [`monitor_output`] switched on, for whatever draws the
+/// program. What is reported to the operator keeps using the stored outputs.
+pub fn drawn_outputs(mut outputs: Vec<OverlayOutput>) -> Vec<OverlayOutput> {
+    if let Some(mut monitor) = monitor_output(&outputs) {
+        monitor.enabled = true;
+        match outputs.iter_mut().find(|o| o.id == monitor.id) {
+            Some(held) => *held = monitor,
+            None => outputs.push(monitor),
+        }
+    }
+    outputs
+}
+
 /// `primaryRenderedOutput`: an enabled screen, else an enabled video card,
 /// else an enabled NDI output, else any NDI output.
 pub fn primary_rendered_output(outputs: &[OverlayOutput]) -> Option<&OverlayOutput> {

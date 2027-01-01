@@ -113,10 +113,12 @@ async fn engine_client_follows_program_surface_rules() {
         .into_iter()
         .map(|o| o.id)
         .collect();
-    assert_eq!(live, ["screen"]);
+    // The feed is drawn for the operator's monitor with or without its
+    // runtime; the parked screen is not.
+    assert_eq!(live, ["screen", "ndi"]);
     let mut media_only = screen.clone();
     media_only.show.backgrounds = false;
-    surfaces.set_outputs(vec![media_only, ndi.clone(), gone.clone()]);
+    surfaces.set_outputs(vec![media_only, gone.clone()]);
     assert_eq!(surfaces.live_targets(Some(ShowKind::Media)).len(), 1);
     assert!(
         surfaces
@@ -126,7 +128,7 @@ async fn engine_client_follows_program_surface_rules() {
     let mut no_docs = screen.clone();
     no_docs.show.documents = false;
     no_docs.show.media = false;
-    surfaces.set_outputs(vec![no_docs, ndi.clone(), gone.clone()]);
+    surfaces.set_outputs(vec![no_docs, gone.clone()]);
     assert!(surfaces.live_targets(Some(ShowKind::Documents)).is_empty());
     assert!(surfaces.live_targets(Some(ShowKind::Media)).is_empty());
     assert_eq!(surfaces.live_targets(Some(ShowKind::Backgrounds)).len(), 1);

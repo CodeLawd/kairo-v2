@@ -3,7 +3,7 @@
 //!
 //! Output calls (showing or clearing the question and poll layers) run after
 //! the state lock is released, because the program service reports a clear
-//! straight back through [`AudienceService::sync_cleared`].
+//! straight back through [`AudienceService::sync_program`].
 
 use crate::source::{AudienceSource, AudienceUpdate, UpdateSink};
 use crate::{AudienceError, Result, lock, slice_utf16};
@@ -400,6 +400,10 @@ impl AudienceService {
                 .and_then(|e| e.polls.iter().find(|p| p.poll.id == id))
                 .cloned()
                 .ok_or_else(|| AudienceError::new("Choose an existing poll."))?;
+            // One Engage card at a time: two would cover each other.
+            if inner.state.live_id.is_some() {
+                after.clear(&mut inner.state);
+            }
             after.actions.push(Action::ShowPoll(poll));
             inner.state.live_poll_id = Some(Some(id.to_owned()));
         }
@@ -501,6 +505,9 @@ impl AudienceService {
                     text: question.text.clone(),
                     author: question.author.clone(),
                 }));
+            if matches!(inner.state.live_poll_id, Some(Some(_))) {
+                after.clear_poll(&mut inner.state);
+            }
             inner.state.live_id = Some(id.to_owned());
         }
         Ok(self.finish(after))
@@ -512,11 +519,19 @@ impl AudienceService {
         self.finish(after)
     }
 
-    /// Clear All, or another program control, took the layer down.
-    pub fn sync_cleared(&self) {
+    /// The program changed: what it no longer shows (Clear All, or another
+    /// control, took it down) is no longer live here. A program that still
+    /// shows it changes nothing, whatever else moved.
+    pub fn sync_program(&self, question_up: bool, poll_up: bool) {
         let changed = {
             let mut inner = lock(&self.inner);
-            inner.state.live_id.take().is_some()
+            let state = &mut inner.state;
+            let question = !question_up && state.live_id.take().is_some();
+            let poll = !poll_up && matches!(state.live_poll_id, Some(Some(_)));
+            if poll {
+                state.live_poll_id = Some(None);
+            }
+            question || poll
         };
         if changed {
             self.emitting();
@@ -543,6 +558,9 @@ impl AudienceService {
                     url: room.url.clone(),
                     qr_data_url: room.qr_data_url.clone(),
                 }));
+            if matches!(inner.state.live_poll_id, Some(Some(_))) {
+                after.clear_poll(&mut inner.state);
+            }
             inner.state.live_id = Some("join".into());
         }
         Ok(self.finish(after))

@@ -21,19 +21,22 @@ pub struct ProPresenterSong {
     pub text: String,
 }
 
-enum WireValue<'a> {
+/// One Protobuf field's value as it is on the wire.
+pub enum WireValue<'a> {
     Varint(u64),
     Bytes(&'a [u8]),
-    Fixed,
+    Double(f64),
+    Float(f32),
 }
 
-struct ProtoReader<'a> {
+/// Walks the fields of one Protobuf message.
+pub struct ProtoReader<'a> {
     buf: &'a [u8],
     pos: usize,
 }
 
 impl<'a> ProtoReader<'a> {
-    fn new(buf: &'a [u8]) -> Self {
+    pub fn new(buf: &'a [u8]) -> Self {
         Self { buf, pos: 0 }
     }
 
@@ -57,7 +60,8 @@ impl<'a> ProtoReader<'a> {
         }
     }
 
-    fn next(&mut self) -> Result<Option<(u32, WireValue<'a>)>, String> {
+    /// The next field's number and value; `None` at the end.
+    pub fn read(&mut self) -> Result<Option<(u32, WireValue<'a>)>, String> {
         if self.pos >= self.buf.len() {
             return Ok(None);
         }
@@ -69,10 +73,7 @@ impl<'a> ProtoReader<'a> {
         }
         let value = match tag & 0x7 {
             0 => WireValue::Varint(self.read_varint()?),
-            1 => {
-                self.skip(8)?;
-                WireValue::Fixed
-            }
+            1 => WireValue::Double(f64::from_le_bytes(self.fixed()?)),
             2 => {
                 let len = usize::try_from(self.read_varint()?)
                     .map_err(|_| "That ProPresenter file is truncated.".to_owned())?;
@@ -85,28 +86,24 @@ impl<'a> ProtoReader<'a> {
                 self.pos = end;
                 WireValue::Bytes(slice)
             }
-            5 => {
-                self.skip(4)?;
-                WireValue::Fixed
-            }
+            5 => WireValue::Float(f32::from_le_bytes(self.fixed()?)),
             _ => return Err("That file is not a valid ProPresenter presentation.".into()),
         };
         Ok(Some((field, value)))
     }
 
-    fn skip(&mut self, n: usize) -> Result<(), String> {
-        self.pos = self
-            .pos
-            .checked_add(n)
-            .filter(|&e| e <= self.buf.len())
+    fn fixed<const N: usize>(&mut self) -> Result<[u8; N], String> {
+        let bytes = self.buf[self.pos..]
+            .first_chunk::<N>()
             .ok_or_else(|| "That ProPresenter file is truncated.".to_owned())?;
-        Ok(())
+        self.pos += N;
+        Ok(*bytes)
     }
 }
 
 fn read_uuid(bytes: &[u8]) -> Result<String, String> {
     let mut r = ProtoReader::new(bytes);
-    while let Some((field, val)) = r.next()? {
+    while let Some((field, val)) = r.read()? {
         if field == 1
             && let WireValue::Bytes(s) = val
         {
@@ -126,11 +123,11 @@ struct CueGroup {
 fn read_cue_group(bytes: &[u8]) -> Result<CueGroup, String> {
     let mut out = CueGroup::default();
     let mut r = ProtoReader::new(bytes);
-    while let Some((field, val)) = r.next()? {
+    while let Some((field, val)) = r.read()? {
         match (field, val) {
             (1, WireValue::Bytes(group)) => {
                 let mut gr = ProtoReader::new(group);
-                while let Some((gf, gv)) = gr.next()? {
+                while let Some((gf, gv)) = gr.read()? {
                     match (gf, gv) {
                         (1, WireValue::Bytes(u)) => out.uuid = read_uuid(u)?,
                         (2, WireValue::Bytes(n)) => {
@@ -154,7 +151,7 @@ fn read_cue_group(bytes: &[u8]) -> Result<CueGroup, String> {
 
 fn read_text_rtf(bytes: &[u8]) -> Result<Option<String>, String> {
     let mut r = ProtoReader::new(bytes);
-    while let Some((field, val)) = r.next()? {
+    while let Some((field, val)) = r.read()? {
         if field == 5
             && let WireValue::Bytes(rtf) = val
         {
@@ -170,18 +167,18 @@ fn read_text_rtf(bytes: &[u8]) -> Result<Option<String>, String> {
 
 fn read_slide_texts(bytes: &[u8], out: &mut Vec<String>) -> Result<(), String> {
     let mut r = ProtoReader::new(bytes);
-    while let Some((field, val)) = r.next()? {
+    while let Some((field, val)) = r.read()? {
         // Slide.elements (1) -> Slide.Element.element (1) -> Graphics.Element.text (13)
         if field == 1
             && let WireValue::Bytes(slide_el) = val
         {
             let mut er = ProtoReader::new(slide_el);
-            while let Some((ef, ev)) = er.next()? {
+            while let Some((ef, ev)) = er.read()? {
                 if ef == 1
                     && let WireValue::Bytes(gfx_el) = ev
                 {
                     let mut gr = ProtoReader::new(gfx_el);
-                    while let Some((gf, gv)) = gr.next()? {
+                    while let Some((gf, gv)) = gr.read()? {
                         if gf == 13
                             && let WireValue::Bytes(text_msg) = gv
                             && let Some(text) = read_text_rtf(text_msg)?
@@ -200,23 +197,23 @@ fn read_cue(bytes: &[u8]) -> Result<(String, Option<String>), String> {
     let mut uuid = String::new();
     let mut texts = Vec::new();
     let mut r = ProtoReader::new(bytes);
-    while let Some((field, val)) = r.next()? {
+    while let Some((field, val)) = r.read()? {
         match (field, val) {
             (1, WireValue::Bytes(u)) => uuid = read_uuid(u)?,
             // Cue.actions (10) -> Action.slide (23) -> SlideType.presentation (2) -> base_slide (1)
             (10, WireValue::Bytes(action)) => {
                 let mut ar = ProtoReader::new(action);
-                while let Some((af, av)) = ar.next()? {
+                while let Some((af, av)) = ar.read()? {
                     if af == 23
                         && let WireValue::Bytes(slide_type) = av
                     {
                         let mut sr = ProtoReader::new(slide_type);
-                        while let Some((sf, sv)) = sr.next()? {
+                        while let Some((sf, sv)) = sr.read()? {
                             if sf == 2
                                 && let WireValue::Bytes(pres_slide) = sv
                             {
                                 let mut pr = ProtoReader::new(pres_slide);
-                                while let Some((pf, pv)) = pr.next()? {
+                                while let Some((pf, pv)) = pr.read()? {
                                     if pf == 1
                                         && let WireValue::Bytes(base_slide) = pv
                                     {
@@ -247,17 +244,17 @@ struct Ccli {
 fn read_ccli(bytes: &[u8]) -> Result<Ccli, String> {
     let mut out = Ccli::default();
     let mut r = ProtoReader::new(bytes);
-    while let Some((field, val)) = r.next()? {
+    while let Some((field, val)) = r.read()? {
         match (field, val) {
             (1, WireValue::Bytes(s)) => out.author = trim(&String::from_utf8_lossy(s)).to_owned(),
-            (2, WireValue::Varint(y)) => out.copyright_year = y,
+            (5, WireValue::Varint(y)) => out.copyright_year = y,
             (3, WireValue::Bytes(s)) => {
                 out.song_title = trim(&String::from_utf8_lossy(s)).to_owned();
             }
             (4, WireValue::Bytes(s)) => {
                 out.publisher = trim(&String::from_utf8_lossy(s)).to_owned();
             }
-            (5, WireValue::Varint(n)) => out.song_number = n,
+            (6, WireValue::Varint(n)) => out.song_number = n,
             _ => {}
         }
     }
@@ -273,7 +270,7 @@ struct Arrangement {
 fn read_arrangement(bytes: &[u8]) -> Result<Arrangement, String> {
     let mut out = Arrangement::default();
     let mut r = ProtoReader::new(bytes);
-    while let Some((field, val)) = r.next()? {
+    while let Some((field, val)) = r.read()? {
         match (field, val) {
             (1, WireValue::Bytes(u)) => out.uuid = read_uuid(u)?,
             (3, WireValue::Bytes(u)) => {
@@ -322,7 +319,7 @@ pub fn parse_propresenter(bytes: &[u8]) -> Result<ProPresenterSong, String> {
     let mut selected_arrangement = String::new();
 
     let mut r = ProtoReader::new(bytes);
-    while let Some((field, val)) = r.next()? {
+    while let Some((field, val)) = r.read()? {
         match (field, val) {
             (3, WireValue::Bytes(s)) => pres_name = trim(&String::from_utf8_lossy(s)).to_owned(),
             (12, WireValue::Bytes(g)) => cue_groups.push(read_cue_group(g)?),
@@ -333,8 +330,8 @@ pub fn parse_propresenter(bytes: &[u8]) -> Result<ProPresenterSong, String> {
                 }
             }
             (14, WireValue::Bytes(c)) => ccli = read_ccli(c)?,
-            (15, WireValue::Bytes(a)) => arrangements.push(read_arrangement(a)?),
-            (16, WireValue::Bytes(u)) => selected_arrangement = read_uuid(u)?,
+            (11, WireValue::Bytes(a)) => arrangements.push(read_arrangement(a)?),
+            (10, WireValue::Bytes(u)) => selected_arrangement = read_uuid(u)?,
             _ => {}
         }
     }
@@ -561,18 +558,18 @@ mod tests {
 
         let mut ccli = Vec::new();
         ccli.extend(field_bytes(1, b"Sinach"));
-        ccli.extend(field_varint(2, 2015));
+        ccli.extend(field_varint(5, 2015));
         ccli.extend(field_bytes(3, b"Way Maker"));
         ccli.extend(field_bytes(4, b"Integrity Music"));
-        ccli.extend(field_varint(5, 7115744));
+        ccli.extend(field_varint(6, 7115744));
         pres.extend(field_bytes(14, &ccli));
 
         let mut arr = field_bytes(1, &uuid_msg("arr-1"));
         arr.extend(field_bytes(3, &uuid_msg("g-ch")));
         arr.extend(field_bytes(3, &uuid_msg("g-v1")));
         arr.extend(field_bytes(3, &uuid_msg("g-ch")));
-        pres.extend(field_bytes(15, &arr));
-        pres.extend(field_bytes(16, &uuid_msg("arr-1")));
+        pres.extend(field_bytes(11, &arr));
+        pres.extend(field_bytes(10, &uuid_msg("arr-1")));
 
         let song = parse_propresenter(&pres).expect("parsed");
         assert_eq!(song.title, "Way Maker");

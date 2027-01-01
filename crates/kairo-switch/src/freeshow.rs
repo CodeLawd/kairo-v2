@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use crate::parts::{Draft, Section, sounds_sung};
+use crate::parts::{Draft, Section};
 use crate::{Error, Library, Song, SongPlaylist, files_under};
 
 /// FreeShow's data folder: the `dataPath` its settings name (in
@@ -152,7 +152,9 @@ fn song(show: &Value) -> Option<kairo_domain::lyrics::propresenter::ProPresenter
     let category = text(&show["category"]);
     let sung = category == "song"
         || !text(&meta["CCLI"]).is_empty()
-        || sections.iter().any(|s| sounds_sung(&s.name));
+        || sections
+            .iter()
+            .any(|s| kairo_propresenter::sounds_sung(&s.name));
     if !sung {
         return None;
     }

@@ -316,12 +316,10 @@ fn fill(element: &Value, assets: &Assets) -> Fill {
     if at(element, "fill.enable") != true {
         return Fill::None;
     }
-    let plain = match text(&kind["__tag"]) {
-        "color" => color(&kind["color"]),
-        "gradient" => gradient_middle(&kind["gradient"]),
-        "media" => return media(&kind["media"], assets),
-        _ => None,
-    };
+    if kind["media"].is_object() {
+        return media(&kind["media"], assets);
+    }
+    let plain = color(&kind["color"]).or_else(|| gradient_middle(&kind["gradient"]));
     plain.map_or(Fill::None, |(color, alpha)| Fill::Color(color, alpha))
 }
 

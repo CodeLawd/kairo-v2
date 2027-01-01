@@ -77,6 +77,8 @@ pub enum LyricsFeed {
     Transition(ProgramTransition),
     /// The screens, or a transition of theirs, changed.
     Screens(Vec<ScreenTransition>),
+    /// Whether a lyric slide is what the screens show now.
+    OnScreen(bool),
     /// File → Import → Song lyrics (`useImportRequest(['lyrics'])`).
     OpenImport,
 }

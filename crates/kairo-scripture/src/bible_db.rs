@@ -394,6 +394,24 @@ impl BibleDb {
             .await
     }
 
+    /// Probe the composite verse index once per installed translation and book.
+    pub(crate) async fn parallel_verses(
+        &self,
+        chapter: u32,
+        verse: u32,
+    ) -> Result<Vec<BibleVerse>> {
+        self.db
+            .read(move |conn| {
+                let sql = format!(
+                    "SELECT {VERSE_COLUMNS} FROM translations t CROSS JOIN books b
+                CROSS JOIN verses v WHERE v.translation_id = t.id AND v.book_id = b.id
+                AND v.chapter = ?1 AND v.verse = ?2"
+                );
+                collect_verses(conn, &sql, params![chapter, verse])
+            })
+            .await
+    }
+
     pub async fn get_verse_range(
         &self,
         translation: &str,

@@ -7,8 +7,9 @@ use std::path::{Path, PathBuf};
 
 use base64::Engine;
 use kairo_domain::lyrics::rtf::rtf_to_plain_text;
+use kairo_propresenter::sounds_sung;
 
-use crate::parts::{Draft, Section, sounds_sung};
+use crate::parts::{Draft, Section};
 use crate::{Error, Library, Song, files_under};
 
 fn is_pro6(path: &Path) -> bool {

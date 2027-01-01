@@ -718,6 +718,16 @@ impl LocalEvidenceSource for Evidence {
         })
         .unwrap_or_default()
     }
+    fn parallel_verses(
+        &self,
+        chapter: u32,
+        verse: u32,
+    ) -> Vec<kairo_scripture::service::QuoteCandidate> {
+        tokio::task::block_in_place(|| {
+            tokio::runtime::Handle::current().block_on(self.0.parallel_verses(chapter, verse))
+        })
+        .unwrap_or_default()
+    }
     fn quote_candidates(&self, phrase: &str) -> Vec<kairo_scripture::service::QuoteCandidate> {
         tokio::task::block_in_place(|| {
             tokio::runtime::Handle::current().block_on(self.0.search_local_quote_candidates(phrase))
@@ -1432,8 +1442,26 @@ fn wire_events(
     let mut program = services.core.watch::<ProgramState>();
     let audience = services.audience.clone();
     tokio::spawn(async move {
-        while program.next().await.is_some() {
-            audience.sync_cleared();
+        while let Some(state) = program.next().await {
+            audience.sync_program(state.question.is_some(), state.poll.is_some());
+        }
+    });
+    // A look changed anywhere (a picker, the Theme editor, Screens, an import)
+    // shows on what is already on air, not only from the next slide.
+    let mut settings = services.core.watch::<SettingsChanged>();
+    let owner = Arc::downgrade(services);
+    tokio::spawn(async move {
+        let mut seen: Option<serde_json::Value> = None;
+        while let Some(value) = settings.next().await {
+            let outputs = value.0.pointer("/overlay/outputs").cloned();
+            if outputs == seen {
+                continue;
+            }
+            seen = outputs;
+            let Some(services) = owner.upgrade() else {
+                break;
+            };
+            services.orchestrator.retheme().await;
         }
     });
     let weak = Arc::downgrade(services);

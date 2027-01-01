@@ -17,7 +17,7 @@ use kairo_domain::scripture::{
 use serde_json::{Value, json};
 use ui_scripture::backend::{
     FeedSink, Listening, OptionChange, Reply, ScriptureAnswer, ScriptureBackend, ScriptureCall,
-    ScriptureFeed, ScriptureSnapshot,
+    ScriptureFeed, ScriptureSnapshot, VerseAt,
 };
 use ui_scripture::model::{PickGesture, Source};
 use ui_scripture::rows::SendStatus;
@@ -541,6 +541,24 @@ fn a_card_click_goes_live_then_settles(cx: &mut TestAppContext) {
     click(cx, &opened, &ids::card(1));
     assert_eq!(core.presented(), vec!["John 3:17"]);
     assert_eq!(read(cx, &opened, |m| (m.active(), m.cue())), (1, true));
+    // The card is live only while the screens show its verse.
+    let at = |verse: f64| {
+        ScriptureFeed::OnScreen(Some(VerseAt {
+            book: "John".into(),
+            chapter: 3.0,
+            verse,
+        }))
+    };
+    for (shown, live) in [
+        (at(17.0), true),
+        (at(18.0), false),
+        (ScriptureFeed::OnScreen(None), false),
+        (at(17.0), true),
+    ] {
+        core.push(shown);
+        cx.run_until_parked();
+        assert_eq!(read(cx, &opened, |m| m.cue()), live);
+    }
     let status = |cx: &mut TestAppContext| read(cx, &opened, |m| m.rows()[0].cards[1].send_status);
     assert_eq!(status(cx), SendStatus::Sent);
     cx.executor().advance_clock(Duration::from_millis(3100));

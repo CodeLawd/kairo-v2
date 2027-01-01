@@ -25,7 +25,7 @@ use kairo_core_gpui::preview::LivePreview;
 use kairo_domain::{
     media::MediaKind,
     overlay::OverlayOutput,
-    overlay_outputs::{is_rendered_kind, preview_outputs},
+    overlay_outputs::{drawn_outputs, follows_program, is_rendered_kind, preview_outputs},
 };
 use kairo_engine_proto::VideoTime;
 use kairo_ui_kit::tokens::{Step, TextStep, radius, text};
@@ -170,12 +170,18 @@ impl LiveRail {
         self.time
     }
 
-    /// The output the monitor shows, `None` for "Preview only".
+    /// The output picked for the monitor, `None` for "Preview only". Without a
+    /// pick, one that shows what is presented comes before one of its own.
     pub fn selected_output(&self) -> Option<&OverlayOutput> {
         let outputs = preview_outputs(&self.live.outputs);
         self.selected
             .as_deref()
             .and_then(|id| outputs.iter().find(|o| o.id == id))
+            .or_else(|| {
+                outputs
+                    .iter()
+                    .find(|o| o.enabled && follows_program(o.kind, o.source))
+            })
             .or_else(|| outputs.iter().find(|o| o.enabled))
             .or_else(|| outputs.first())
             .copied()
@@ -208,10 +214,26 @@ impl LiveRail {
         cx.notify();
     }
 
+    /// The output the monitor draws: the picked one, or, while that is off,
+    /// one that shows the program. There always is one, screen or no screen.
+    fn drawn_output(&self) -> Option<OverlayOutput> {
+        let drawn = drawn_outputs(self.live.outputs.clone());
+        let on = |o: &&OverlayOutput| o.enabled && is_rendered_kind(o.kind);
+        self.selected_output()
+            .and_then(|picked| drawn.iter().filter(on).find(|o| o.id == picked.id))
+            .or_else(|| {
+                drawn
+                    .iter()
+                    .filter(on)
+                    .find(|o| follows_program(o.kind, o.source))
+            })
+            .cloned()
+    }
+
     /// The output whose video clock the transport follows, while it shows.
     pub fn transport_output(&self) -> Option<String> {
-        let view = self.selected_output()?;
-        (self.transport_media().is_some() && view.enabled).then(|| view.id.clone())
+        self.transport_media()?;
+        self.drawn_output().map(|o| o.id)
     }
 
     /// The engine's clock for the live video.
@@ -232,8 +254,8 @@ impl LiveRail {
 
     /// The live video, when the monitor's output shows media.
     fn transport_media(&self) -> Option<LiveMedia> {
-        let view = self.selected_output()?;
-        if !is_rendered_kind(view.kind) || !view.show.media || self.live.document_live {
+        let view = self.drawn_output()?;
+        if !view.show.media || self.live.document_live {
             return None;
         }
         self.live
@@ -241,15 +263,8 @@ impl LiveRail {
             .filter(|m| m.item.kind == MediaKind::Video)
     }
 
-    /// The engine surface the monitor reads: an enabled output only.
-    fn preview_surface(&self) -> Option<String> {
-        self.selected_output()
-            .filter(|o| o.enabled)
-            .map(|o| o.id.clone())
-    }
-
     fn sync_preview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let surface = self.preview_surface();
+        let surface = self.drawn_output().map(|o| o.id);
         if let Some(preview) = self.preview.clone() {
             preview.update(cx, |preview, cx| preview.set_output(surface, window, cx));
         }
@@ -536,12 +551,18 @@ impl LiveRail {
             || !p.active_prop_ids.is_empty()
             || p.logo
             || p.web.is_some()
+            || p.camera.is_some()
             || p.countdown_on_screens
             || p.clock_on_screens
     }
 
     fn monitor(&self, width: f32, height: f32, cx: &App) -> AnyElement {
-        let body = match (&self.preview, self.preview_surface()) {
+        let drawn = self.drawn_output();
+        // A screen on its own source (a lobby loop) has a picture all along.
+        let own_source = drawn
+            .as_ref()
+            .is_some_and(|o| !follows_program(o.kind, o.source));
+        let body = match (&self.preview, drawn) {
             (_, None) => Self::empty_frame(
                 KairoIcon::MonitorOff,
                 "No screens on",
@@ -555,7 +576,8 @@ impl LiveRail {
                 cx,
             ),
             (Some(_), Some(_))
-                if !self.live.has_text()
+                if !own_source
+                    && !self.live.has_text()
                     && !self.live.has_background()
                     && !self.program_drawn() =>
             {
@@ -817,7 +839,15 @@ impl Render for LiveRail {
         // The frame sits inside 12 px insets and takes the rail's full width.
         let preview_width = (width - 24.0).max(160.0);
         let preview_height = (preview_width * 9.0 / 16.0).round();
-        let off = self.selected_output().is_some_and(|o| !o.enabled);
+        let off: Option<SharedString> =
+            self.selected_output()
+                .filter(|o| !o.enabled)
+                .map(|o| match self.drawn_output() {
+                    Some(shown) if shown.id != o.id => {
+                        format!("This screen is off. Showing {}.", shown.name).into()
+                    }
+                    _ => "Preview only — this screen is off.".into(),
+                });
         let media = self.transport_media();
 
         h_flex()
@@ -927,17 +957,17 @@ impl Render for LiveRail {
                                 // monitor's width (Electron's `w-full`).
                                 v_flex().px_3().pb_2().pt_2().child(self.picker(cx)),
                             )
-                            .when(off, |this| {
+                            .when_some(off, |this, off| {
                                 this.child(
                                     div()
                                         .id("preview-off")
                                         .test_support()
-                                        .aria_label("Preview only — this screen is off.")
+                                        .aria_label(off.clone())
                                         .px_3()
                                         .pb_2()
                                         .text_size(text::LABEL.size)
                                         .text_color(k.text(TextStep::T400))
-                                        .child("Preview only — this screen is off."),
+                                        .child(off),
                                 )
                             })
                             .when_some(self.error.clone(), |this, error| {

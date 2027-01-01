@@ -817,3 +817,202 @@ fn a_named_reference_after_dont_show_it_is_held() {
         ["hold Romans 12:1"]
     );
 }
+
+#[test]
+fn spoken_book_variants_with_explicit_verse_cues() {
+    for (text, expected) in [
+        (
+            "In Ecclesia chapter 11, verse 1 to 6.",
+            "Ecclesiastes 11:1-6",
+        ),
+        (
+            "Principle number two, Ecclesis 11, verse 2.",
+            "Ecclesiastes 11:2",
+        ),
+        ("Ecclesiast chapter 3, verse 7.", "Ecclesiastes 3:7"),
+        ("Number chapter 1 and verse 5.", "Numbers 1:5"),
+        ("Isaiah 1.8", "Isaiah 1:8"),
+        ("Let's go to 1 Samuel 7.12.", "1 Samuel 7:12"),
+        ("Song of Solomon 2.4", "Song of Solomon 2:4"),
+        (
+            "In Revelation chapter 3, I believe from verse 15 and 16.",
+            "Revelation 3:15-16",
+        ),
+    ] {
+        assert_eq!(Service::default().say(text), [expected], "{text}");
+    }
+}
+
+#[test]
+fn spoken_book_change_overrides_previous_chapter() {
+    let mut service = Service::default();
+    service.say("Genesis 21:8");
+    assert_eq!(
+        service.say("You remember Junah chapter 4, 1 to 11, you can write it down."),
+        ["Jonah 4:1-11"]
+    );
+}
+
+#[test]
+fn ordinary_numbers_and_ambiguous_digits_do_not_become_verses() {
+    for text in [
+        "Number 5 is next",
+        "Hymn number 5 verse 2.",
+        "Ecclesia 2026",
+        "Ecclesiastes 113A",
+        "Ezra 9126",
+        "Junah 4 years ago",
+        "The numbers 1.5 million and 2.5 percent",
+        "It rose by 1.8",
+    ] {
+        assert!(Service::default().say(text).is_empty(), "{text}");
+    }
+}
+
+#[test]
+fn fresh_calls_return_inside_the_cache_window() {
+    let mut s = Service::default();
+    assert_eq!(s.interim("John 3:16"), ["John 3:16"]);
+    assert!(s.say("John 3:16").is_empty());
+    assert!(s.say("John 3:16").is_empty());
+    assert_eq!(s.say("Romans 8:1"), ["Romans 8:1"]);
+    assert!(s.interim("John 3:16").is_empty());
+    assert_eq!(s.say("John 3:16"), ["John 3:16"]);
+    assert_eq!(s.say("Go back to John 3:16"), ["John 3:16"]);
+    s.wait(15);
+    assert_eq!(s.say("John 3:16"), ["John 3:16"]);
+}
+
+#[test]
+fn commentary_does_not_promote_a_cached_passage() {
+    let mut s = Service::default();
+    assert_eq!(s.say("John 3:16"), ["John 3:16"]);
+    s.wait(20);
+    assert!(
+        s.say("The text of scripture quoted John 3:16 is quoted out of context.")
+            .is_empty()
+    );
+    assert!(s.say("Not John 3:16.").is_empty());
+    assert_eq!(s.say("Read John 3:16 again."), ["John 3:16"]);
+    assert_eq!(s.say("Give me John 3:16."), ["John 3:16"]);
+}
+
+#[test]
+fn packed_ranges_need_valid_endpoints_and_a_final() {
+    let mut s = Service::default();
+    assert!(s.interim("Romans 8, 1213").is_empty());
+    assert_eq!(s.say("Romans 8, 1213."), ["Romans 8:12-13"]);
+    assert_eq!(s.say("Luke 5, 326."), ["Luke 5:3-6"]);
+    assert_eq!(s.say("John 12326."), ["John 12:3-6"]);
+    assert_eq!(s.say("Acts 4, 12215."), ["Acts 4:12-15"]);
+    assert!(s.say("Romans 8, 2026.").is_empty());
+    assert!(s.say("John 3, 928.").is_empty());
+    assert!(s.say("Romans 8, 3940.").is_empty());
+}
+
+#[test]
+fn a_book_at_the_end_of_speech_needs_a_chapter_and_verse_after_the_pause() {
+    let mut s = Service::default();
+    assert!(
+        s.say("Let's take our reading today from Romans.")
+            .is_empty()
+    );
+    assert_eq!(s.say("8, 14 to 16."), ["Romans 8:14-16"]);
+    s.say("Let's take our reading today from Luke.");
+    assert!(s.say("12 people came.").is_empty());
+    s.wait(20);
+    assert!(s.say("3, 4 to 5.").is_empty());
+}
+
+#[test]
+fn repeated_chapter_before_a_delayed_verse() {
+    let mut s = Service::default();
+    assert_eq!(
+        s.say("In Acts chapter 10, Acts chapter 10, I'm reading from verse 12."),
+        ["Acts 10:12"]
+    );
+    assert_eq!(
+        s.say("Romans chapter 8, Romans chapter 8, we will begin here from verse 15."),
+        ["Romans 8:15"]
+    );
+}
+
+#[test]
+fn valid_endpoints_in_the_store_are_reachable() {
+    let mut s = Service::default();
+    assert_eq!(s.say("Matthew 22:42-46"), ["Matthew 22:42-46"]);
+    assert_eq!(s.say("Mark 8:38"), ["Mark 8:38"]);
+    assert!(s.say("Mark 8:39").is_empty());
+}
+
+#[test]
+fn a_negative_statement_does_not_hold_the_next_request() {
+    let mut s = Service::default();
+    s.say("They don't.");
+    assert_eq!(s.say("Read Romans 8:1-3."), ["Romans 8:1-3"]);
+    s.say("Don't.");
+    assert_eq!(s.say("Show John 1:5."), ["hold John 1:5"]);
+}
+
+#[test]
+fn a_specific_verse_can_follow_a_broader_reading() {
+    let mut s = Service::default();
+    s.say("Romans 12:1-12.");
+    s.wait(15);
+    assert_eq!(
+        s.say("And Romans 1210 concludes the thought."),
+        ["Romans 12:10"]
+    );
+    s.say("Acts 10:1-20.");
+    s.wait(10);
+    assert_eq!(s.say("We find the answer in Acts 10:12."), ["Acts 10:12"]);
+}
+
+#[test]
+fn unfinished_verse_numbers_wait_for_resolution() {
+    let mut s = Service::default();
+    assert!(s.interim("Look at Acts chapter 10 and verse 2.").is_empty());
+    assert!(
+        s.interim("Look at Acts chapter 10 and verse 2 23")
+            .is_empty()
+    );
+    assert_eq!(
+        s.say("Look at Acts chapter 10 and verse 23."),
+        ["Acts 10:23"]
+    );
+    assert_eq!(
+        s.interim("Luke chapter 8 verse 5, a sower went out"),
+        ["Luke 8:5"]
+    );
+}
+
+#[test]
+fn a_return_in_running_speech_survives_an_intervening_reading() {
+    let mut s = Service::default();
+    s.say("Acts 10:12-13");
+    s.say("James 1:3");
+    assert_eq!(
+        s.say("When he spoke about this, he said in Acts 10, 12 and 13, he says that"),
+        ["Acts 10:12-13"]
+    );
+}
+
+#[test]
+fn repeated_numbered_book_does_not_supply_a_verse() {
+    let mut s = Service::default();
+    assert!(s.interim("1 Timothy chapter 3, 1 Timothy").is_empty());
+    assert_eq!(
+        s.say("1 Timothy chapter 3, 1 Timothy 3, from verse 5 and 6."),
+        ["1 Timothy 3:5-6"]
+    );
+}
+
+#[test]
+fn a_corrected_book_needs_a_settled_verse() {
+    let mut s = Service::default();
+    assert!(s.interim("Acts chapter 10, sorry, Luke 10, 12.").is_empty());
+    assert_eq!(
+        s.say("Acts chapter 10, sorry, Luke 10, 13."),
+        ["Luke 10:13"]
+    );
+}

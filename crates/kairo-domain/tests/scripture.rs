@@ -1659,3 +1659,20 @@ fn a_passage_with_added_verses_is_titled_with_its_runs() {
     );
     assert_eq!(verse_list_reference("John", 3.0, &[16.0]), "John 3:16");
 }
+
+#[test]
+fn fresh_detections_promote_existing_cards_and_keep_ranges_intact() {
+    let mut list = genesis();
+    let other = suggestion("other", "John", 3.0, 16.0, "text", None);
+    list.push(other.clone());
+    assert_eq!(merge_scripture_suggestion(&list, &list[0]), list);
+    let mut fresh = list[0].clone();
+    fresh.id = "new".into();
+    fresh.passage_id = Some("new-group".into());
+    let mut expected = vec![other.clone()];
+    expected.extend(genesis());
+    assert_eq!(merge_scripture_suggestion(&list, &fresh), expected);
+    let mut single = other;
+    single.id = "again".into();
+    assert_eq!(merge_scripture_suggestion(&expected, &single), list);
+}

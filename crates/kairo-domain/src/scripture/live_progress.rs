@@ -292,10 +292,26 @@ fn parse_tail(tail: &str) -> Option<(f64, f64, f64)> {
     Some((chapter, start, js::number_from_digits(end_text)))
 }
 
-/// Adds a detection, keeping the list free of duplicate verses: a single
-/// verse already on screen is not repeated; a passage that another passage
-/// already covers is dropped; otherwise the passage replaces standalone or
-/// narrower cards inside its range in the same translation.
+/// Keep the original IDs and verse order so selection and follow-along
+/// survive when a fresh detection brings a passage back to the top.
+fn promote_group(
+    suggestions: &[ScriptureSuggestion],
+    group: &str,
+    incoming: &ScriptureSuggestion,
+) -> Vec<ScriptureSuggestion> {
+    if incoming.source != super::SuggestionSource::Auto {
+        return suggestions.to_vec();
+    }
+    let (mut others, matched): (Vec<_>, Vec<_>) = suggestions
+        .iter()
+        .cloned()
+        .partition(|item| item.passage_id.as_deref().unwrap_or(&item.id) != group);
+    others.extend(matched);
+    others
+}
+
+/// A fresh detection promotes an existing group that covers it. Wider
+/// passages replace narrower cards in the same translation.
 pub fn merge_scripture_suggestion(
     suggestions: &[ScriptureSuggestion],
     incoming: &ScriptureSuggestion,
@@ -306,11 +322,15 @@ pub fn merge_scripture_suggestion(
     let single = incoming.passage_length.unwrap_or(1.0) <= 1.0;
     if single {
         let reference = js::trim(&incoming.reference).to_lowercase();
-        if suggestions.iter().any(|item| {
+        if let Some(item) = suggestions.iter().find(|item| {
             item.translation == incoming.translation
                 && js::trim(&item.reference).to_lowercase() == reference
         }) {
-            return suggestions.to_vec();
+            return promote_group(
+                suggestions,
+                item.passage_id.as_deref().unwrap_or(&item.id),
+                incoming,
+            );
         }
     }
     let passage = incoming
@@ -353,11 +373,11 @@ pub fn merge_scripture_suggestion(
             None => covering.push((passage_id, vec![verse.verse])),
         }
     }
-    for (_, verses) in &covering {
+    for (group, verses) in &covering {
         let low = verses.iter().copied().fold(f64::INFINITY, js::min);
         let high = verses.iter().copied().fold(f64::NEG_INFINITY, js::max);
         if low <= start && high >= end {
-            return suggestions.to_vec();
+            return promote_group(suggestions, group, incoming);
         }
     }
     let mut retained: Vec<ScriptureSuggestion> = suggestions

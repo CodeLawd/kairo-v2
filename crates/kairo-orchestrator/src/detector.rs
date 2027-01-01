@@ -13,7 +13,7 @@ use kairo_domain::cloud::ManagedRequest;
 use kairo_domain::scripture::plan::SermonPlanIndex;
 use kairo_domain::settings::ContextSpeech;
 use kairo_domain::transcript::{InterimResult, TranscriptResult};
-use kairo_scripture::citation::ExplicitCitation;
+use kairo_scripture::citation::{ExplicitCitation, match_explicit_scriptures};
 use kairo_scripture::live_detector::{
     CitationEmission, LiveCitationDetector, LocalEvidence, ReadingKind, ScriptureResolver,
     SpeechAction, TranscriptEvent, TranscriptKind,
@@ -249,6 +249,9 @@ pub trait Detector: Send + Sync {
 /// runs inside transcript processing.
 pub trait LocalEvidenceSource: Send + Sync {
     fn chapter_verses(&self, book: &str, chapter: f64) -> Vec<QuoteCandidate>;
+    fn parallel_verses(&self, _chapter: u32, _verse: u32) -> Vec<QuoteCandidate> {
+        Vec::new()
+    }
     fn quote_candidates(&self, phrase: &str) -> Vec<QuoteCandidate>;
 }
 
@@ -626,6 +629,7 @@ impl LiveDetector {
                     rules.process_with_evidence(
                         event,
                         LocalEvidence {
+                            parallel: Some(&mut |ch, v| source.parallel_verses(ch, v)),
                             chapter: Some(&mut chapter),
                             quote: Some(&mut quote),
                             plan: plan.as_ref(),
@@ -635,6 +639,7 @@ impl LiveDetector {
                 None => rules.process_with_evidence(
                     event,
                     LocalEvidence {
+                        parallel: None,
                         chapter: None,
                         quote: None,
                         plan: plan.as_ref(),
@@ -642,9 +647,24 @@ impl LiveDetector {
                 ),
             };
             let mut found = hear(&mut state.live);
-            if kind == TranscriptKind::Final
-                && let Some((book, chapter)) = state.live.pending_chapter()
+            // Warm the cache without creating reading context or a display event.
+            // A revised interim can name a different chapter before the final.
+            let warm = if kind == TranscriptKind::Final {
+                state.live.pending_chapter()
+            } else if found.is_empty()
+                && text
+                    .split_whitespace()
+                    .any(|w| w.eq_ignore_ascii_case("chapter"))
             {
+                match_explicit_scriptures(text, false)
+                    .last()
+                    .filter(|r| r.source_text.contains("chapter"))
+                    .filter(|r| is_valid_scripture_reference(r.book, r.chapter, 1., None))
+                    .map(|r| (r.book, r.chapter))
+            } else {
+                None
+            };
+            if let Some((book, chapter)) = warm {
                 let _ = self.events.send(DetectorEvent::ChapterNamed(book, chapter));
             }
             state.compare(&mut found, kind == TranscriptKind::Final, hear);

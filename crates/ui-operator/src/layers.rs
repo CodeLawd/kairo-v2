@@ -13,16 +13,20 @@ pub enum Layer {
     Slide,
     Background,
     Camera,
+    Engage,
+    Web,
 }
 
 impl Layer {
-    pub const ALL: [Layer; 6] = [
+    pub const ALL: [Layer; 8] = [
         Layer::Audio,
         Layer::Messages,
         Layer::Props,
         Layer::Slide,
         Layer::Background,
         Layer::Camera,
+        Layer::Engage,
+        Layer::Web,
     ];
 
     pub fn id(self) -> &'static str {
@@ -33,6 +37,8 @@ impl Layer {
             Layer::Slide => "slide",
             Layer::Background => "background",
             Layer::Camera => "camera",
+            Layer::Engage => "engage",
+            Layer::Web => "web",
         }
     }
 
@@ -44,6 +50,8 @@ impl Layer {
             Layer::Slide => "Slide text",
             Layer::Background => "Background",
             Layer::Camera => "Video",
+            Layer::Engage => "Engage",
+            Layer::Web => "Web page",
         }
     }
 
@@ -55,6 +63,8 @@ impl Layer {
             Layer::Slide => KairoIcon::AlignCenter,
             Layer::Background => KairoIcon::Image,
             Layer::Camera => KairoIcon::Video,
+            Layer::Engage => KairoIcon::PhChatsCircle,
+            Layer::Web => KairoIcon::Globe,
         }
     }
 
@@ -67,6 +77,8 @@ impl Layer {
             Layer::Slide => live.has_text(),
             Layer::Background => live.has_background(),
             Layer::Camera => live.program.camera.is_some(),
+            Layer::Engage => engage_on(&live.program),
+            Layer::Web => live.program.web.is_some(),
         }
     }
 
@@ -78,6 +90,11 @@ impl Layer {
             self.label().to_string()
         }
     }
+}
+
+/// A question, the join code or a poll is on screen.
+pub fn engage_on(program: &kairo_domain::program::ProgramState) -> bool {
+    program.question.is_some() || program.poll.is_some()
 }
 
 /// The lit layers, in strip order.
@@ -132,6 +149,24 @@ mod tests {
                 Layer::Camera
             ])
         );
+    }
+
+    /// Nothing that can go on screen is without a way off it.
+    #[test]
+    fn engage_and_web_alone_can_be_cleared() {
+        use kairo_domain::program::{ProgramQuestion, ProgramWeb};
+        let mut live = LiveSnapshot::default();
+        live.program.question = Some(ProgramQuestion::Question {
+            text: "Why?".into(),
+            author: None,
+        });
+        assert_eq!(clear_all_others(&live), Some(vec![Layer::Engage]));
+        live.program.question = None;
+        live.program.web = Some(ProgramWeb {
+            url: "https://example.com".into(),
+            reload: 0.0,
+        });
+        assert_eq!(clear_all_others(&live), Some(vec![Layer::Web]));
     }
 
     #[test]

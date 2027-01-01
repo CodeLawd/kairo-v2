@@ -247,6 +247,9 @@ pub struct Lyrics {
     transition: ProgramTransition,
     screens: Vec<crate::backend::ScreenTransition>,
     live: Option<(String, usize)>,
+    /// The program still shows a lyric. `live` outlasts it, so Next carries on
+    /// from the same slide once something else has been up.
+    on_screen: bool,
     pushing: Option<usize>,
     push_seq: u64,
     zoom: f32,
@@ -327,6 +330,7 @@ impl Lyrics {
             transition: snapshot.transition,
             screens: snapshot.screens,
             live: None,
+            on_screen: true,
             pushing: None,
             push_seq: 0,
             zoom: crate::grid::ZOOM_DEFAULT,
@@ -373,6 +377,10 @@ impl Lyrics {
             LyricsFeed::CardBackground(b) => self.card_background = b,
             LyricsFeed::Transition(t) => self.transition = t,
             LyricsFeed::Screens(s) => self.screens = s,
+            LyricsFeed::OnScreen(on) => {
+                self.on_screen = on;
+                return cx.notify();
+            }
             LyricsFeed::OpenImport => {
                 if self.editing.is_none() {
                     self.import_open = true;
@@ -419,22 +427,7 @@ impl Lyrics {
     /// Recomputes the list, opens a pending song once it is in the library
     /// and drops a selection that no longer exists.
     fn refresh(&mut self) {
-        let setlist = self
-            .viewing_setlist()
-            .map(|l| l.song_ids.clone())
-            .unwrap_or_default();
-        self.shown = rows::filtered_songs(
-            &self.songs,
-            ListScope {
-                libraries: &self.libraries,
-                active_library: &self.active_library,
-                query: &self.query,
-                fts: self.fts.as_deref(),
-                setlist: self.viewing_setlist.is_some().then_some(setlist.as_slice()),
-                filter: self.filter,
-                sort: self.sort(),
-            },
-        );
+        self.shown = self.listed(&self.query);
         if let Some(id) = self.pending_open.clone()
             && self.songs.iter().any(|s| s.id == id)
         {
@@ -454,6 +447,52 @@ impl Lyrics {
         } else {
             self.picks.clear();
         }
+    }
+
+    /// The open list, narrowed to `query`. A playlist or Favourites holds
+    /// songs from every library, as its count in the sidebar says.
+    fn listed(&self, query: &str) -> Vec<usize> {
+        let setlist = self.viewing_setlist().map(|l| l.song_ids.as_slice());
+        let whole = setlist.is_some() || self.filter != Filter::All;
+        rows::filtered_songs(
+            &self.songs,
+            ListScope {
+                libraries: &self.libraries,
+                active_library: if whole {
+                    DEFAULT_LIBRARY_ID
+                } else {
+                    &self.active_library
+                },
+                query,
+                fts: self.fts.as_deref(),
+                setlist,
+                filter: self.filter,
+                sort: self.sort(),
+            },
+        )
+    }
+
+    /// How many songs the open list has before the search narrows it.
+    pub fn unsearched_count(&self) -> usize {
+        if self.query.trim().is_empty() {
+            self.shown.len()
+        } else {
+            self.listed("").len()
+        }
+    }
+
+    /// The songs of a playlist that are in the library: what opening it
+    /// lists. All of them until the library has been read.
+    pub fn setlist_count(&self, list: &SongSetlist) -> usize {
+        if self.songs.is_empty() {
+            return list.song_ids.len();
+        }
+        let held: std::collections::HashSet<&str> =
+            self.songs.iter().map(|s| s.id.as_str()).collect();
+        list.song_ids
+            .iter()
+            .filter(|id| held.contains(id.as_str()))
+            .count()
     }
 
     fn shown_ids(&self) -> Vec<&str> {
@@ -1676,9 +1715,12 @@ impl Lyrics {
         .detach();
         cx.notify();
     }
-    /// The song and slide last put on screen from here.
+    /// The song and slide put on screen from here, while the screens show it.
     pub fn live(&self) -> Option<(&str, usize)> {
-        self.live.as_ref().map(|(s, i)| (s.as_str(), *i))
+        self.live
+            .as_ref()
+            .filter(|_| self.on_screen)
+            .map(|(s, i)| (s.as_str(), *i))
     }
     /// The live slide when it belongs to `song`.
     pub fn live_slide_of(&self, song: &str) -> Option<usize> {

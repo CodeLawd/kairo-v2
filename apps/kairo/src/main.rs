@@ -288,6 +288,7 @@ fn open_operator_window(
         scripture::ServicesScripture::new(services.clone(), ui_state.clone()),
     );
     let tracks_services = services.clone();
+    let operator_services = services.clone();
     let audio_services = services.clone();
     let audio_backend = settings_backend.clone();
     let documents_backend: Arc<dyn ui_documents::DocumentsBackend> = Arc::new(
@@ -402,6 +403,7 @@ fn open_operator_window(
         shell.update(cx, |shell, cx| shell.set_front(Some(flow.into()), cx));
         let workspace = cx
             .new(|cx| ui_operator::OperatorWorkspace::new(operator_backend, ui_state, window, cx));
+        operator::follow(&operator_services, &workspace, window, cx);
         let screens = shell.downgrade();
         cx.subscribe(
             &workspace,
@@ -555,8 +557,11 @@ fn open_operator_window(
                                 scope: ui_lyrics::SearchScope::Playlists,
                                 title: list.name.clone(),
                                 subtitle: format!(
-                                    "Lyrics playlist · {} songs",
-                                    list.song_ids.len()
+                                    "Lyrics playlist · {}",
+                                    ui_lyrics::rows::count_label(
+                                        lyrics_model.read(cx).setlist_count(list),
+                                        "song"
+                                    )
                                 ),
                                 on_open: std::rc::Rc::new(move |cx| {
                                     model.update(cx, |m, cx| m.select_setlist(id.clone(), cx));

@@ -7,11 +7,12 @@ use std::sync::Arc;
 use kairo_domain::kairo_bundle::TransferExportRequest;
 use kairo_domain::scripture::{ApiBibleAuthorizationState, LivePlanState};
 use kairo_domain::settings::AppSettings;
+use kairo_orchestrator::clients::ProgramClient;
 use serde_json::Value;
 use ui_operator::layout::UiState;
 use ui_scripture::backend::{
     FeedSink, Listening, OptionChange, Reply, ScriptureAnswer, ScriptureBackend, ScriptureCall,
-    ScriptureFeed, ScriptureSnapshot, SlideOptions,
+    ScriptureFeed, ScriptureSnapshot, SlideOptions, VerseAt,
 };
 use ui_scripture::rows::RECENT_LOOKUPS_KEY;
 
@@ -58,14 +59,15 @@ pub(crate) fn card_background(
     kind: kairo_domain::overlay::OverlayContentKind,
 ) -> ui_scripture::backend::CardBackground {
     use kairo_domain::overlay::OverlayBackgroundType;
-    // The first enabled output in list order: the Live monitor's default,
-    // so cards show what the preview shows.
-    let ordered = kairo_domain::overlay_outputs::preview_outputs(outputs);
-    let Some(output) = ordered
-        .iter()
-        .copied()
-        .find(|o| o.enabled && kairo_domain::overlay_outputs::is_rendered_kind(o.kind))
-        .or_else(|| ordered.first().copied())
+    use kairo_domain::overlay_outputs::{
+        drawn_outputs, follows_program, is_rendered_kind, preview_outputs,
+    };
+    // The Live monitor's default output, so cards show what it shows, with
+    // every screen off too.
+    let drawn = drawn_outputs(outputs.to_vec());
+    let Some(output) = preview_outputs(&drawn)
+        .into_iter()
+        .find(|o| o.enabled && is_rendered_kind(o.kind) && follows_program(o.kind, o.source))
     else {
         return Default::default();
     };
@@ -161,6 +163,17 @@ impl ScriptureBackend for ServicesScripture {
                     let SettingsChanged(value) = &*value;
                     sink(ScriptureFeed::Options(options_of(value)));
                     sink(ScriptureFeed::Plans(services.plans.list_plans()));
+                }
+            }));
+        }
+        {
+            // Its own task: reading the translations can take a while, and the
+            // cards must not wait for it to take a new look.
+            let mut values = core.watch::<SettingsChanged>();
+            let sink = sink.clone();
+            let services = services.clone();
+            tasks.push(runtime.spawn(async move {
+                while values.next().await.is_some() {
                     if let Ok(t) = services
                         .scripture
                         .get_translation_options(false, false)
@@ -168,6 +181,25 @@ impl ScriptureBackend for ServicesScripture {
                     {
                         sink(ScriptureFeed::Translations(t));
                     }
+                }
+            }));
+        }
+        {
+            let mut program = core.watch::<kairo_domain::program::ProgramState>();
+            let sink = sink.clone();
+            let services = services.clone();
+            tasks.push(runtime.spawn(async move {
+                let mut was = None;
+                while program.next().await.is_some() {
+                    let now = services.program.scripture().map(|(c, _)| VerseAt {
+                        book: c.book,
+                        chapter: c.chapter,
+                        verse: c.verse_start,
+                    });
+                    if was.as_ref() != Some(&now) {
+                        sink(ScriptureFeed::OnScreen(now.clone()));
+                    }
+                    was = Some(now);
                 }
             }));
         }

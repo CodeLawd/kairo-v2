@@ -19,12 +19,18 @@ pub fn list(value: &Value) -> &[Value] {
     value.as_array().map(Vec::as_slice).unwrap_or_default()
 }
 
-/// The words of a slide element, from its RTF bytes.
+/// The words of a slide element, from its RTF: bytes in ProPresenter 22's
+/// database, text from the older files.
 pub fn words(element: &Value) -> String {
-    let rtf: Vec<u8> = list(&element["text"]["rtf_data"])
+    let data = &element["text"]["rtf_data"];
+    let bytes: Vec<u8> = list(data)
         .iter()
         .filter_map(|b| u8::try_from(b.as_u64()?).ok())
         .collect();
-    let plain = kairo_domain::lyrics::rtf::rtf_to_plain_text(&String::from_utf8_lossy(&rtf));
+    let rtf = match data {
+        Value::String(rtf) => rtf.into(),
+        _ => String::from_utf8_lossy(&bytes),
+    };
+    let plain = kairo_domain::lyrics::rtf::rtf_to_plain_text(&rtf);
     plain.trim().to_owned()
 }

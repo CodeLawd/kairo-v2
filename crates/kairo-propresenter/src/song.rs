@@ -43,6 +43,16 @@ const SECTIONS: [&str; 9] = [
     "verse", "chorus", "bridge", "refrain", "tag", "intro", "outro", "ending", "vamp",
 ];
 
+/// Whether a section's name marks a song: "Verse 2", or short as "V2", "C"
+/// or "Ch 1".
+pub fn sounds_sung(name: &str) -> bool {
+    let name = name.trim().to_lowercase();
+    let short = name
+        .trim_end_matches(|c: char| c.is_ascii_digit())
+        .trim_end();
+    matches!(short, "v" | "c" | "ch") || SECTIONS.iter().any(|s| name.contains(s))
+}
+
 /// `None` for a presentation that is not a song: no CCLI details and no
 /// group named like a part of one.
 pub fn read(root: &Value) -> Option<ProPresenterSong> {
@@ -63,10 +73,7 @@ pub fn read(root: &Value) -> Option<ProPresenterSong> {
     let number = ccli["song_number"].as_u64().unwrap_or_default();
     let sung = number > 0
         || !text(&ccli["author"]).is_empty()
-        || groups.iter().any(|(_, name, _)| {
-            let name = name.to_lowercase();
-            SECTIONS.iter().any(|s| name.contains(s))
-        });
+        || groups.iter().any(|(_, name, _)| sounds_sung(name));
     if !sung {
         return None;
     }

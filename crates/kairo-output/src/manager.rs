@@ -23,7 +23,8 @@ use kairo_domain::brand::{NDI_SENDER_NAME, PRODUCT_NAME};
 use kairo_domain::displays::{Dimensions, DisplayBinding, frame_height_for, resolve_display};
 use kairo_domain::overlay::{DisplayInfo, OverlayOutput, OverlayOutputKind, TestPatternInput};
 use kairo_domain::overlay_outputs::{
-    follows_program, is_rendered_kind, output_destination_label, primary_ndi_output_id,
+    drawn_outputs, follows_program, is_rendered_kind, monitor_output, output_destination_label,
+    primary_ndi_output_id,
 };
 use kairo_domain::program::{
     OutputShowFilter, PresentationSettings, ProgramState, StageDisplayStatus, StageView,
@@ -246,12 +247,18 @@ impl SurfaceManager {
         let mut repersist: Vec<(String, u32, u32)> = Vec::new();
         self.screens_closed = false;
 
+        // First, so an output just turned off becomes the monitor's stand-in
+        // with what it showed, and one just turned on takes that over.
+        let monitor = monitor_output(&self.outputs);
+        if let Some(output) = &monitor {
+            self.preview_only(output);
+        }
         self.reconcile_ndi();
         self.reconcile_syphon();
         // A card's acquisition runs on the engine's own device thread, so a
         // slow card driver never holds up the screens below.
         self.reconcile_devices();
-        let used = self.reconcile_screens(&displays, &mut repersist);
+        let used = self.reconcile_screens(&displays, monitor.as_ref(), &mut repersist);
         self.reconcile_stages(&presentation, &displays, used);
         self.emit_stage_status();
 
@@ -281,6 +288,7 @@ impl SurfaceManager {
                 self.engine.command(Command::OpenSurface(spec.clone()));
                 entry.spec = spec;
             }
+            entry.role = role;
             return false;
         }
         self.engine.command(Command::OpenSurface(spec.clone()));
@@ -375,6 +383,7 @@ impl SurfaceManager {
                 sink: SinkSpec::Ndi { name },
             };
             if let Some(existing) = self.entries.get(&output.id)
+                && existing.spec.sink != SinkSpec::Preview
                 && (existing.spec.sink != spec.sink || existing.primary_ndi != primary)
             {
                 self.destroy(&output.id);
@@ -411,7 +420,7 @@ impl SurfaceManager {
             if self
                 .entries
                 .get(&output.id)
-                .is_some_and(|e| e.spec.sink != spec.sink)
+                .is_some_and(|e| e.spec.sink != SinkSpec::Preview && e.spec.sink != spec.sink)
             {
                 self.destroy(&output.id);
             }
@@ -477,6 +486,7 @@ impl SurfaceManager {
     fn reconcile_screens(
         &mut self,
         displays: &[DisplayInfo],
+        monitor: Option<&OverlayOutput>,
         repersist: &mut Vec<(String, u32, u32)>,
     ) -> Vec<f64> {
         let screens: Vec<OverlayOutput> = self
@@ -560,6 +570,7 @@ impl SurfaceManager {
         let live: Vec<String> = screens
             .iter()
             .filter(|o| o.enabled)
+            .chain(monitor)
             .map(|o| o.id.clone())
             .collect();
         self.drop_where(|id, entry| {
@@ -748,7 +759,8 @@ impl SurfaceManager {
             .or_else(|| {
                 self.rendered_with_surface()
                     .find(|o| {
-                        o.kind == OverlayOutputKind::Device
+                        o.enabled
+                            && o.kind == OverlayOutputKind::Device
                             && follows_program(o.kind, o.source)
                             && key.allows(&o.show)
                     })
@@ -763,7 +775,7 @@ impl SurfaceManager {
         let audio = &presentation.audio;
         let camera_on = self.program.camera.is_some() && self.program.camera_audio.is_some();
         let video_layout = Some(Json::encode(&presentation.video));
-        let outputs = self.outputs.clone();
+        let outputs = drawn_outputs(self.outputs.clone());
         for id in self.order.clone() {
             let entry = self.entries.get_mut(&id).expect("ordered");
             let Role::Program(kind) = entry.role else {
@@ -1188,12 +1200,8 @@ impl SurfaceManager {
     /// Sends each surface only the layers that changed, so an unrelated
     /// update never re-fades a logo.
     fn apply_program(&mut self, presentation: &PresentationSettings) {
-        let outputs: Vec<OverlayOutput> = self
-            .outputs
-            .iter()
-            .filter(|o| o.enabled && is_rendered_kind(o.kind))
-            .cloned()
-            .collect();
+        let mut outputs = drawn_outputs(self.outputs.clone());
+        outputs.retain(|o| o.enabled && is_rendered_kind(o.kind));
         for output in &outputs {
             if !self
                 .entries
@@ -1345,10 +1353,11 @@ impl SurfaceManager {
         }
     }
 
+    /// The outputs being drawn, the monitor's stand-in among them: an output
+    /// that is off has a surface only as that.
     fn rendered_with_surface(&self) -> impl Iterator<Item = &OverlayOutput> {
         self.outputs.iter().filter(|o| {
-            o.enabled
-                && is_rendered_kind(o.kind)
+            is_rendered_kind(o.kind)
                 && self
                     .entries
                     .get(&o.id)
@@ -1490,7 +1499,7 @@ impl SurfaceManager {
 
     fn publish_routing(&self) {
         if let Some(routing) = &self.routing {
-            routing.set_routing(self.outputs.clone(), self.followers());
+            routing.set_routing(drawn_outputs(self.outputs.clone()), self.followers());
         }
     }
 

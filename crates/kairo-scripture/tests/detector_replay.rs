@@ -41,6 +41,7 @@ fn replay_with_quotes(
         found.extend(detector.process_with_evidence(
             input,
             LocalEvidence {
+                parallel: None,
                 chapter: (!quotes.is_empty()).then_some(&mut chapter),
                 quote: (!quotes.is_empty()).then_some(&mut search),
                 plan: None,

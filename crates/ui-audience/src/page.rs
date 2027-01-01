@@ -31,7 +31,9 @@ use kairo_domain::audience::{
     EngagementIndex, EngagementInput, EngagementStatus, OpenOrClosed, PollView, ReplyAudience,
     sort_audience_questions,
 };
-use kairo_domain::program::{ProgramQuestionStyle, QuestionAlign, QuestionPosition};
+use kairo_domain::program::{
+    ProgramQuestionStyle, QuestionAlign, QuestionLayout, QuestionPosition, QuestionSide,
+};
 use kairo_ui_kit::components::{SegmentOption, SegmentedControl};
 use kairo_ui_kit::tokens::{TextStep, radius, text};
 use kairo_ui_kit::{KairoIcon, KairoThemeExt};
@@ -78,6 +80,8 @@ pub mod ids {
     pub const SEARCH: &str = "engage-question-search";
     pub const SORT: &str = "engage-question-sort";
     pub const HEADER: &str = "engage-header";
+    pub const ON_SCREEN: &str = "engage-on-screen";
+    pub const HIDE_ALL: &str = "engage-hide-all";
     pub const QUESTIONS: &str = "engage-questions";
     pub const QUESTIONS_LOADING: &str = "engage-questions-loading";
     pub const QUESTIONS_EMPTY: &str = "engage-questions-empty";
@@ -1099,6 +1103,79 @@ impl AudiencePage {
 
     pub fn clear(&mut self, cx: &mut Context<Self>) {
         self.simple(AudienceCall::Clear, ErrorAt::Page, cx);
+    }
+
+    /// What is on the screens from here, in words; `None` with nothing up.
+    pub fn on_screen(&self) -> Option<String> {
+        if let Some(id) = self.state.live_poll_id.as_ref().and_then(|p| p.as_deref()) {
+            let polls = self.state.engage.iter().flat_map(|e| &e.polls);
+            let title = polls.map(|p| &p.poll).find(|p| p.id == id);
+            return Some(match title {
+                Some(p) => format!("Poll: {}", p.title),
+                None => "A poll".into(),
+            });
+        }
+        match self.state.live_id.as_deref()? {
+            "join" => Some("Join code".into()),
+            id => {
+                let question = self.state.questions.iter().find(|q| q.id == id);
+                Some(question.map_or("A question".into(), |q| q.text.clone()))
+            }
+        }
+    }
+
+    /// Takes down whatever [`Self::on_screen`] names.
+    pub fn hide_all(&mut self, cx: &mut Context<Self>) {
+        if self.state.live_id.is_some() {
+            self.simple(AudienceCall::Clear, ErrorAt::Page, cx);
+        }
+        if matches!(self.state.live_poll_id, Some(Some(_))) {
+            self.simple(AudienceCall::ClearPoll, ErrorAt::Page, cx);
+        }
+    }
+
+    /// The bar over the lists while something is on the screens: what it is,
+    /// and the one button that takes it down.
+    fn render_on_screen(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let k = *cx.kairo();
+        let what = self.on_screen()?;
+        Some(
+            h_flex()
+                .id(ids::ON_SCREEN)
+                .test_support()
+                .aria_label(SharedString::from(format!("On screen: {what}")))
+                .flex_none()
+                .gap_2p5()
+                .px_4()
+                .py_2()
+                .bg(k.tints.live)
+                .border_b_1()
+                .border_color(k.surface_line)
+                .text_size(text::XS.size)
+                .child(
+                    Icon::new(KairoIcon::MonitorPlay)
+                        .size_4()
+                        .text_color(k.live),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(k.live)
+                        .child("On screen"),
+                )
+                .child(div().flex_1().min_w_0().truncate().child(what))
+                .child(
+                    Button::new(ids::HIDE_ALL)
+                        .cursor_pointer()
+                        .small()
+                        .icon(Icon::new(KairoIcon::X))
+                        .label("Hide")
+                        .disabled(self.busy)
+                        .on_click(cx.listener(|t, _, _, cx| t.hide_all(cx))),
+                )
+                .into_any_element(),
+        )
     }
 
     pub fn open_composer(
@@ -4075,6 +4152,10 @@ impl AudiencePage {
             kairo_domain::program::ProgramQuestionFont::Mono => "Menlo",
             _ => "Source Sans 3",
         };
+        let portrait = s.layout == QuestionLayout::Portrait;
+        let widest = if portrait { 704.0 } else { 1760.0 };
+        let card_w = widest * (s.width_pct / 100.0) as f32;
+        let min_h = if portrait { card_w * 1.25 } else { 0.0 };
         let card: AnyElement = if self.preview_join {
             let code = session
                 .as_ref()
@@ -4084,45 +4165,51 @@ impl AudiencePage {
                 .as_ref()
                 .map(|s| model::bare_url(&s.url).to_owned())
                 .unwrap_or_else(|| "usekairo.com/q/2AGXHS".into());
-            v_flex()
+            // The sizes the screens use (`question_plan`).
+            let words = v_flex()
+                .when(portrait, |d| d.items_center())
+                .children((!s.join_headline.trim().is_empty()).then(|| {
+                    div()
+                        .text_size(px(32.0 * scale))
+                        .child(s.join_headline.clone())
+                }))
+                .child(
+                    div()
+                        .text_size(px(96.0 * scale))
+                        .font_weight(FontWeight::BOLD)
+                        .child(code),
+                )
+                .when(s.show_join_url, |d| {
+                    d.child(div().text_size(px(32.0 * scale)).child(url))
+                });
+            div()
+                .flex()
+                .when(portrait, |d| d.flex_col())
+                .w(px(card_w * scale))
+                .min_h(px(min_h * scale))
                 .items_center()
-                .gap(px(24.0 * scale))
+                .justify_center()
+                .gap(px(if portrait { 32.0 } else { 64.0 } * scale))
                 .p(px(48.0 * scale))
                 .rounded(px((s.border_radius_px as f32) * scale))
                 .bg(bg)
                 .text_color(fg)
                 .font_family(family)
-                .child(div().text_size(px((s.font_size_px as f32) * scale)).child(
-                    if s.join_headline.is_empty() {
-                        "Ask a question".to_owned()
-                    } else {
-                        s.join_headline.clone()
-                    },
-                ))
                 .child(
                     div()
+                        .flex_none()
                         .size(px((s.qr_size_px as f32) * scale))
                         .bg(k.white)
                         .p(px(8.0 * scale))
                         .children(qr.map(|i| img(i).size_full())),
                 )
-                .child(
-                    div()
-                        .text_size(px((s.font_size_px as f32) * 1.2 * scale))
-                        .font_weight(FontWeight::BOLD)
-                        .child(code),
-                )
-                .when(s.show_join_url, |d| {
-                    d.child(
-                        div()
-                            .text_size(px((s.font_size_px as f32) * 0.5 * scale))
-                            .child(url),
-                    )
-                })
+                .child(words)
                 .into_any_element()
         } else {
             v_flex()
-                .w(relative((s.width_pct / 100.0) as f32))
+                .w(px(card_w * scale))
+                .min_h(px(min_h * scale))
+                .justify_center()
                 .p(px(48.0 * scale))
                 .rounded(px((s.border_radius_px as f32) * scale))
                 .bg(bg)
@@ -4142,8 +4229,12 @@ impl AudiencePage {
             .overflow_hidden()
             .rounded(radius::lg())
             .bg(k.surface_stage)
-            .items_center()
-            .p(px(32.0 * scale))
+            .p(px(72.0 * scale))
+            .map(|d| match s.side {
+                QuestionSide::Left => d.items_start(),
+                QuestionSide::Center => d.items_center(),
+                QuestionSide::Right => d.items_end(),
+            })
             .map(|d| match s.position {
                 QuestionPosition::Top => d.justify_start(),
                 QuestionPosition::Bottom => d.justify_end(),
@@ -4362,6 +4453,8 @@ impl AudiencePage {
                     .child(v_flex().gap_2().child(h_flex().justify_between().child(small("Screen preview", cx)).child(modes)).child(preview))
                     .child(v_flex().gap_2().child(small("Theme presets", cx)).child(presets))
                     .child(v_flex().gap_1p5().child(small("Appearance & layout", cx)).child(group(vec![
+                        row("Card shape", seg("layout", "Card shape", vec![("landscape", "Landscape"), ("portrait", "Portrait")], s.layout.as_str(), |s, k| if let Some(l) = QuestionLayout::from_name(k) { s.layout = l }, cx)),
+                        row("Side of the screen", seg("side", "Side of the screen", vec![("left", "Left"), ("center", "Center"), ("right", "Right")], s.side.as_str(), |s, k| if let Some(v) = QuestionSide::from_name(k) { s.side = v }, cx)),
                         row("Screen position", seg("position", "Question position", vec![("top", "Top"), ("center", "Middle"), ("bottom", "Bottom")], s.position.as_str(), |s, k| if let Some(p) = QuestionPosition::from_name(k) { s.position = p }, cx)),
                         row("Text alignment", seg("align", "Question text alignment", vec![("left", "Left"), ("center", "Center")], s.align.as_str(), |s, k| if let Some(a) = QuestionAlign::from_name(k) { s.align = a }, cx)),
                         row("Font style", seg("font", "Question font family", vec![("sans", "Sans"), ("serif", "Serif"), ("mono", "Mono")], s.font_family.as_str(), |s, k| if let Some(f) = kairo_domain::program::ProgramQuestionFont::from_name(k) { s.font_family = f }, cx)),
@@ -4372,6 +4465,7 @@ impl AudiencePage {
                         row("Card width", with(width, n(s.width_pct, "%"))),
                         row("Corner rounding", with(rounding, n(s.border_radius_px, "px"))),
                         switch_row(ids::style("author"), "Show sender name", "Display who asked the question above the text.", s.show_author, false, cx.listener(|t, on: &bool, _, cx| { let on = *on; t.patch_style(|s| s.show_author = on, cx) }), cx),
+                        switch_row(ids::style("poll-results"), "Show poll results", "Bars and counts while people vote. Turn off so nobody votes with the crowd.", !s.hide_poll_results, false, cx.listener(|t, on: &bool, _, cx| { let on = *on; t.patch_style(|s| s.hide_poll_results = !on, cx) }), cx),
                     ])))
                     .child(v_flex().gap_1p5().child(small("Join screen & QR code on screen", cx)).child(group(vec![
                         row("Prompt headline", div().id(ids::style("headline")).test_support().w(px(210.)).child(Input::new(&self.headline).kairo_size().small().aria_label("Prompt headline")).into_any_element()),
@@ -4779,6 +4873,7 @@ impl Render for AudiencePage {
             None => None,
         };
         let error = self.errors.get("page").cloned();
+        let on_screen = self.render_on_screen(cx);
         let page = h_flex()
             .flex_1()
             .w_full()
@@ -4829,6 +4924,7 @@ impl Render for AudiencePage {
                             .child(div().flex_1())
                             .children(trail),
                     )
+                    .children(on_screen)
                     .child(middle),
             );
         h_flex()

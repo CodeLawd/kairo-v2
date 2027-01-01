@@ -1,0 +1,51 @@
+--- a/src/text.rs
++++ b/src/text.rs
+@@ -19,4 +19,5 @@
+     pub tw: f64,
+     pub lp: f32,
++    pub digit_lp: Option<f32>,
+     pub ts: Vec<(usize, f64)>,
+     pub join: bool,
+@@ -40,7 +41,10 @@
+                     last.tw = t;
+                 }
++                if p.bytes().any(|b| b.is_ascii_digit()) {
++                    last.digit_lp = Some(last.digit_lp.unwrap_or(0.0).min(k.logp));
++                }
+                 last.lp = k.logp;
+             }
+-            _ => out.push(W { w: p.replace('▁', ""), t, te: t, tw: t, lp: k.logp, ts: alloc::vec![(0, t)], join: false }),
++            _ => out.push(W { w: p.replace('▁', ""), t, te: t, tw: t, lp: k.logp, digit_lp: p.bytes().any(|b| b.is_ascii_digit()).then_some(k.logp), ts: alloc::vec![(0, t)], join: false }),
+         }
+     }
+@@ -125,5 +129,5 @@
+             let end = if y < ch.len() { ch[y].0 } else { w.w.len() };
+             let (t, te) = (time(b0), time(b1));
+-            out.push(W { w: w.w[b0..end].into(), t, te, tw: te, lp: w.lp, ts: alloc::vec![(0, t)], join: k > 0 || w.join });
++            out.push(W { w: w.w[b0..end].into(), t, te, tw: te, lp: w.lp, digit_lp: w.digit_lp, ts: alloc::vec![(0, t)], join: k > 0 || w.join });
+         }
+     }
+@@ -161,5 +165,5 @@
+         let end = if y < ch.len() { ch[y].0 } else { w.w.len() };
+         let (t, te) = (time(b0), time(b1));
+-        out.push(W { w: w.w[b0..end].into(), t, te, tw: te, lp: w.lp, ts: alloc::vec![(0, t)], join: k > 0 || w.join });
++        out.push(W { w: w.w[b0..end].into(), t, te, tw: te, lp: w.lp, digit_lp: w.digit_lp, ts: alloc::vec![(0, t)], join: k > 0 || w.join });
+     }
+ }
+--- a/src/session.rs
++++ b/src/session.rs
+@@ -33,5 +33,5 @@
+ /// re-decode, so this is how soon the right word shows. A slow device re-decodes less often: the gap after each one is
+ /// twice its time (at most ~1/3 of real time).
+-const REFRESH: i64 = 5120;
++const REFRESH: i64 = 2560;
+ /// Frames of speech (0.2 s) a re-decode waits for when a sound begins.
+ const ONSET: usize = 5;
+@@ -340,4 +340,7 @@
+         if key != self.last_shown {
+             self.last_shown = key;
++            if tail.is_empty() && let Some(lp) = self.open.last().and_then(|w| w.digit_lp) {
++                std::eprintln!("score {} {}", self.pos / 16, lp.exp());
++            }
+             self.ev.push(Event::Partial { open, tail });
+         }

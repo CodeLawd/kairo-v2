@@ -296,6 +296,21 @@ impl LyricsBackend for ServicesLyrics {
                 }
             })
         };
+        let on_screen = {
+            let mut program = services.core.watch::<kairo_domain::program::ProgramState>();
+            let sink = sink.clone();
+            let services = services.clone();
+            services.clone().runtime().spawn(async move {
+                let mut was = None;
+                while let Some(state) = program.next().await {
+                    let now = crate::navigation::shows_lyric(&services.program, &state);
+                    if was != Some(now) {
+                        sink(LyricsFeed::OnScreen(now));
+                    }
+                    was = Some(now);
+                }
+            })
+        };
         // A `.kairo` import changed the library (`commitKairoImport`).
         let committed = {
             let mut done = services.core.stream::<crate::transfer::TransferCommitted>();
@@ -326,7 +341,7 @@ impl LyricsBackend for ServicesLyrics {
                 }
             }
         }
-        Box::new(Feed(vec![task, gloss, import, committed]))
+        Box::new(Feed(vec![task, gloss, import, on_screen, committed]))
     }
 
     fn misspelled(&self, text: &str) -> Vec<std::ops::Range<usize>> {

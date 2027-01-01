@@ -128,16 +128,6 @@ pub fn split_tag(token: &str) -> (String, String) {
     )
 }
 
-/// Section names that mark a presentation as a song.
-const SUNG: [&str; 9] = [
-    "verse", "chorus", "bridge", "refrain", "tag", "intro", "outro", "ending", "vamp",
-];
-
-pub fn sounds_sung(name: &str) -> bool {
-    let name = name.to_lowercase();
-    SUNG.iter().any(|s| name.contains(s))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

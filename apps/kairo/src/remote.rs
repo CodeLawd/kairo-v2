@@ -83,7 +83,7 @@ async fn set_look(
         return Outcome::failed("Kairo has no screens");
     }
     let mut outcome = Outcome::applied();
-    for output_id in screens.clone() {
+    for output_id in screens {
         let (tx, rx) = tokio::sync::oneshot::channel();
         theme.edit(
             Op::Assign {
@@ -100,7 +100,7 @@ async fn set_look(
             Err(_) => outcome = Outcome::failed("The write was dropped"),
         }
     }
-    services.orchestrator.retheme(&screens).await;
+    services.orchestrator.retheme().await;
     outcome
 }
 
@@ -149,6 +149,8 @@ impl LiveBackend {
                     Layer::Slide => program.current.is_some(),
                     Layer::Background => media_live || document_live,
                     Layer::Camera => program.camera.is_some(),
+                    Layer::Engage => ui_operator::layers::engage_on(&program),
+                    Layer::Web => program.web.is_some(),
                 };
                 (layer, on)
             })

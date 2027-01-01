@@ -320,10 +320,9 @@ impl EngineHandle {
         Sent { accepted, seq }
     }
 
-    /// Whether `output` has a surface that takes pushes now.
     /// The engine draws `output`'s program: its sink takes pushes, or it is
-    /// a video card whose card is missing, which the engine still composes
-    /// offscreen for the operator's monitor (`compose_without_sink`).
+    /// a card, feed or server that is missing, which the engine still
+    /// composes offscreen for the operator's monitor (`compose_without_sink`).
     pub fn composes(&self, output: &str) -> bool {
         if self.is_available(output) {
             return true;
@@ -336,6 +335,7 @@ impl EngineHandle {
             .is_some_and(surface_composes)
     }
 
+    /// Whether `output` has a surface that takes pushes now.
     pub fn is_available(&self, output: &str) -> bool {
         if self.failed() {
             return false;
@@ -546,12 +546,16 @@ fn takes_transport(surface: &ClientSurface) -> bool {
         && (surface.state.stage.is_some() || surface.state.prompter.is_some())
 }
 
-/// The engine draws this surface's program: its sink runs, or it is a video
-/// card without its card, composed offscreen for the operator's monitor.
+/// The engine draws this surface's program: its sink runs, or it is a card,
+/// NDI feed or Syphon server that cannot run, composed offscreen for the
+/// operator's monitor.
 fn surface_composes(surface: &ClientSurface) -> bool {
     sink_available(surface.status.as_ref())
         || (!surface.state.parked
-            && matches!(surface.state.spec.sink, SinkSpec::Device { .. })
+            && matches!(
+                surface.state.spec.sink,
+                SinkSpec::Device { .. } | SinkSpec::Ndi { .. } | SinkSpec::Syphon { .. }
+            )
             && matches!(surface.status, Some(SurfaceStatus::Unavailable { .. })))
 }
 

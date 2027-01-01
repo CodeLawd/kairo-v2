@@ -221,6 +221,9 @@ impl LivePreview {
             .is_some_and(|at| now.duration_since(at) < HIDDEN_AFTER);
         if !shown {
             self.stop(window);
+            // A covered window, or one that stalled, comes back without a
+            // change of its own: this redraw takes the picture up again.
+            cx.notify();
             return false;
         }
         let Some(sub) = self.subscription.as_mut() else {

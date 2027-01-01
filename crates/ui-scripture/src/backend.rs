@@ -73,6 +73,14 @@ pub struct ScriptureSnapshot {
     pub api_bible_warning: bool,
 }
 
+/// A verse by its place: book, chapter and first verse.
+#[derive(Clone, Debug, PartialEq)]
+pub struct VerseAt {
+    pub book: String,
+    pub chapter: f64,
+    pub verse: f64,
+}
+
 /// A push from the core.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ScriptureFeed {
@@ -83,8 +91,8 @@ pub enum ScriptureFeed {
     LivePlan(Option<LivePlanState>),
     Passages(Vec<SavedPassage>),
     Libraries(LibraryState),
-    /// Header Clear (or the Operator's) emptied the screens.
-    OutputCleared,
+    /// The verse the screens show now, `None` for anything else.
+    OnScreen(Option<VerseAt>),
     ApiBibleWarning(bool),
 }
 

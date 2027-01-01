@@ -96,9 +96,41 @@ string_enum!(
     }
 );
 
+string_enum!(
+    /// The shape of the Engage cards: wide, or tall and narrow.
+    #[derive(Default)]
+    pub enum QuestionLayout {
+        #[default]
+        Landscape = "landscape",
+        Portrait = "portrait",
+    }
+);
+string_enum!(
+    /// Where across the screen the Engage cards sit.
+    #[derive(Default)]
+    pub enum QuestionSide {
+        Left = "left",
+        #[default]
+        Center = "center",
+        Right = "right",
+    }
+);
+
+fn is_default<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProgramQuestionStyle {
+    // Written only once changed, so settings saved before them read the same.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub layout: QuestionLayout,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub side: QuestionSide,
+    /// Polls go up without their bars and counts, so nobody votes with the crowd.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub hide_poll_results: bool,
     pub position: QuestionPosition,
     pub align: QuestionAlign,
     pub font_family: ProgramQuestionFont,
@@ -467,6 +499,9 @@ impl Default for PresentationSettings {
             transition: ProgramTransition::default(),
             screen_transitions: BTreeMap::new(),
             question: ProgramQuestionStyle {
+                layout: QuestionLayout::Landscape,
+                side: QuestionSide::Center,
+                hide_poll_results: false,
                 position: QuestionPosition::Center,
                 align: QuestionAlign::Left,
                 font_family: ProgramQuestionFont::Sans,

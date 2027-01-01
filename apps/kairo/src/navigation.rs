@@ -6,6 +6,7 @@
 use std::sync::{Arc, Mutex};
 
 use gpui_kit::{App, WeakEntity};
+use kairo_domain::program::ProgramState;
 use kairo_orchestrator::clients::ProgramClient;
 use kairo_output::program::ProgramService;
 use kairo_remote::Outcome;
@@ -58,6 +59,16 @@ pub fn program_source(program: &ProgramService, document_live: bool) -> Source {
         current.is_some_and(|c| !c.text.trim().is_empty()),
         document_live,
     )
+}
+
+/// A lyric slide is what `state` shows: text that is no scripture (a
+/// document page has none).
+pub fn shows_lyric(program: &ProgramService, state: &ProgramState) -> bool {
+    program.scripture().is_none()
+        && state
+            .current
+            .as_ref()
+            .is_some_and(|c| !c.text.trim().is_empty())
 }
 
 /// The screens that can step, held weakly so a closed window drops them.

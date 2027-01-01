@@ -95,6 +95,16 @@ pub(crate) async fn clear(services: &ApplicationServices, layer: Layer) -> Resul
         Layer::Camera => {
             services.program.set_camera(None, None);
         }
+        Layer::Engage => {
+            services.audience.clear();
+            services.audience.clear_poll();
+            // The program is the truth: a card the service lost track of goes too.
+            services.program.clear_question();
+            services.program.clear_poll();
+        }
+        Layer::Web => {
+            services.program.set_web(None)?;
+        }
     }
     Ok(())
 }
@@ -197,6 +207,46 @@ impl OperatorBackend for ServicesBackend {
     fn preview_hub(&self) -> Option<PreviewHub> {
         self.hub.clone()
     }
+}
+
+/// Shows a change of the program or the settings in the rail at once, not on
+/// the workspace's next tick.
+pub fn follow(
+    services: &ApplicationServices,
+    workspace: &gpui_kit::Entity<ui_operator::OperatorWorkspace>,
+    window: &gpui_kit::Window,
+    cx: &gpui_kit::App,
+) {
+    fn each<T: Send + Sync + 'static>(
+        mut changes: kairo_core::Watch<T>,
+        workspace: gpui_kit::WeakEntity<ui_operator::OperatorWorkspace>,
+        window: &gpui_kit::Window,
+        cx: &gpui_kit::App,
+    ) {
+        window
+            .spawn(cx, async move |cx| {
+                while changes.next().await.is_some() {
+                    let alive = workspace.update_in(cx, |w, window, cx| w.refresh(window, cx));
+                    if alive.is_err() {
+                        break;
+                    }
+                }
+            })
+            .detach();
+    }
+    let core = &services.core;
+    each(
+        core.watch::<kairo_domain::program::ProgramState>(),
+        workspace.downgrade(),
+        window,
+        cx,
+    );
+    each(
+        core.watch::<crate::services::SettingsChanged>(),
+        workspace.downgrade(),
+        window,
+        cx,
+    );
 }
 
 struct TeleprompterBackend(Arc<ApplicationServices>);

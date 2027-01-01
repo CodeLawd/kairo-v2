@@ -56,6 +56,16 @@ rule!(
     ADDED_VERSE,
     r"(?i)^(?:and|also|plus)\s+(?:then\s+)?(?:(?:i(?u:['’])ll|i\s+will|we(?u:['’])ll|we\s+will|let(?u:['’])s)\s+(?:read|do)\s+)?(?:verses?\s+)?(\d+)\b"
 );
+rule!(NUMBER_PAIR, r"^\d{1,3}\s*[:,]\s*\d{1,3}\b");
+rule!(
+    CORRECTED_TAIL,
+    r"(?i)\b(?:sorry|i mean|rather|correction|make that)\b(?u:.*)\d+[.,!? ]*$"
+);
+rule!(VERSE_TAIL, r"\bverses? +\d+(?: +\d+|,? +verse)?[.,!? ]*$");
+rule!(
+    REPORTED_CALL,
+    r"\b(?:said|says|written|reads?) +(?:in|from) +$"
+);
 rule!(NUMBER_FIRST, r"^\d+\b");
 rule!(
     BARE_FRAGMENT,
@@ -90,6 +100,14 @@ rule!(
 rule!(
     DIRECT_RETURN,
     r"^(?:look(?: at)?|show(?: me| us)?|give(?: me| us)?|read|let me(?: start from)?) +verses? +[0-9]+(?: +to +[0-9]+)?[.,!? ]*$"
+);
+rule!(
+    NAMED_REQUEST,
+    r"\b(?:give (?:me|us)|show|put up|bring up|look at|go to|turn to|open to|read|display)\b"
+);
+rule!(
+    CALL_LEAD,
+    r"^(?:(?:okay|ok|so|and|now|then|please|again|alright)[, ]+)*$"
 );
 rule!(NEXT_VERSE, r"\b(?:next|following)\s+verse\b");
 rule!(
@@ -161,6 +179,8 @@ pub use crate::speech_intent::SpeechAction;
 
 /// How long a fragment waits for the rest of its request.
 const FRAGMENT_MS: u64 = 12_000;
+/// Adjacent finals can echo the same citation at a transcript boundary.
+const CITATION_ECHO_MS: u64 = 3_000;
 /// How long after a verse is quoted "the next verse" can mean the one after it.
 const QUOTED_MS: u64 = 30_000;
 /// How long "put it up now" can still mean the verse held back.
@@ -303,6 +323,7 @@ type QuoteSource<'a> = dyn FnMut(&str) -> Vec<QuoteCandidate> + 'a;
 /// Local data made available by the scripture service for one transcript event.
 #[derive(Default)]
 pub struct LocalEvidence<'a> {
+    pub parallel: Option<&'a mut crate::book_recovery::ParallelSource<'a>>,
     pub chapter: Option<&'a mut ChapterSource<'a>>,
     pub quote: Option<&'a mut QuoteSource<'a>>,
     pub plan: Option<&'a SermonPlanIndex>,
@@ -327,6 +348,7 @@ pub struct LiveCitationDetector {
     cache: Vec<Cached>,
     cache_window_ms: u64,
     last: Option<CitationEmission>,
+    book_check: Option<crate::book_recovery::BookCheck>,
     recent_finals: String,
     recent_at: u64,
     last_interim: String,
@@ -385,6 +407,7 @@ impl LiveCitationDetector {
             cache: Vec::new(),
             cache_window_ms,
             last: None,
+            book_check: None,
             recent_finals: String::new(),
             recent_at: 0,
             last_interim: String::new(),
@@ -667,6 +690,7 @@ impl LiveCitationDetector {
     /// The operator put something up or cleared the screen: whatever was
     /// still on its way gives way to it.
     pub fn operator_took_over(&mut self) {
+        self.book_check = None;
         self.supersede_model();
         self.forget_instructions();
         self.fallback = None;
@@ -766,14 +790,42 @@ impl LiveCitationDetector {
     pub fn process_with_evidence(
         &mut self,
         event: TranscriptEvent<'_>,
-        evidence: LocalEvidence<'_>,
+        mut evidence: LocalEvidence<'_>,
     ) -> Vec<CitationEmission> {
         let last_word = event.kind == TranscriptKind::Final;
         self.asked.clear();
-        let out = self.resolve(event, evidence);
+        let parallel = evidence.parallel.take();
+        let mut out = self.resolve(event, evidence);
         if last_word {
             self.settle_tentative();
             self.correctable = self.last.as_ref().map(|last| last.id);
+            if self.handled_instruction || !self.context_aware || parallel.is_none() {
+                self.book_check = None;
+            } else if let Some(lookup) = parallel
+                && let Some(reference) = crate::book_recovery::check_reading(
+                    &mut self.book_check,
+                    event.text,
+                    event.at_ms,
+                    &self.asked,
+                    lookup,
+                )
+                && !self
+                    .last
+                    .as_ref()
+                    .is_some_and(|last| contains(&last.reference, &reference))
+            {
+                // An alternative is for the operator only. Never publish it
+                // into the display cache, reading memory or follow-up context.
+                self.next_id += 1;
+                out.push(CitationEmission {
+                    id: self.next_id,
+                    detection_type: DetectionType::Partial,
+                    resolver: ScriptureResolver::QuotationLocal,
+                    ambiguous: true,
+                    confidence: 0.5,
+                    ..CitationEmission::heard(reference, event.kind, event.at_ms)
+                });
+            }
         }
         out
     }
@@ -809,6 +861,7 @@ impl LiveCitationDetector {
             .replace(event.audio_epoch)
             .is_some_and(|previous| previous != event.audio_epoch)
         {
+            self.book_check = None;
             // Retire the old connection before its chapter timer can fire.
             self.supersede_model();
             self.settle_tentative();
@@ -913,6 +966,18 @@ impl LiveCitationDetector {
             });
             return out;
         }
+        // The recognizer may end a sentence on the book name. Require both
+        // numbers in the next final so an unrelated count cannot start a reading.
+        let joined;
+        if self.context_aware
+            && !interim
+            && NUMBER_PAIR.is_match(spoken)
+            && now.saturating_sub(self.recent_at) <= FRAGMENT_MS
+            && let Some(book) = last_book(&self.recent_finals)
+        {
+            joined = format!("{} {spoken}", book.to_ascii_lowercase());
+            spoken = &joined;
+        }
         let completed = self.complete(spoken, corrects.is_some(), evidence.chapter.as_deref_mut());
         let spoken = completed.as_deref().unwrap_or(spoken);
         let certainty = if self.stray_next(spoken) && self.after_quoted(spoken, now).is_none() {
@@ -976,6 +1041,15 @@ impl LiveCitationDetector {
             }
             return out;
         }
+        // Normalization removes correction cues. Check the original utterance
+        // before promoting a trailing number that ASR can still revise.
+        if self.context_aware
+            && interim
+            && (VERSE_TAIL.is_match(spoken) || CORRECTED_TAIL.is_match(event.text))
+            && named_citation(spoken)
+        {
+            return out;
+        }
         let (references, added) = self.analyze(spoken, now, interim);
         if !references.is_empty() {
             self.supersede_model();
@@ -998,11 +1072,15 @@ impl LiveCitationDetector {
                     self.forget_heard(&last.reference);
                 }
             }
+            // A fresh named call can return to a cached passage. An interim
+            // and its final still describe one call, even across a long pause.
+            let named = self.context_aware && !interim && named_citation(spoken);
             for mut emission in listed(references, added && corrects.is_none(), event.kind, now) {
                 emission.detection_type = certainty;
                 let resume = emission.displays()
                     && !emission.joins
-                    && requested_again(self, &emission.reference);
+                    && (requested_again(self, &emission.reference)
+                        || (named && self.return_to_named(&emission.reference, spoken, now)));
                 self.publish_as(emission, &mut out, resume);
             }
             if !interim {
@@ -1444,6 +1522,59 @@ impl LiveCitationDetector {
     }
 
     /// Lets a verse asked for on purpose through the dedup again.
+    fn return_to_named(&self, request: &ExplicitCitation, spoken: &str, now: u64) -> bool {
+        let Some(cached) = self
+            .cache
+            .iter()
+            .find(|entry| entry.expires >= now && contains(&entry.reference, request))
+        else {
+            return false;
+        };
+        if self.asked.iter().any(|r| overlaps(r, request))
+            || self.tentative.iter().any(|(_, r, _)| overlaps(r, request))
+        {
+            return false;
+        }
+        // The parser inserts a colon when it splits merged chapter/verse digits.
+        let Some((lead, tail)) = spoken.split_once(&request.source_text).or_else(|| {
+            request
+                .source_text
+                .contains(':')
+                .then(|| spoken.split_once(&request.source_text.replace(':', "")))
+                .flatten()
+        }) else {
+            return false;
+        };
+        if RESUME.is_match(lead)
+            || NAMED_REQUEST.is_match(lead)
+            || tail.trim_matches([' ', '.', ',', '!', '?']) == "again"
+        {
+            return true;
+        }
+        // A standalone call or list is different from commentary about a verse.
+        // A fresh citation at the end of a clause can narrow a previous
+        // reading to a different starting verse within that passage.
+        let narrowed = cached.reference.verse_start != request.verse_start
+            && tail.trim_matches([' ', '.', ',', '!', '?']).is_empty()
+            && !lead.trim_end().ends_with("not");
+        let returning = REPORTED_CALL.is_match(lead)
+            && self
+                .last
+                .as_ref()
+                .is_some_and(|last| !overlaps(&last.reference, request));
+        let called = returning
+            || narrowed
+            || CALL_LEAD.is_match(lead)
+            || !self.spoken_translations.is_empty()
+            || !self.asked.is_empty();
+        called
+            && (self.moved_on
+                || self.last.as_ref().is_some_and(|last| {
+                    !overlaps(&last.reference, request)
+                        || now.saturating_sub(last.emitted_at_ms) > CITATION_ECHO_MS
+                }))
+    }
+
     fn forget_heard(&mut self, reference: &ExplicitCitation) {
         self.cache
             .retain(|entry| !overlaps(&entry.reference, reference));

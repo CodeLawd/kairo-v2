@@ -35,7 +35,7 @@ use kairo_domain::scripture::{
 
 use crate::backend::{
     FeedSink, Listening, OptionChange, ScriptureAnswer, ScriptureBackend, ScriptureCall,
-    ScriptureFeed, SlideOptions,
+    ScriptureFeed, SlideOptions, VerseAt,
 };
 use crate::rows::{
     self, CARD_ZOOM_DEFAULT, GridKey, ResultRow, RowOptions, Scope, SendStatus, create_result_row,
@@ -277,6 +277,8 @@ pub struct Scripture {
     source: Option<Source>,
     active: usize,
     cue: bool,
+    /// What the screens show, once the core has said (`None` until then).
+    on_screen: Option<Option<VerseAt>>,
     focus: bool,
     zoom: f32,
     picks: Picks<usize>,
@@ -339,6 +341,7 @@ impl Scripture {
             source: None,
             active: 0,
             cue: false,
+            on_screen: None,
             focus: false,
             zoom: CARD_ZOOM_DEFAULT,
             picks: Picks::default(),
@@ -400,7 +403,7 @@ impl Scripture {
             ScriptureFeed::Passages(p) => self.passages = p,
             ScriptureFeed::Libraries(l) => self.libraries = l,
             ScriptureFeed::ApiBibleWarning(w) => self.api_bible_warning = w,
-            ScriptureFeed::OutputCleared => self.output_cleared(),
+            ScriptureFeed::OnScreen(verse) => self.on_screen = Some(verse),
         }
         cx.notify();
     }
@@ -474,8 +477,17 @@ impl Scripture {
     pub fn active(&self) -> usize {
         self.active
     }
+    /// The active card is on the screens: sent from here, and not replaced
+    /// since by another verse, a song or a slide.
     pub fn cue(&self) -> bool {
         self.cue
+            && self.on_screen.as_ref().is_none_or(|shown| {
+                let card = rows::card_at(&self.rows, self.active);
+                let first = card.and_then(|c| c.result.verses.first());
+                shown.as_ref().zip(first).is_some_and(|(at, v)| {
+                    at.book == v.book && at.chapter == v.chapter && at.verse == v.verse
+                })
+            })
     }
     pub fn focus(&self) -> bool {
         self.focus

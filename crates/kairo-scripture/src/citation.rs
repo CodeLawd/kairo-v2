@@ -292,8 +292,12 @@ static CITATION_RE: LazyLock<Pattern> = pattern!(
 static SINGLE_NUMBER_WORD_RE: LazyLock<Pattern> = pattern!(
     r"(?:\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)\b)"
 );
+// A repeated chapter anchors a short interruption before the verse cue.
+// Do not bridge sentence boundaries, other numbers or a change of chapter.
+static REPEATED_CHAPTER: LazyLock<Pattern> =
+    pattern!(r"\b((?:[1-3] )?[a-z]+ chapter \d+),? +\1,? +(?:[a-z']+ +){1,5}from +(verses? +\d+)");
 static VERSE_LEAD_IN_RE: LazyLock<Pattern> = pattern!(
-    r"(?:(?:[,.;]\s*|\s+)(?:(?:and|so|now|okay|ok),?\s+)?(?:(?:let's|let\s+us|we(?:'ll|\s+will|\s+shall|\s+are\s+going\s+to)?|i\s+want\s+us\s+to)\s+)?(?:(?:begin|start)(?:ning|ing)?\s+(?:to\s+)?)?(?:(?:look(?:ing)?\s+at|read(?:ing)?|go(?:ing)?\s+to|turn(?:ing)?\s+to|see)\s+)?(?:(?:the\s+bible|it|he|she|paul|jesus|scripture)\s+(?:says|said)\s+)?(?:(?:at|from|with|in|on)\s+)?(?=verses?\s+\d))"
+    r"(?:(?:[,.;]\s*|\s+)(?:(?:and|so|now|okay|ok|i\s+believe),?\s+)?(?:(?:let's|let\s+us|we(?:'ll|\s+will|\s+shall|\s+are\s+going\s+to)?|i\s+want\s+us\s+to)\s+)?(?:(?:begin|start)(?:ning|ing)?\s+(?:to\s+)?)?(?:(?:look(?:ing)?\s+at|read(?:ing)?|go(?:ing)?\s+to|turn(?:ing)?\s+to|see)\s+)?(?:(?:the\s+bible|it|he|she|paul|jesus|scripture)\s+(?:says|said)\s+)?(?:(?:at|from|with|in|on)\s+)?(?=verses?\s+\d))"
 );
 static VERSUS_BETWEEN_NUMBERS_RE: LazyLock<Pattern> = pattern!(r"(?:(\d+[,.]?\s+)versus(?=\s+\d))");
 static DICTATED_CITATION_RE: LazyLock<Pattern> = pattern!(
@@ -361,7 +365,6 @@ static ORDINAL_VERSE: LazyLock<Pattern> = pattern!(r"(?:\bthe\s+(\d+)(?:st|nd|rd
 static SINGLE_CHAPTER: LazyLock<Pattern> = pattern!(
     r"(?:\b(jude|obadiah|philemon|2 john|3 john)\s+(?=verses?\s+\d+|\d+\b(?!\s*:|\s+(?:verses?\s+)?\d)))"
 );
-/// "Number 6:24" heard for Numbers; a bare "number 5" stays speech.
 /// Speech-to-text spellings of book names, only before a number.
 static MISSPELLED_BOOK: LazyLock<Pattern> = pattern!(
     r"(?:\b(mathew|matthews|ecclesiastics|ecclesiastic|duteronomy|deutronomy|deuteronomi|leviticus|levitikus|revalation|revelations?)(?=\s+(?:chapter\s+)?\d))"
@@ -370,7 +373,15 @@ static MISSPELLED_BOOK: LazyLock<Pattern> = pattern!(
 static SAINT: LazyLock<Pattern> = pattern!(
     r"(?:\b(?:saint|st\.?)\s+(?=(?:matthew|mark|luke|john)\s+(?:chapter\s+)?(?:\d|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)))"
 );
-static SINGULAR_NUMBERS: LazyLock<Pattern> = pattern!(r"(?:\bnumber(?=\s+\d+\s*:\s*\d))");
+// These spellings can be ordinary speech. Require a chapter and a verse
+// with at least one explicit cue before replacing the book.
+static SPOKEN_BOOK: LazyLock<Pattern> = pattern!(
+    r"\b(ecclesia|ecclesis|ecclesiast|junah|number(?=\s+(?:chapter\b|\d+\s*:)))(?=\s+(?:chapter\s+\d+[,\s]+(?:verses?\s+)?\d+\b|\d+[,\s]+verses?\s+\d+\b|\d+\s*[:.]\s*\d+\b))"
+);
+/// "Isaiah 1.8" for Isaiah 1:8; "numbers 1.5 million" stays a quantity.
+static DECIMAL_VERSE: LazyLock<Pattern> = pattern!(
+    r"\b((?:[1-3]\s+)?[a-z]{3,}(?:\s+of\s+solomon)?)(\s+(?:chapter\s+)?)(\d{1,3})\.(\d{1,3})\b(?!\.\d|\s*(?:%|percent|per\s+cent|hundred|thousand|million|billion|trillion))"
+);
 /// "Chapter 5 of Matthew, verse 3": only with a verse after it.
 static CHAPTER_OF_BOOK: LazyLock<Pattern> = pattern!(
     r"(?:\bchapter\s+([a-z0-9]+)\s+(?:of|in)\s+(?:the\s+(?:book|gospel)\s+(?:of\s+)?)?((?:[1-3]\s+)?[a-z]+(?:\s+of\s+solomon)?)(?=[,\s]+verses?\b))"
@@ -489,7 +500,6 @@ pub(crate) fn normalize(text: &str) -> String {
     replace!(PSALMS_MISSPELLING_RE, "psalms");
     replace!(PHILIPPINES_RE, "philippians");
     replace!(SINGULAR_BOOK_RE, "${1}s");
-    replace!(SINGULAR_NUMBERS, "numbers");
     replace!(SAINT, "");
     replace!(MISSPELLED_BOOK, |c: &Captures<'_, str>| match &c[1] {
         "mathew" | "matthews" => "matthew",
@@ -594,7 +604,22 @@ pub(crate) fn normalize(text: &str) -> String {
     replace!(ORDINAL_VERSE, "verse ${1}");
     replace!(VERSUS_BETWEEN_NUMBERS_RE, "${1}verse");
     replace!(DICTATED_CITATION_RE, "${1} ${2}:${3}");
+    if text.contains("from verse") && text.contains("chapter") {
+        replace!(REPEATED_CHAPTER, "${1} ${2}");
+    }
     replace!(VERSE_LEAD_IN_RE, " ");
+    replace!(SPOKEN_BOOK, |c: &Captures<'_, str>| match &c[1] {
+        "junah" => "jonah",
+        "number" => "numbers",
+        _ => "ecclesiastes",
+    });
+    replace!(DECIMAL_VERSE, |c: &Captures<'_, str>| {
+        if canonical_book(&c[1]).is_some_and(|book| valid(book, digits(&c[3]), digits(&c[4]))) {
+            format!("{}{}{}:{}", &c[1], &c[2], &c[3], &c[4])
+        } else {
+            c[0].to_owned()
+        }
+    });
     replace!(VERSE_OF_BOOK_RE, "${2} ${3} verse ${1}");
     replace!(SINGLE_CHAPTER, "${1} 1 ");
     replace!(RANGE_WORDS, "${1} to ");
@@ -684,6 +709,26 @@ impl ExplicitCitation {
     }
 }
 
+/// Some recognizers write "three to six" as 326, or two consecutive
+/// two-digit verses as one number. Never reinterpret a valid verse.
+fn packed_range(book: &str, chapter: f64, raw: &str) -> Option<(f64, f64)> {
+    let (left, right) = match raw.len() {
+        3 | 5 if raw.as_bytes()[raw.len() / 2] == b'2' => {
+            (&raw[..raw.len() / 2], &raw[raw.len() / 2 + 1..])
+        }
+        4 => raw.split_at(2),
+        _ => return None,
+    };
+    if left.starts_with('0') || right.starts_with('0') {
+        return None;
+    }
+    let (start, end) = (string_to_number(left), string_to_number(right));
+    (start < end
+        && (raw.len() != 4 || end == start + 1.0)
+        && is_valid_scripture_reference(book, chapter, start, Some(end)))
+    .then_some((start, end))
+}
+
 fn split_merged(book: &str, raw: &str) -> Option<(u32, u32)> {
     if !(3..=4).contains(&raw.len()) || valid(book, digits(raw), 1) {
         return None;
@@ -718,12 +763,44 @@ pub(crate) fn match_normalized(
         let Some(book) = canonical_book(&c[1]) else {
             continue;
         };
+        // A repeated numbered book can look like the preceding chapter's
+        // first verse. Restart at the ordinal so the next citation stays intact.
+        if let Some(number) = c.get(3)
+            && matches!(number.as_str(), "1" | "2" | "3")
+            && c[1].starts_with(number.as_str())
+            && pattern_text[number.start()..].starts_with(&c[1])
+            && !matched.as_str().contains("verse")
+            && !matched.as_str().contains(':')
+        {
+            offset = number.start();
+            continue;
+        }
         let mut chapter = string_to_number(&c[2]);
         let mut verse_start = c.get(3).map_or(1.0, |m| string_to_number(m.as_str()));
         let mut verse_end = c.get(5).map(|m| string_to_number(m.as_str()));
         let mut source_text = normalized[matched.start()..matched.end()].to_owned();
         if verse_end.is_some_and(|end| c[4].contains(',') && end != verse_start + 1.0) {
             verse_end = None;
+        }
+        if split_merged_digits && verse_end.is_none() {
+            if let Some(raw) = c.get(3)
+                && matched.as_str().contains(',')
+                && !is_valid_scripture_reference(book, chapter, verse_start, None)
+                && let Some((start, end)) = packed_range(book, chapter, raw.as_str())
+            {
+                verse_start = start;
+                verse_end = Some(end);
+            } else if c.get(3).is_none()
+                && c[2].len() == 5
+                && !matched.as_str().contains("chapter")
+                && let Some((start, end)) =
+                    packed_range(book, string_to_number(&c[2][..2]), &c[2][2..])
+            {
+                chapter = string_to_number(&c[2][..2]);
+                verse_start = start;
+                verse_end = Some(end);
+                source_text = format!("{} {chapter}:{start}-{end}", &c[1]);
+            }
         }
         if c.get(3).is_none()
             && split_merged_digits

@@ -1,9 +1,7 @@
 //! Verse bounds for detected references, from `verse-bounds.ts`.
 //!
-//! Chapter lengths derived from the bundled KJV, keyed by canonical book name.
-//! Kept apart from [`kairo_store::db::BIBLE_VERSE_COUNTS`] on purpose: the two
-//! tables differ in eight chapters (3 John 1 has 15 verses here and 14 there,
-//! for example), exactly as they do in Electron.
+//! Accept endpoints supported by either the detector or the Bible store.
+//! Translation-specific verse availability is checked during lookup.
 
 /// `isValidScriptureReference`. Takes JavaScript numbers, so fractional or
 /// out-of-range values are rejected rather than truncated.
@@ -80,8 +78,8 @@ pub(super) const VERSE_COUNTS: &[(&str, &[u32])] = &[
     ("Haggai", &[15, 23]),
     ("Zechariah", &[21, 13, 10, 14, 11, 15, 14, 23, 17, 12, 17, 14, 9, 21]),
     ("Malachi", &[14, 17, 18, 6]),
-    ("Matthew", &[25, 22, 17, 25, 48, 34, 29, 34, 38, 42, 30, 50, 58, 36, 39, 28, 27, 35, 30, 34, 46, 45, 39, 51, 46, 74, 66, 20]),
-    ("Mark", &[45, 28, 35, 40, 43, 56, 36, 37, 50, 52, 33, 44, 37, 72, 47, 20]),
+    ("Matthew", &[25, 23, 17, 25, 48, 34, 29, 34, 38, 42, 30, 50, 58, 36, 39, 28, 27, 35, 30, 34, 46, 46, 39, 51, 46, 75, 66, 20]),
+    ("Mark", &[45, 28, 35, 41, 43, 56, 37, 38, 50, 52, 33, 44, 37, 72, 47, 20]),
     ("Luke", &[80, 52, 38, 44, 39, 49, 50, 56, 62, 42, 54, 59, 35, 35, 32, 31, 37, 43, 48, 47, 38, 71, 56, 53]),
     ("John", &[51, 25, 36, 54, 47, 71, 53, 59, 41, 42, 57, 50, 38, 31, 27, 33, 26, 40, 42, 31, 25]),
     ("Acts", &[26, 47, 26, 37, 42, 15, 60, 40, 43, 48, 30, 25, 52, 28, 41, 40, 34, 28, 41, 38, 40, 30, 35, 27, 27, 32, 44, 31]),
@@ -108,3 +106,19 @@ pub(super) const VERSE_COUNTS: &[(&str, &[u32])] = &[
     ("Jude", &[25]),
     ("Revelation", &[20, 29, 22, 11, 14, 17, 17, 13, 21, 11, 19, 18, 18, 20, 8, 21, 18, 24, 21, 15, 27, 21]),
 ];
+
+#[test]
+fn every_store_chapter_endpoint_is_detectable() {
+    let store = kairo_store::db::BIBLE_VERSE_COUNTS;
+    assert_eq!(VERSE_COUNTS.len(), store.len());
+    for ((book, limits), counts) in VERSE_COUNTS.iter().zip(store) {
+        assert_eq!(limits.len(), counts.len(), "{book}");
+        for (index, &last) in counts.iter().enumerate() {
+            let chapter = (index + 1) as f64;
+            assert!(
+                is_valid_scripture_reference(book, chapter, last.into(), None),
+                "{book} {chapter}:{last}"
+            );
+        }
+    }
+}

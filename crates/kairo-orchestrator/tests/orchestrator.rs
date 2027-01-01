@@ -1061,6 +1061,22 @@ async fn reading_on_past_the_detected_verse_is_followed() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn interim_chapter_warms_lookup_without_presenting_or_waiting_for_final() {
+    let h = harness(true);
+    h.orchestrator.start_from_ui(config(true)).await.unwrap();
+    h.interim("John chapter 11").await;
+    settle().await;
+    assert!(h.cards().is_empty());
+    assert!(h.shown().is_empty());
+    // A cache miss would block on this gate.
+    *h.scripture.gate.lock().unwrap() = Some(Arc::new(tokio::sync::Notify::new()));
+    h.say("John chapter 11 verse 1").await;
+    settle().await;
+    assert_eq!(h.shown(), ["John 11:1 (KJV)"]);
+    assert_eq!(h.cards(), ["John 11:1"]);
+}
+
+#[tokio::test(start_paused = true)]
 async fn chapter_named_early_can_finish_before_or_during_a_slow_verse_lookup() {
     for overlap in [false, true] {
         let h = harness(true);
@@ -1727,14 +1743,13 @@ async fn live_files_reach_a_screen_with_theme_backgrounds_off() {
 #[tokio::test(start_paused = true)]
 async fn a_new_theme_reaches_the_text_already_on_air() {
     let h = harness(true);
-    let screen = ["screen".to_owned()];
     let recolour = |color: &str| {
         let mut overlay = h.settings.0.lock().unwrap();
         overlay.outputs[0].theme.verse.color = color.into();
     };
     // Nothing on air: nothing is drawn.
     recolour("#111111");
-    h.orchestrator.retheme(&screen).await;
+    h.orchestrator.retheme().await;
     assert!(h.engine_log.take().is_empty());
 
     h.orchestrator
@@ -1743,13 +1758,11 @@ async fn a_new_theme_reaches_the_text_already_on_air() {
         .unwrap();
     h.engine_log.take();
     // The same theme again is not redrawn.
-    h.orchestrator.retheme(&screen).await;
+    h.orchestrator.retheme().await;
     assert!(h.engine_log.take().is_empty());
 
     recolour("#222222");
-    h.orchestrator.retheme(&["other".to_owned()]).await;
-    assert!(h.engine_log.take().is_empty(), "another screen's look");
-    h.orchestrator.retheme(&screen).await;
+    h.orchestrator.retheme().await;
     assert_eq!(
         h.engine_log.take(),
         ["ShowSlide screen Song | Amazing grace"]
@@ -1760,7 +1773,7 @@ async fn a_new_theme_reaches_the_text_already_on_air() {
     h.orchestrator.clear_overlay().await;
     h.engine_log.take();
     recolour("#333333");
-    h.orchestrator.retheme(&screen).await;
+    h.orchestrator.retheme().await;
     assert!(h.engine_log.take().is_empty(), "cleared text stays cleared");
 }
 
@@ -2642,4 +2655,15 @@ async fn scenario_corpus() {
         known.join("\n  ")
     );
     assert!(results.iter().all(|r| r.1), "\n{}", report(&results));
+}
+
+#[tokio::test(start_paused = true)]
+async fn returning_to_an_earlier_passage_sends_a_fresh_suggestion() {
+    let h = harness(true);
+    h.orchestrator.start_from_ui(config(false)).await.unwrap();
+    h.say_as("first", "John 3:16").await;
+    h.say_as("second", "Romans 8:1").await;
+    h.say_as("return", "John 3:16").await;
+    assert_eq!(h.cards(), ["John 3:16", "Romans 8:1", "John 3:16"]);
+    assert!(h.engine_log.take().is_empty());
 }

@@ -808,14 +808,18 @@ fn a_cancelled_or_failed_delete_keeps_the_song(cx: &mut TestAppContext) {
 // ─── Libraries ──────────────────────────────────────────────────────────────
 
 #[gpui_kit::test]
-fn a_library_narrows_the_list_and_favorites_within_it(cx: &mut TestAppContext) {
+fn a_library_narrows_the_list_and_favorites_hold_every_library(cx: &mut TestAppContext) {
     let mut snapshot = base();
     snapshot.songs[1].is_favorite = Some(true);
+    let outside = snapshot.songs.iter_mut().find(|s| s.id == "c").unwrap();
+    outside.is_favorite = Some(true);
     snapshot.libraries = LibraryState {
         libraries: vec![library("x", "Christmas")],
         assignments: [("a".to_string(), "x".to_string()), ("b".into(), "x".into())].into(),
         extra: Default::default(),
     };
+    let sunday = list("s1", "Sunday", &["c", "a", "gone"]);
+    snapshot.setlists.lists = vec![sunday.clone()];
     let opened = open(cx, Core::new(snapshot));
     act(cx, &opened, |m, cx| m.select_library("x".into(), cx));
     assert_eq!(
@@ -823,7 +827,18 @@ fn a_library_narrows_the_list_and_favorites_within_it(cx: &mut TestAppContext) {
         ["Amazing Grace", "Blessed Be Your Name"]
     );
     act(cx, &opened, |m, cx| m.select_filter(Filter::Favorites, cx));
-    assert_eq!(titles(cx, &opened), ["Amazing Grace"]);
+    assert_eq!(titles(cx, &opened), ["Amazing Grace", "Cornerstone"]);
+    assert_eq!(read(cx, &opened, |m| m.favorite_count()), 2);
+    // A playlist too, whichever library was open; a deleted song is not counted.
+    act(cx, &opened, |m, cx| m.select_library("x".into(), cx));
+    act(cx, &opened, |m, cx| m.select_setlist("s1".into(), cx));
+    assert_eq!(titles(cx, &opened), ["Cornerstone", "Amazing Grace"]);
+    assert_eq!(read(cx, &opened, |m| m.setlist_count(&sunday)), 2);
+    act(cx, &opened, |m, cx| m.set_query("corner".into(), cx));
+    assert_eq!(
+        read(cx, &opened, |m| (m.shown().len(), m.unsearched_count())),
+        (1, 2)
+    );
     assert_eq!(
         read(cx, &opened, |m| m.library_counts().get("x").copied()),
         Some(2)
@@ -1500,6 +1515,12 @@ fn a_click_pushes_the_slide_and_marks_it_live(cx: &mut TestAppContext) {
     click(cx, &opened, &song_ids::slide(2));
     assert_eq!(pushes(&core), [("x".to_string(), 2)]);
     assert_eq!(read(cx, &opened, |m| m.live_slide_of("x")), Some(2));
+    // Something else goes up: no card claims to be live, until it is again.
+    core.push(LyricsFeed::OnScreen(false));
+    cx.run_until_parked();
+    assert_eq!(read(cx, &opened, |m| m.live_slide_of("x")), None);
+    core.push(LyricsFeed::OnScreen(true));
+    cx.run_until_parked();
     assert!(read(cx, &opened, |m| m.pushing().is_none()));
 }
 

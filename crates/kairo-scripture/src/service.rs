@@ -618,6 +618,24 @@ impl ScriptureService {
             .collect())
     }
 
+    /// Compare the same verse number across books using installed texts only.
+    pub async fn parallel_verses(&self, chapter: u32, verse: u32) -> Result<Vec<QuoteCandidate>> {
+        let Some(db) = self.db() else {
+            return Ok(Vec::new());
+        };
+        Ok(db
+            .parallel_verses(chapter, verse)
+            .await?
+            .into_iter()
+            .map(|v| QuoteCandidate {
+                book: v.book_name,
+                chapter: v.chapter as f64,
+                verse: v.verse as f64,
+                text: v.text,
+            })
+            .collect())
+    }
+
     /// One chapter in every installed translation, for chapter-scoped matching.
     pub async fn get_local_chapter_verses(
         &self,

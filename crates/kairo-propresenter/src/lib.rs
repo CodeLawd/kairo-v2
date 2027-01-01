@@ -1,8 +1,11 @@
-//! Reads a ProPresenter 22 library from this computer: songs, themes,
-//! playlists, media, timers and messages. Read only: the database is copied
-//! first, so ProPresenter can stay open and nothing of its is touched.
+//! Reads a ProPresenter library from this computer: songs, themes,
+//! playlists, media, timers and messages. ProPresenter 22 keeps them in a
+//! database; versions 7 to 21 in a folder of files, which [`files`] turns
+//! into the same documents. Read only: the database is copied first, so
+//! ProPresenter can stay open and nothing of its is touched.
 
 mod design;
+mod files;
 mod json;
 mod song;
 
@@ -15,6 +18,7 @@ use rusqlite::{Connection, OpenFlags};
 use serde_json::Value;
 
 use crate::json::{at, list, num, text};
+pub use crate::song::sounds_sung;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -93,13 +97,19 @@ pub struct Library {
 
 const DATABASE: &str = "DocumentStore/workspace-v1.sqlite3";
 
-/// The workspace ProPresenter used last, or `None` when there is none.
+/// The workspace ProPresenter used last, or `None` when there is none. A
+/// version 22 database comes first: the upgrade leaves the old files behind.
 pub fn find_workspace() -> Option<PathBuf> {
-    workspace_in(&dirs::config_dir()?.join("RenewedVision/ProPresenter/Workspaces"))
+    let support = dirs::config_dir()?.join("RenewedVision/ProPresenter");
+    database_in(&support.join("Workspaces")).or_else(|| files::find(&support))
 }
 
 /// The workspace `folder` is, or the newest one inside it.
 pub fn workspace_in(folder: &Path) -> Option<PathBuf> {
+    database_in(folder).or_else(|| files::folder_in(folder))
+}
+
+fn database_in(folder: &Path) -> Option<PathBuf> {
     if folder.join(DATABASE).is_file() {
         return Some(folder.to_path_buf());
     }
@@ -118,7 +128,11 @@ pub fn workspace_in(folder: &Path) -> Option<PathBuf> {
 
 /// Reads the workspace. Blocking: a large library takes seconds.
 pub fn read(workspace: &Path) -> Result<Library, Error> {
-    let (documents, unreadable) = documents(workspace)?;
+    let (documents, unreadable) = if workspace.join(DATABASE).is_file() {
+        documents(workspace)?
+    } else {
+        files::documents(workspace)?
+    };
     let mut library = assemble(&documents, &Assets::load(workspace));
     library.unreadable = unreadable;
     Ok(library)
@@ -220,8 +234,10 @@ impl Assets {
     pub(crate) fn file(&self, media: &Value) -> Option<PathBuf> {
         self.0
             .get(&text(&media["asset_id"]).to_lowercase())
-            .filter(|path| path.is_file())
             .cloned()
+            // The older files name the file itself.
+            .or_else(|| media["file"].as_str().map(PathBuf::from))
+            .filter(|path| path.is_file())
     }
 }
 
@@ -278,14 +294,29 @@ fn assemble(documents: &[Document], assets: &Assets) -> Library {
     library.messages = roots("Messages")
         .flat_map(|d| list(&d.root["messages"]))
         .filter_map(|m| {
-            let words = text(&m["message_text"]).trim();
+            let words = without_tokens(text(&m["message_text"]));
             (!words.is_empty()).then(|| Message {
                 id: format!("pp-{}", text(&m["uuid"]).to_lowercase()),
-                text: words.to_owned(),
+                text: words,
             })
         })
         .collect();
     library
+}
+
+/// A message without its `${id}` places for timers and names, which Kairo
+/// cannot fill in.
+fn without_tokens(message: &str) -> String {
+    let mut out = String::new();
+    let mut rest = message;
+    while let Some(start) = rest.find("${") {
+        let Some(end) = rest[start..].find('}') else {
+            break;
+        };
+        out += rest[..start].trim_end_matches(' ');
+        rest = &rest[start + end + 1..];
+    }
+    (out + rest).trim().to_owned()
 }
 
 /// Counts equal designs, keeping the order they were met in.

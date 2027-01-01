@@ -343,6 +343,9 @@ pub fn normalize_presentation_settings(raw: &Value) -> PresentationSettings {
         .collect();
     let q = &raw["question"];
     let question = &mut settings.question;
+    question.layout = safe_enum(q.get("layout"), question.layout);
+    question.side = safe_enum(q.get("side"), question.side);
+    question.hide_poll_results = safe_bool(q.get("hidePollResults"), question.hide_poll_results);
     question.position = safe_enum(q.get("position"), question.position);
     question.align = safe_enum(q.get("align"), question.align);
     question.font_family = safe_enum(q.get("fontFamily"), question.font_family);

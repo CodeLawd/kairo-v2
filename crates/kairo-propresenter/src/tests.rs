@@ -252,11 +252,199 @@ fn a_damaged_document_is_counted_and_the_rest_is_read() {
     assert_eq!((library.unreadable, library.other_presentations), (1, 1));
 }
 
-/// Prints what this computer's own library holds.
+#[test]
+fn short_section_names_mark_a_song() {
+    for name in ["Verse 1", "Pre-Chorus", "V1", "v 2", "C", "Ch1"] {
+        assert!(sounds_sung(name), "{name}");
+    }
+    for name in ["", "1", "Slides", "Vision", "Cafe", "Welcome", "CV"] {
+        assert!(!sounds_sung(name), "{name}");
+    }
+}
+
+/// Protobuf, as the files of ProPresenter 7 to 21 hold it.
+fn field(number: u32, payload: impl AsRef<[u8]>) -> Vec<u8> {
+    let mut out = Vec::new();
+    for mut n in [(number << 3 | 2) as usize, payload.as_ref().len()] {
+        while n > 127 {
+            out.push((n & 127) as u8 | 128);
+            n >>= 7;
+        }
+        out.push(n as u8);
+    }
+    out.extend_from_slice(payload.as_ref());
+    out
+}
+
+fn whole(number: u8, value: u8) -> Vec<u8> {
+    vec![number << 3, value]
+}
+
+fn real(number: u8, value: f64) -> Vec<u8> {
+    [&[number << 3 | 1][..], &value.to_le_bytes()].concat()
+}
+
+fn id(number: u32, id: &str) -> Vec<u8> {
+    field(number, field(1, id))
+}
+
+/// A `.pro` file: a verse and a chorus, sung chorus first.
+fn pro(name: &str, groups: [&str; 2]) -> Vec<u8> {
+    let cue = |cue: &str, words: &str| {
+        let text = field(13, field(5, format!("{{\\rtf1 {words}}}")));
+        let bounds = field(3, field(2, [real(1, 900.0), real(2, 300.0)].concat()));
+        let element = field(1, field(1, [field(2, "Text"), bounds, text].concat()));
+        let size = field(6, [real(1, 1920.0), real(2, 1080.0)].concat());
+        let slide = field(23, field(2, field(1, [element, size].concat())));
+        field(13, [id(1, cue), field(10, slide)].concat())
+    };
+    let group = |group: &str, name: &str, cue: &str| {
+        let about = field(1, [id(1, group), field(2, name)].concat());
+        field(12, [about, id(2, cue)].concat())
+    };
+    [
+        field(3, name),
+        id(10, "ARR"),
+        field(11, [id(1, "ARR"), id(3, "G2"), id(3, "G1")].concat()),
+        group("G1", groups[0], "C1"),
+        group("G2", groups[1], "C2"),
+        cue("C2", "sing"),
+        cue("C1", "first"),
+        // Empty, as ordinary presentations can have it.
+        field(15, ""),
+    ]
+    .concat()
+}
+
+fn save(path: &Path, bytes: &[u8]) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, bytes).unwrap();
+}
+
+#[test]
+fn the_files_of_versions_before_22_are_read_whole() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("ProPresenter");
+    let songs = home.join("Libraries/Songs");
+    save(
+        &songs.join("Grâce.pro"),
+        &pro("Grâce", ["Verse 1", "Chorus"]),
+    );
+    save(&songs.join("News.pro"), &pro("News", ["", "Slides"]));
+    save(&songs.join("Empty.pro"), b"");
+    save(&home.join("Media/Assets/sky.png"), b"x");
+    save(&home.join("Themes/Black/Assets/back.jpg"), b"x");
+
+    // Another computer's folder, and only its full address.
+    let moved = "file:///Users/gone/ProPresenter/Libraries/Songs/Gr%C3%A2ce.pro";
+    let local = |root: u8, path: &str| field(4, [whole(1, root), field(2, path)].concat());
+    let song = |url: Vec<u8>| field(4, field(1, url));
+    let items = [
+        field(1, song(field(1, moved))),
+        // Linked to a Planning Center item, saved on Windows.
+        field(
+            1,
+            field(6, field(2, song(local(10, "Libraries\\Songs\\Grâce.pro")))),
+        ),
+        field(1, song(local(10, "Libraries/Songs/Gone.pro"))),
+    ]
+    .concat();
+    let lists = |kind: u8, items: Vec<u8>| {
+        let list = field(1, [field(2, "Sunday"), field(13, items)].concat());
+        let root = [field(2, "PLAYLIST"), field(12, list)].concat();
+        [whole(2, kind), field(3, root)].concat()
+    };
+    save(&home.join("Playlists/Library"), &lists(1, items));
+    let media = field(5, field(2, local(10, "Media/Assets/sky.png")));
+    let cue = field(5, field(10, [field(20, media)].concat()));
+    save(&home.join("Playlists/Media"), &lists(2, field(1, cue)));
+
+    let picture = field(2, local(12, "Assets/back.jpg"));
+    let fill = field(9, [field(3, picture), whole(4, 1)].concat());
+    let shape = field(8, field(3, whole(1, 1)));
+    let bounds = |w: f64, h: f64| field(3, field(2, [real(1, w), real(2, h)].concat()));
+    let back = field(
+        1,
+        [bounds(1920.0, 1080.0), fill, shape, real(5, 1.0)].concat(),
+    );
+    let words = field(1, [field(2, "Lyrics"), bounds(1800.0, 500.0)].concat());
+    let slide = [
+        field(1, [words, whole(4, 3)].concat()),
+        field(1, [back, whole(4, 1)].concat()),
+        field(6, [real(1, 1920.0), real(2, 1080.0)].concat()),
+        id(7, "AB"),
+    ]
+    .concat();
+    let theme = field(3, [field(1, slide), field(2, "Lyrics")].concat());
+    save(&home.join("Themes/Black/Theme"), &theme);
+
+    let timer = |name: &str, length: Vec<u8>| {
+        field(3, [id(1, name), field(2, name), field(10, length)].concat())
+    };
+    let to_time = [real(1, 18000.0), whole(2, 1)].concat();
+    let timers = [
+        timer("Break", [field(1, real(1, 300.0)), whole(4, 1)].concat()),
+        timer("Start", field(2, to_time)),
+    ]
+    .concat();
+    save(&home.join("Configuration/Timers"), &timers);
+    let message = |text: &str| field(2, [id(1, "M"), field(10, text)].concat());
+    let messages = [message("${AB-1}"), message("Starts in ${AB-1}")].concat();
+    save(&home.join("Configuration/Messages"), &messages);
+
+    for picked in [dir.path(), &home, &home.join("Libraries"), &songs] {
+        assert_eq!(workspace_in(picked).as_ref(), Some(&home), "{picked:?}");
+    }
+    let library = read(&home).unwrap();
+    assert_eq!((library.unreadable, library.other_presentations), (1, 1));
+    let [song] = &library.songs[..] else {
+        panic!("{:?}", library.songs)
+    };
+    assert_eq!(song.song.title, "Grâce");
+    assert_eq!(song.song.text, "[Chorus]\nsing\n\n[Verse 1]\nfirst");
+    assert_eq!(library.playlists.len(), 1);
+    assert_eq!(library.playlists[0].name, "Sunday");
+    assert_eq!(library.playlists[0].songs, [&*song.path, &*song.path]);
+    assert_eq!(library.media.len(), 1);
+    assert!(library.media[0].files[0].ends_with("Media/Assets/sky.png"));
+    assert!(library.lyrics_look.is_some());
+    let theme = &library.themes[0];
+    assert_eq!(
+        (theme.name.as_str(), theme.id.as_str()),
+        ("Black: Lyrics", "pp-ab")
+    );
+    assert_eq!(theme.theme.background.kind, OverlayBackgroundType::Image);
+    let timers: Vec<_> = library.timers.iter().map(|t| &t.length).collect();
+    assert_eq!(
+        timers,
+        [
+            &TimerLength::Seconds(300.0),
+            &TimerLength::Until("17:00".into())
+        ]
+    );
+    assert!(library.timers[0].overrun);
+    let messages: Vec<_> = library.messages.iter().map(|m| m.text.as_str()).collect();
+    assert_eq!(messages, ["Starts in"]);
+}
+
+#[test]
+fn an_upgraded_workspace_wins_over_its_old_files() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("old/Libraries")).unwrap();
+    assert_eq!(workspace_in(dir.path()), Some(dir.path().join("old")));
+    save(&dir.path().join("new").join(DATABASE), b"");
+    assert_eq!(workspace_in(dir.path()), Some(dir.path().join("new")));
+    assert_eq!(workspace_in(&dir.path().join("none")), None);
+}
+
+/// Prints what this computer's own library holds, or the one in the folder
+/// `PROPRESENTER_LIBRARY` names.
 #[test]
 #[ignore = "needs ProPresenter on this computer"]
 fn this_computers_library() {
-    let library = read(&find_workspace().unwrap()).unwrap();
+    let folder = std::env::var_os("PROPRESENTER_LIBRARY").map(PathBuf::from);
+    let workspace = folder.map_or_else(find_workspace, |f| workspace_in(&f));
+    let library = read(&workspace.unwrap()).unwrap();
     for s in &library.songs {
         println!(
             "song {} {:?}\n{}\n",

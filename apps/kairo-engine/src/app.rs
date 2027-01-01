@@ -1188,15 +1188,26 @@ impl Engine {
                     {
                         continue;
                     }
-                    // A new name is a new sender.
-                    self.close_window(index);
+                    // A new name is a new sender. A feed that could not start
+                    // stays on the operator's monitor while it is tried again.
+                    if !self.surfaces[index].preview_open {
+                        self.close_window(index);
+                    }
                     match self.open_ndi(index, name) {
                         Ok(()) => SurfaceStatus::Ready,
-                        Err(reason) => SurfaceStatus::Unavailable { reason },
+                        Err(reason) => {
+                            self.compose_without_sink(index);
+                            SurfaceStatus::Unavailable { reason }
+                        }
                     }
                 }
                 SinkSpec::Syphon { name } => match self.place_syphon(index, name) {
-                    Some(status) => status,
+                    Some(status) => {
+                        if matches!(status, SurfaceStatus::Unavailable { .. }) {
+                            self.compose_without_sink(index);
+                        }
+                        status
+                    }
                     None => continue,
                 },
                 SinkSpec::Device { .. } => match self.place_card(index) {
@@ -1337,6 +1348,7 @@ impl Engine {
         let output = self.surfaces[index].state.spec.output.clone();
         let feed = self.ndi.open(&output, name)?;
         let sink = feed.output.clone();
+        let stand_in = std::mem::take(&mut self.surfaces[index].preview_open);
         let compositor = match self.compositor() {
             Ok(c) => c,
             Err(error) => {
@@ -1344,6 +1356,9 @@ impl Engine {
                 return Err(error);
             }
         };
+        if stand_in {
+            compositor.close(&output);
+        }
         compositor.open(&output, NDI_HEIGHT, Sink::Offscreen);
         compositor.capture(&output, Some(Arc::new(move |frame| sink.frame(frame))));
         tracing::info!(output, name, "NDI output open");
@@ -1463,7 +1478,7 @@ impl Engine {
         Some(SurfaceStatus::Ready)
     }
 
-    /// Keeps composing an output whose sink is missing (no card), offscreen
+    /// Keeps composing an output whose sink is missing (no card, no NDI), offscreen
     /// like the Screens sample, so the operator's monitor still shows what
     /// the output would. The status stays Unavailable.
     fn compose_without_sink(&mut self, index: usize) {

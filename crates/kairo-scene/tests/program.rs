@@ -7,6 +7,7 @@ use kairo_scene::program::{
     Live, LiveKind, LiveState, Now, Pattern, Piece, TimerRun, plan_info, plan_layer, plan_pattern,
     plan_stage,
 };
+use kairo_scene::vector::Tile;
 use kairo_scene::with_typesetter;
 use serde_json::json;
 
@@ -388,4 +389,58 @@ fn test_patterns_draw_their_parts_and_the_name() {
         let moving = plan.pieces.iter().any(|p| matches!(p, Piece::Moving { alternate: true, distance, period_ms: 3000, .. } if *distance == 1800.0));
         assert_eq!(moving, pattern == Pattern::Motion);
     }
+}
+
+/// The Engage card's own box: the first box drawn.
+fn engage_card(content: serde_json::Value, style: serde_json::Value) -> (Tile, usize) {
+    let mut look = json!({"position": "center", "align": "left", "fontFamily": "sans", "fontSizePx": 64,
+        "color": "#ffffff", "background": "#18212d", "backgroundOpacity": 95, "borderRadiusPx": 24,
+        "widthPct": 85, "showAuthor": true, "joinHeadline": "Ask", "qrSizePx": 280, "showJoinUrl": true});
+    for (key, value) in style.as_object().unwrap() {
+        look[key] = value.clone();
+    }
+    let mut value = content;
+    value["style"] = look;
+    let plan = with_typesetter(|ts| plan_layer(ts, &layer(value), FRAME));
+    let card = plan
+        .pieces
+        .iter()
+        .find_map(|p| match p {
+            Piece::Pixels(t) => Some(t.clone()),
+            _ => None,
+        })
+        .unwrap();
+    (card, plan.pieces.len())
+}
+
+#[test]
+fn engage_cards_take_a_shape_and_a_side() {
+    let join = || {
+        json!({"kind": "question", "question": {"kind": "join", "code": "ABC123",
+        "url": "usekairo.com/q/ABC123", "qrDataUrl": ""}})
+    };
+    let (wide, _) = engage_card(join(), json!({}));
+    assert!(wide.width > wide.height);
+    let (tall, _) = engage_card(join(), json!({"layout": "portrait", "side": "left"}));
+    assert!(tall.height > tall.width);
+    assert!((tall.x - 72).abs() < 2, "{}", tall.x);
+    let (right, _) = engage_card(join(), json!({"layout": "portrait", "side": "right"}));
+    let edge = right.x + right.width as i32;
+    assert!((edge - 1848).abs() < 2, "{edge}");
+}
+
+#[test]
+fn a_long_question_shrinks_to_fit_and_a_poll_can_keep_its_results() {
+    let long = "Why do we gather every week? ".repeat(40);
+    let asked = json!({"kind": "question", "question": {"text": long, "author": null}});
+    let (card, _) = engage_card(asked, json!({"layout": "portrait"}));
+    assert!(card.y >= 71 && card.y + card.height as i32 <= 1009);
+    let poll = || {
+        json!({"kind": "poll", "poll": {"id": "p", "title": "Lunch?",
+        "options": [{"id": "a", "text": "Yes"}, {"id": "b", "text": "No"}],
+        "multiple": false, "state": "open", "showResults": true, "totals": {"a": 3, "b": 1}, "voters": 4, "voted": []}})
+    };
+    let (_, open) = engage_card(poll(), json!({}));
+    let (_, kept) = engage_card(poll(), json!({"hidePollResults": true}));
+    assert!(kept < open, "no bars and no counts");
 }

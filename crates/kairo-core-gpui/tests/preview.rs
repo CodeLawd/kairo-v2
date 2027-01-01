@@ -2,8 +2,8 @@
 
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{
-    AnyWindowHandle, AppContext, Bounds, Entity, TestAppContext, WindowBounds, WindowOptions, px,
-    size,
+    AnyWindowHandle, AppContext, Bounds, Context, Entity, IntoElement, ParentElement, Render,
+    Styled, TestAppContext, Window, WindowBounds, WindowOptions, div, px, size,
 };
 use kairo_core::preview::PreviewHub;
 use kairo_core_gpui::preview::LivePreview;
@@ -23,9 +23,26 @@ fn last_preview(fake: &FakeEngine) -> Option<Option<PreviewTarget>> {
     })
 }
 
-fn open(cx: &mut TestAppContext, hub: PreviewHub) -> (AnyWindowHandle, Entity<LivePreview>) {
+/// A page that can leave the monitor out, as another page does.
+struct Page {
+    preview: Entity<LivePreview>,
+    shown: bool,
+}
+
+impl Render for Page {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .children(self.shown.then(|| self.preview.clone()))
+    }
+}
+
+fn open(
+    cx: &mut TestAppContext,
+    hub: PreviewHub,
+) -> (AnyWindowHandle, Entity<Page>, Entity<LivePreview>) {
     cx.update(gpui_kit::init);
-    let (handle, view) = cx.update(|cx| {
+    let (handle, page) = cx.update(|cx| {
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds::new(
                 Default::default(),
@@ -33,10 +50,17 @@ fn open(cx: &mut TestAppContext, hub: PreviewHub) -> (AnyWindowHandle, Entity<Li
             ))),
             ..Default::default()
         };
-        gpui_kit::open_window(options, cx, |_, cx| cx.new(|cx| LivePreview::new(hub, cx)))
-            .expect("window")
+        gpui_kit::open_window(options, cx, |_, cx| {
+            let preview = cx.new(|cx| LivePreview::new(hub, cx));
+            cx.new(|_| Page {
+                preview,
+                shown: true,
+            })
+        })
+        .expect("window")
     });
-    (handle, view)
+    let view = cx.update(|cx| page.read(cx).preview.clone());
+    (handle, page, view)
 }
 
 fn frame(cx: &mut TestAppContext, handle: AnyWindowHandle) {
@@ -48,7 +72,7 @@ fn frame(cx: &mut TestAppContext, handle: AnyWindowHandle) {
 fn the_preview_shows_new_frames_evicts_old_ones_and_lets_go_when_hidden(cx: &mut TestAppContext) {
     let fake = Arc::new(FakeEngine::new());
     let hub = PreviewHub::new(fake.clone()).unwrap();
-    let (handle, view) = open(cx, hub.clone());
+    let (handle, page, view) = open(cx, hub.clone());
     frame(cx, handle);
     assert!(last_preview(&fake).is_none(), "no output, no preview");
 
@@ -76,6 +100,14 @@ fn the_preview_shows_new_frames_evicts_old_ones_and_lets_go_when_hidden(cx: &mut
 
     // Not painted for over a second (another page is showing): it lets go,
     // the engine is told to stop and the held images are evicted.
+    let show = |cx: &mut TestAppContext, shown: bool| {
+        page.update(cx, |p, cx| {
+            p.shown = shown;
+            cx.notify();
+        });
+        frame(cx, handle);
+    };
+    show(cx, false);
     std::thread::sleep(Duration::from_millis(1100));
     cx.executor().advance_clock(Duration::from_millis(50));
     cx.run_until_parked();
@@ -87,14 +119,18 @@ fn the_preview_shows_new_frames_evicts_old_ones_and_lets_go_when_hidden(cx: &mut
     drop(engine);
 
     // Shown again: it takes the preview up again.
-    cx.update_window(handle, |_, window, cx| {
-        view.update(cx, |_, cx| cx.notify());
-        window.refresh();
-    })
-    .unwrap();
-    frame(cx, handle);
+    show(cx, true);
     assert!(matches!(last_preview(&fake), Some(Some(_))));
     assert_eq!(hub.active(), ["main"]);
+
+    // A stall with the page still there: it lets go and comes straight back,
+    // with nothing else changing.
+    std::thread::sleep(Duration::from_millis(1100));
+    cx.executor().advance_clock(Duration::from_millis(50));
+    cx.run_until_parked();
+    frame(cx, handle);
+    let stats = cx.update(|cx| view.read(cx).stats());
+    assert_eq!((stats.subscribes, stats.unsubscribes), (3, 2));
 }
 
 #[gpui_kit::test]

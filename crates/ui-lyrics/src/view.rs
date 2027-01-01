@@ -688,7 +688,7 @@ impl LyricsWorkspace {
                         (model.clone(), model.clone(), model.clone(), model.clone());
                     let (sid, rid, did, mid) = (id.clone(), id.clone(), id.clone(), id.clone());
                     let hover_id = id.clone();
-                    let count = list.song_ids.len();
+                    let count = m.setlist_count(list);
                     h_flex()
                         .id(SharedString::from(ids::playlist(&id)))
                         .test_support()
@@ -1206,7 +1206,16 @@ impl LyricsWorkspace {
     fn render_band(&self, cx: &mut Context<Self>) -> AnyElement {
         let k = *cx.kairo();
         let m = self.model.read(cx);
-        let count = rows::count_label(m.shown().len(), "song");
+        let (shown, held) = (m.shown().len(), m.unsearched_count());
+        let count = if shown == held {
+            rows::count_label(held, "song")
+        } else {
+            format!(
+                "{} of {}",
+                kairo_ui_kit::components::grouped(shown),
+                rows::count_label(held, "song")
+            )
+        };
         let sort = m.sort();
         let viewing = m.viewing_setlist_id().map(str::to_owned);
         let adding_hymnal = m.adding_hymnal();

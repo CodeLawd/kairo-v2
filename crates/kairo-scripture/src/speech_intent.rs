@@ -70,6 +70,7 @@ rule!(
     BOUNDARY,
     r"(?:^|[,\s])({NOT}|not\s+yet|hold\s+(?:it|that|on)|wait|give\s+(?:me|us)|show\s+(?:me|us)|put\s+up|put\s+(?:it|that)\s+up|let['’]?s|let\s+us|turn\s+to|go\s+to|take\s+(?:me|us)\s+to|today|this\s+morning)\b"
 );
+rule!(STATEMENT_SUBJECT, r"\b(?:i|we|they|you|he|she|it)\s+$");
 rule!(
     AFTER_NOT,
     r"(?:{NOT}|never)(?:\s+(?:you|yet|even|please|just|to|want|need|have|let['’]?s))*[,\s]*$"
@@ -237,6 +238,13 @@ pub(crate) fn split(text: &str, interim: bool) -> Vec<Clause<'_>> {
     }
     for start in BOUNDARY.captures_iter(text).filter_map(|c| c.get(1)) {
         let prefix = &text[..start.start()];
+        // "They don't." ends a statement. Splitting before "don't"
+        // would turn it into a standalone hold for the next utterance.
+        if STATEMENT_SUBJECT.is_match(prefix)
+            && HOLD_OPENING.is_match(text[start.start()..].trim_end_matches(['.', '!', '?']))
+        {
+            continue;
+        }
         if !AFTER_NOT.is_match(prefix) && !AFTER_WILL.is_match(prefix) {
             cuts.push(start.start());
         }

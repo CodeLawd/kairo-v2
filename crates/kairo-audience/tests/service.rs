@@ -222,6 +222,30 @@ fn stopping_an_unrelated_source_keeps_the_join_card() {
     });
 }
 
+/// The program reports back on every change, the card's own included: that
+/// must not make the service forget what it just put up.
+#[test]
+fn a_card_stays_live_until_the_program_drops_it() {
+    rt().block_on(async {
+        let (service, _) = service();
+        service
+            .start(Fake::new(
+                "kairo",
+                AudienceUpdate {
+                    session: Some(Some(session())),
+                    ..Default::default()
+                },
+            ))
+            .await
+            .unwrap();
+        service.show_join_code().unwrap();
+        service.sync_program(true, false);
+        assert_eq!(service.state().live_id.as_deref(), Some("join"));
+        service.sync_program(false, false);
+        assert_eq!(service.state().live_id, None);
+    });
+}
+
 #[test]
 fn shutdown_disposes_without_awaiting_a_remote_end() {
     rt().block_on(async {
@@ -351,9 +375,9 @@ fn validation_errors_and_failed_starts() {
             "unsubscribed after a failed start"
         );
 
-        // sync_cleared only reports a change when something was live.
+        // sync_program only reports a change when something was live.
         let before = counts.load(Ordering::SeqCst);
-        service.sync_cleared();
+        service.sync_program(false, false);
         assert_eq!(counts.load(Ordering::SeqCst), before);
         assert!(screen.live.lock().unwrap().is_none());
     });

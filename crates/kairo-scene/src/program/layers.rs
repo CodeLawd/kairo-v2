@@ -12,7 +12,7 @@ use kairo_domain::js;
 use kairo_domain::program::{
     ProgramLayer, ProgramLogo, ProgramMessageStyle, ProgramProp, ProgramQuestion,
     ProgramQuestionFont, ProgramQuestionStyle, PropAlign, PropImageFit, PropObject, PropShape,
-    PropTimerView, QuestionAlign, QuestionPosition, TopOrBottom,
+    PropTimerView, QuestionAlign, QuestionLayout, QuestionPosition, QuestionSide, TopOrBottom,
 };
 
 const BLACK: Rgba = Rgba::new(0, 0, 0, 255);
@@ -309,9 +309,46 @@ fn font_of(font: ProgramQuestionFont) -> &'static str {
     }
 }
 
-/// `Math.round(1760 * (widthPct / 100))`.
+/// `Math.round(1760 * (widthPct / 100))`; a portrait card takes 40 % of it.
 fn card_max_width(style: &ProgramQuestionStyle) -> f32 {
-    js::math_round(1760.0 * (style.width_pct / 100.0)) as f32
+    let widest = match style.layout {
+        QuestionLayout::Landscape => 1760.0,
+        QuestionLayout::Portrait => 704.0,
+    };
+    js::math_round(widest * (style.width_pct / 100.0)) as f32
+}
+
+/// A portrait card stays taller than wide, however little it says.
+fn card_min_height(style: &ProgramQuestionStyle, card_w: f32) -> f32 {
+    match style.layout {
+        QuestionLayout::Landscape => 0.0,
+        QuestionLayout::Portrait => card_w * 1.25,
+    }
+}
+
+/// Where a card of this size sits in `area`.
+fn card_rect(style: &ProgramQuestionStyle, area: Rect, width: f32, height: f32) -> Rect {
+    let (dx, dy) = (area.width - width, area.height - height);
+    let x = match style.side {
+        QuestionSide::Left => area.x,
+        QuestionSide::Center => area.x + dx / 2.0,
+        QuestionSide::Right => area.x + dx,
+    };
+    let y = match style.position {
+        QuestionPosition::Top => area.y,
+        QuestionPosition::Center => area.y + dy / 2.0,
+        QuestionPosition::Bottom => area.y + dy,
+    };
+    rect(x, y, width, height)
+}
+
+/// The style with smaller text, for a card too tall for the frame. `None`
+/// once the text is as small as the settings allow.
+fn smaller_text(style: &ProgramQuestionStyle) -> Option<ProgramQuestionStyle> {
+    (style.font_size_px > 24.0).then(|| ProgramQuestionStyle {
+        font_size_px: (style.font_size_px * 0.9).floor().max(24.0),
+        ..style.clone()
+    })
 }
 
 /// Text drawn now, kept for a card's clip.
@@ -324,8 +361,8 @@ fn texts(plan: &mut LayerPlan, tiles: Vec<Option<Tile>>, clip: Option<Rect>) {
     }
 }
 
-/// `renderPollHTML`: a card in the middle of the frame inset by 8 %, the
-/// title, one row and bar per option, and the voter count.
+/// `renderPollHTML`: a card in the frame inset by 8 %, the title, one row and
+/// bar per option, and the voter count.
 fn poll_plan(
     ts: &mut Typesetter,
     plan: &mut LayerPlan,
@@ -367,11 +404,15 @@ fn poll_plan(
         } else {
             0.0
         };
-        let right = format!(
-            "{}% · {}",
-            js::number_to_string(percent),
-            js::number_to_string(count)
-        );
+        let right = if style.hide_poll_results {
+            String::new()
+        } else {
+            format!(
+                "{}% · {}",
+                js::number_to_string(percent),
+                js::number_to_string(count)
+            )
+        };
         // `display: flex; justify-content: space-between; gap: 24px`: both
         // spans start at their one-line width and shrink together.
         let (left_w, right_w) = flex_pair(ts, &body_look, &option.text, &right, inner - 24.0);
@@ -379,9 +420,11 @@ fn poll_plan(
         let (_, right_h) = measure(ts, &body_look, &right, Space::Normal, right_w);
         y += 24.0;
         let row_y = y;
-        y += left_h.max(right_h) + 10.0;
-        let bar_y = y;
-        y += 16.0;
+        y += left_h.max(right_h);
+        let bar_y = y + 10.0;
+        if !style.hide_poll_results {
+            y += 26.0;
+        }
         rows.push(Row {
             left: option.text.clone(),
             right,
@@ -399,13 +442,17 @@ fn poll_plan(
     y += 24.0;
     let foot_y = y;
     y += foot_h;
-    let card_h = y + 96.0;
-    let cx = area.x + (area.width - card_w) / 2.0;
-    let cy = area.y + (area.height - card_h) / 2.0;
-    let (ix, iy) = (cx + 48.0, cy + 48.0);
+    if y + 96.0 > area.height
+        && let Some(smaller) = smaller_text(style)
+    {
+        return poll_plan(ts, plan, poll, &smaller, frame);
+    }
+    let card_h = (y + 96.0).max(card_min_height(style, card_w).min(area.height));
+    let card = card_rect(style, area, card_w, card_h);
+    let (ix, iy) = (card.x + 48.0, card.y + (card_h - y) / 2.0);
     if let Some(bg) = color_with_opacity(&style.background, style.background_opacity) {
         plan.push(box_tile(
-            rect(cx, cy, card_w, card_h),
+            card,
             Corners::Px(style.border_radius_px as f32),
             bg,
             frame,
@@ -446,7 +493,7 @@ fn poll_plan(
         ));
     }
     texts(plan, tiles, None);
-    for row in &rows {
+    for row in rows.iter().filter(|_| !style.hide_poll_results) {
         let track = rect(ix, iy + row.bar_y, inner, 16.0);
         plan.push(box_tile(
             track,
@@ -576,6 +623,49 @@ fn question_plan(
             url,
             qr_data_url,
             ..
+        } if style.layout == QuestionLayout::Portrait => {
+            // The code to scan above the words, all on the card's centre line.
+            let mut y = 0.0;
+            if let Some(png) = qr_png(qr_data_url) {
+                let side = (style.qr_size_px as f32).min(inner);
+                qr = Some((png, rect((inner - side) / 2.0, 0.0, side, side)));
+                y = side + 32.0;
+            }
+            let mut line = |text: &str, size: f32, weight: f32, spacing: f32, opacity: f32| {
+                let mut look = TextLook::new(family, size, weight, 1.2, color);
+                look.align = Align::Center;
+                look.letter_spacing = spacing;
+                // A code or an address is one word: it shrinks, never wraps.
+                let (w, _) = measure(ts, &look, text, Space::NoWrap, inner);
+                if w > inner && !text.contains(' ') {
+                    look.size *= inner / w;
+                    look.letter_spacing *= inner / w;
+                }
+                let (_, h) = measure(ts, &look, text, Space::Normal, inner);
+                blocks.push((
+                    look,
+                    text.to_owned(),
+                    Space::Normal,
+                    rect(0.0, y, inner, h),
+                    opacity,
+                ));
+                y += h + 8.0;
+            };
+            let headline = js::trim(&style.join_headline);
+            if !headline.is_empty() {
+                line(headline, 32.0, 400.0, 0.0, 0.85);
+            }
+            line(code, 96.0, 700.0, 12.0, 1.0);
+            if style.show_join_url {
+                line(url, 32.0, 400.0, 0.0, 0.75);
+            }
+            y - 8.0
+        }
+        ProgramQuestion::Join {
+            code,
+            url,
+            qr_data_url,
+            ..
         } => {
             let png = qr_png(qr_data_url);
             let q = style.qr_size_px as f32;
@@ -640,15 +730,22 @@ fn question_plan(
             row_h
         }
     };
-    let card_h = (content_h + 96.0).min(area.height);
-    let cy = match style.position {
-        QuestionPosition::Top => area.y,
-        QuestionPosition::Center => area.y + (area.height - card_h) / 2.0,
-        QuestionPosition::Bottom => area.y + area.height - card_h,
-    };
-    let cx = area.x + (area.width - card_w) / 2.0;
-    let card = rect(cx, cy, card_w, card_h);
-    let (ix, iy) = (cx + 64.0, cy + 48.0);
+    // A landscape card cuts what runs over, as the references have it; a
+    // narrow one would lose words far too early.
+    if content_h + 96.0 > area.height
+        && style.layout == QuestionLayout::Portrait
+        && matches!(question, ProgramQuestion::Question { .. })
+        && let Some(smaller) = smaller_text(style)
+    {
+        return question_plan(ts, plan, question, &smaller, frame);
+    }
+    let card_h = (content_h + 96.0)
+        .max(card_min_height(style, card_w))
+        .min(area.height);
+    let card = card_rect(style, area, card_w, card_h);
+    // A card taller than its words holds them in the middle.
+    let top = ((card_h - content_h) / 2.0).max(48.0);
+    let (ix, iy) = (card.x + 64.0, card.y + top);
     if let Some(bg) = color_with_opacity(&style.background, style.background_opacity) {
         plan.push(box_tile(card, Corners::Px(radius), bg, frame));
     }

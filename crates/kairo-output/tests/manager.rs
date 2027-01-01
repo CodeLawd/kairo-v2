@@ -451,8 +451,13 @@ async fn playlist_destinations_are_excluded_from_pushes_and_clear() {
         .await;
     r.manager
         .video_devices_changed(devices(&[("card", true, "")]));
+    // Only the operator's monitor takes what is presented.
     assert!(r.manager.live_targets(None).is_empty());
-    assert!(r.manager.followers().is_empty());
+    assert_eq!(
+        r.engine.state("kairo-monitor").unwrap().spec.sink,
+        SinkSpec::Preview
+    );
+    assert_eq!(r.manager.followers(), ["kairo-monitor"]);
     assert_eq!(
         r.manager.output_state(&lobby).reason,
         "Choose a playlist to play"
@@ -684,16 +689,58 @@ async fn an_unplugged_screen_keeps_its_slide_offscreen_and_a_replug_shows_it() {
         painted(&r.engine, "main").as_deref(),
         Some("Still on screen")
     );
-    // Turned off: the surface and its slide go; back on starts blank.
-    r.manager
-        .reconcile(Some(vec![OverlayOutput {
-            enabled: false,
-            ..main.clone()
-        }]))
-        .await;
+    // Turned off while another output is on: the surface and its slide go,
+    // and back on starts blank.
+    let feed = output("feed", OverlayOutputKind::Ndi);
+    let off = OverlayOutput {
+        enabled: false,
+        ..main.clone()
+    };
+    r.manager.reconcile(Some(vec![off, feed.clone()])).await;
     assert!(r.engine.state("main").is_none());
-    r.manager.reconcile(Some(vec![main])).await;
+    r.manager.reconcile(Some(vec![main, feed])).await;
     assert_eq!(painted(&r.engine, "main"), None);
+}
+
+#[tokio::test]
+async fn with_every_output_off_the_monitor_still_has_a_picture() {
+    let mut r = rig();
+    r.engine
+        .set_displays(vec![display(2, "Projector", 0, false)]);
+    let main = screen("main", 2, "Projector");
+    let off = |o: &OverlayOutput| OverlayOutput {
+        enabled: false,
+        ..o.clone()
+    };
+    // Its display is there, but an output that is off never goes on it.
+    r.manager.reconcile(Some(vec![off(&main)])).await;
+    assert_eq!(r.engine.state("main").unwrap().spec.sink, SinkSpec::Preview);
+    assert!(!r.manager.takes_push(&off(&main)));
+    assert!(!r.manager.screen_state("main").ready);
+    assert_eq!(r.manager.followers(), ["main"]);
+    show(&r.engine, "main", "Seen by the operator");
+    r.manager.reconcile(Some(vec![off(&main)])).await;
+    assert!(painted(&r.engine, "main").is_some(), "kept by a reconcile");
+    // Turned on, the screen shows what the monitor showed.
+    r.manager.reconcile(Some(vec![main.clone()])).await;
+    assert!(matches!(
+        r.engine.state("main").unwrap().spec.sink,
+        SinkSpec::Display(_)
+    ));
+    assert!(painted(&r.engine, "main").is_some());
+    // A feed turned off becomes the stand-in, and a feed again when on.
+    let feed = output("feed", OverlayOutputKind::Ndi);
+    r.manager.reconcile(Some(vec![off(&feed)])).await;
+    assert!(r.engine.state("main").is_none());
+    assert_eq!(r.engine.state("feed").unwrap().spec.sink, SinkSpec::Preview);
+    r.manager.reconcile(Some(vec![feed])).await;
+    assert!(matches!(
+        r.engine.state("feed").unwrap().spec.sink,
+        SinkSpec::Ndi { .. }
+    ));
+    // No outputs at all: a plain screen stands in.
+    r.manager.reconcile(Some(Vec::new())).await;
+    assert_eq!(r.manager.followers().len(), 1);
 }
 
 #[tokio::test]

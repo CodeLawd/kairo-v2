@@ -305,13 +305,18 @@ fn a_failed_clear_is_shown_and_the_strip_comes_back(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_monitor_says_why_it_is_empty(cx: &mut TestAppContext) {
     setup(cx);
-    // No screens: Preview only, with the way to fix it.
+    // No screens: Preview only, with the way to add one. The monitor still
+    // shows the program.
     let backend = Fake::new(true);
     let opened = open(cx, backend.clone(), Arc::new(Memory::default()));
     assert_eq!(
         label(cx, &opened, "live-monitor-empty").as_deref(),
-        Some("No screens on. Turn one on in Theme → Output")
+        Some("Nothing is live. Send a verse or click a background")
     );
+    backend.edit(|s| s.live.program.camera = Some("FaceTime HD".into()));
+    settle(cx, &opened);
+    assert_eq!(label(cx, &opened, "live-monitor-empty"), None);
+    backend.edit(|s| s.live.program.camera = None);
     click(cx, &opened, "turn-on-screen");
     assert_eq!(
         *opened.events.lock().unwrap(),
@@ -338,6 +343,11 @@ fn the_monitor_says_why_it_is_empty(cx: &mut TestAppContext) {
     assert_eq!(
         label(cx, &opened, "preview-off").as_deref(),
         Some("Preview only — this screen is off.")
+    );
+    assert_eq!(
+        label(cx, &opened, "live-monitor-empty"),
+        None,
+        "a screen that is off still shows what is presented"
     );
 }
 

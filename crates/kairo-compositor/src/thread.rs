@@ -180,6 +180,9 @@ struct Output {
     committed: u64,
     /// A frame is due at this time.
     due: Option<Instant>,
+    /// When a tap held back by its rate wants a frame. Apart from `due`, so a
+    /// 30 fps preview never paces the screen's own animation.
+    tap_due: Option<Instant>,
     last_frame: Option<Instant>,
     /// A fade was running when the loop last looked.
     animated: bool,
@@ -571,6 +574,9 @@ fn run(
                     // A fade that ended while a slow frame was drawing still
                     // owes its frame at rest; nothing else would wake for it.
                     .or_else(|| o.animated.then_some(now))
+                    .into_iter()
+                    .chain(o.tap_due)
+                    .min()
             })
             .min();
         let first = match wake {
@@ -619,8 +625,10 @@ fn run(
                 );
             }
             output.animated = animating;
-            if output.due.is_some_and(|at| at <= now) {
+            let waiting = [output.due, output.tap_due];
+            if waiting.into_iter().flatten().any(|at| at <= now) {
                 output.due = None;
+                output.tap_due = None;
                 draw(&mut renderer, name, output, now, &events);
             }
         }
@@ -721,6 +729,7 @@ fn handle(
                     seq,
                     committed: 0,
                     due: Some(now),
+                    tap_due: None,
                     last_frame: None,
                     animated: false,
                     frames: 0,
@@ -840,7 +849,7 @@ fn handle(
         },
         Msg::Read { output, reply } => {
             let frame = outputs.get_mut(&output).map(|o| {
-                if o.due.is_some() {
+                if o.due.is_some() || o.tap_due.is_some() {
                     // Draw what is pending first, so the reader sees it.
                     let mut encoder = renderer
                         .device()
@@ -952,13 +961,12 @@ fn convert_taps(renderer: &Renderer, name: &str, output: &mut Output, now: Insta
             due = Some(due.map_or(at, |d| d.min(at)));
             continue;
         }
-        capture.last = Some(now);
         let sink = capture.sink.clone();
         let name = name.to_owned();
         let tap = *tap;
         // Completed by the device wait after the frame; a busy converter
         // drops the frame.
-        capture.converter.convert(
+        let taken = capture.converter.convert(
             renderer.device(),
             renderer.queue(),
             output.target.texture(),
@@ -967,10 +975,16 @@ fn convert_taps(renderer: &Renderer, name: &str, output: &mut Output, now: Insta
                 Err(error) => tracing::warn!(output = name, ?tap, %error, "frame read-back failed"),
             }),
         );
+        if taken {
+            capture.last = Some(now);
+        } else if let Some(interval) = capture.interval {
+            // This may have been the last change: a preview tries again
+            // rather than hold the picture before it.
+            let at = now + interval;
+            due = Some(due.map_or(at, |d| d.min(at)));
+        }
     }
-    if let Some(at) = due {
-        output.due = Some(output.due.map_or(at, |d| d.min(at)));
-    }
+    output.tap_due = due;
 }
 
 fn draw(

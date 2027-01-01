@@ -1,6 +1,7 @@
 //! Operator-only suggestions for a damaged book name in a numbered citation.
 use crate::{
     citation::{ExplicitCitation, canonical_book},
+    service::QuoteCandidate,
     verse_bounds::{VERSE_COUNTS, is_valid_scripture_reference},
 };
 use regex::Regex;
@@ -214,4 +215,147 @@ pub(super) fn recover(spoken: &str, recent: &str) -> Option<Recovery> {
         verse_end,
         source_text: spoken.to_owned(),
     }))
+}
+
+pub type ParallelSource<'a> = dyn FnMut(u32, u32) -> Vec<QuoteCandidate> + 'a;
+
+#[derive(Clone)]
+pub(crate) struct BookCheck {
+    started: u64,
+    heard: Vec<String>,
+    candidates: Vec<QuoteCandidate>,
+    original: Option<&'static str>,
+}
+
+// Keep the numbers independent of the book recognizer. A wrong but valid
+// book can otherwise prevent the quoted text from being checked at all.
+static ADDRESS: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+    r"(?i)\b(?:chapter\s+)?([1-9][0-9]{0,2})(?:\s*[:,.]\s*|\s+(?:and\s+)?verses?\s+)(?:verses?\s+)?([1-9][0-9]{0,2})\b"
+).unwrap()
+});
+
+fn words(s: &str) -> Vec<String> {
+    s.split(|c: char| !c.is_alphabetic())
+        .filter(|w| !w.is_empty())
+        .map(str::to_lowercase)
+        .collect()
+}
+
+fn corroborates(heard: &[String], verse: &str) -> bool {
+    let text = words(verse);
+    // A shared phrase plus distinctive vocabulary. Repeating a common
+    // expression or a single name is insufficient.
+    let mut distinct = std::collections::HashSet::new();
+    for word in &text {
+        if word.len() >= 4
+            && !matches!(
+                word.as_str(),
+                "that"
+                    | "they"
+                    | "their"
+                    | "them"
+                    | "this"
+                    | "with"
+                    | "have"
+                    | "from"
+                    | "said"
+                    | "unto"
+                    | "shall"
+                    | "were"
+                    | "will"
+                    | "which"
+                    | "when"
+                    | "there"
+                    | "thou"
+                    | "your"
+                    | "then"
+                    | "also"
+                    | "what"
+                    | "into"
+            )
+            && heard.contains(word)
+        {
+            distinct.insert(word);
+        }
+    }
+    // Short shared openings occur in parallel accounts of the same event.
+    (distinct.len() >= 4 || distinct.iter().filter(|w| w.len() >= 5).count() >= 3)
+        && text
+            .windows(4)
+            .any(|phrase| heard.windows(4).any(|w| w == phrase))
+}
+
+pub(crate) fn check_reading(
+    pending: &mut Option<BookCheck>,
+    text: &str,
+    now: u64,
+    asked: &[ExplicitCitation],
+    lookup: &mut ParallelSource<'_>,
+) -> Option<ExplicitCitation> {
+    if pending.is_none() && !text.bytes().any(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let mut reading = text;
+    if let Some(c) = ADDRESS.captures_iter(text).last() {
+        *pending = None;
+        let chapter = c[1].parse::<u32>().ok()?;
+        let verse = c[2].parse::<u32>().ok()?;
+        if chapter > 150 || verse > 176 {
+            return None;
+        }
+        let original = asked
+            .iter()
+            .find(|r| r.chapter == chapter as f64 && r.verse_start == verse as f64)
+            .map(|r| r.book);
+        let mut candidates = lookup(chapter, verse);
+        candidates.retain(|v| v.chapter == chapter as f64 && v.verse == verse as f64);
+        if candidates.is_empty() {
+            return None;
+        }
+        *pending = Some(BookCheck {
+            started: now,
+            heard: Vec::new(),
+            candidates,
+            original,
+        });
+        reading = &text[c.get(0)?.end()..];
+    } else if !asked.is_empty()
+        || pending
+            .as_ref()
+            .is_some_and(|p| now.saturating_sub(p.started) > 30_000)
+    {
+        *pending = None;
+    }
+    let check = pending.as_mut()?;
+    check.heard.extend(words(reading));
+    if check.heard.len() > 100 {
+        *pending = None;
+        return None;
+    }
+    if check.heard.len() < 5 {
+        return None;
+    }
+    let mut result = None;
+    for v in &check.candidates {
+        if !corroborates(&check.heard, &v.text) {
+            continue;
+        }
+        let book = canonical_book(&v.book.to_ascii_lowercase())?;
+        if Some(book) == check.original
+            || result
+                .as_ref()
+                .is_some_and(|r: &ExplicitCitation| r.book != book)
+        {
+            *pending = None;
+            return None;
+        }
+        if is_valid_scripture_reference(book, v.chapter, v.verse, None) {
+            result = Some(ExplicitCitation::placed(book, v.chapter, v.verse, None));
+        }
+    }
+    if result.is_some() {
+        *pending = None;
+    }
+    result
 }

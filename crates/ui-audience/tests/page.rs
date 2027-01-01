@@ -592,6 +592,16 @@ fn the_join_card_shows_the_code_copies_downloads_and_ends(cx: &mut TestAppContex
         core.calls().contains(&AudienceCall::Clear),
         "Hide code clears"
     );
+    // The bar says what is up and takes it down in one click.
+    assert!(!exists(cx, &o, ids::ON_SCREEN));
+    click(cx, &o, ids::SHOW_CODE);
+    assert_eq!(
+        read(cx, &o, |p| p.on_screen()).as_deref(),
+        Some("Join code")
+    );
+    click(cx, &o, ids::HIDE_ALL);
+    assert_eq!(read(cx, &o, |p| p.state().live_id.clone()), None);
+    assert!(!exists(cx, &o, ids::ON_SCREEN));
     click(cx, &o, ids::COPY_JOIN);
     assert_eq!(
         read(cx, &o, |p| p.copied().map(str::to_owned)).as_deref(),

@@ -32,7 +32,7 @@ use kairo_domain::overlay::{
     OverlayTheme,
 };
 use kairo_domain::overlay_content::format_overlay_verse_text;
-use kairo_domain::overlay_outputs::output_theme_for;
+use kairo_domain::overlay_outputs::{drawn_outputs, monitor_output, output_theme_for};
 use kairo_domain::program::ProgramSlideInfo;
 use kairo_domain::scripture::live_progress::{
     PassageEnding, PassageFollowState, passage_ending, read_on_progress, tokenize,
@@ -2778,12 +2778,16 @@ impl Orchestrator {
         content: &PushContent,
         kind: OverlayContentKind,
     ) -> Vec<OverlayDispatchResult> {
-        let outputs = self.inner.services.settings.overlay().outputs;
-        dispatch_to_outputs(&outputs, kind, |output| {
+        let stored = self.inner.services.settings.overlay().outputs;
+        let only_monitor = monitor_output(&stored).is_some();
+        let outputs = drawn_outputs(stored);
+        let results = dispatch_to_outputs(&outputs, kind, |output| {
             let content = content.clone();
             Box::pin(async move { Ok(self.push_rendered(output, kind, content).await) })
         })
-        .await
+        .await;
+        // The operator's monitor is not a screen: nothing took the push.
+        if only_monitor { Vec::new() } else { results }
     }
 
     /// The dock's live background under `theme`, per `themeForPush`.
@@ -2873,15 +2877,13 @@ impl Orchestrator {
         )
     }
 
-    /// Redraws the text already on `output_ids` with their saved themes, so a
-    /// new theme shows at once instead of with the next slide.
-    pub async fn retheme(&self, output_ids: &[String]) {
+    /// Redraws the text on the outputs whose saved theme is no longer the one
+    /// it was drawn with, so a new look shows at once instead of with the next
+    /// slide.
+    pub async fn retheme(&self) {
         let _present = self.inner.present.lock().await;
         let engine = &self.inner.services.engine;
         for output in engine.live_targets(None) {
-            if !output_ids.contains(&output.id) {
-                continue;
-            }
             let kind = self
                 .inner
                 .shown_kinds
@@ -2893,7 +2895,7 @@ impl Orchestrator {
                 continue;
             };
             // The engine's routing may not have the new theme yet.
-            let outputs = self.inner.services.settings.overlay().outputs;
+            let outputs = drawn_outputs(self.inner.services.settings.overlay().outputs);
             let Some(output) = outputs.iter().find(|o| o.id == output.id) else {
                 continue;
             };
