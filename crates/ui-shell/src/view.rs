@@ -1,6 +1,6 @@
 //! Rendering for [`Shell`].
 
-use crate::chrome::{Tone, ToolbarButton, hued};
+use crate::chrome::{Tone, ToolbarButton};
 use crate::crash::panic_message;
 use crate::keymap::{
     self, About, ActualSize, BringAllToFront, CheckForUpdates, CloseWindow, Hide, HideOthers,
@@ -28,7 +28,7 @@ use kairo_ui_kit::components::ModalLayout;
 use kairo_ui_kit::components::PopoverTriggerExt;
 use kairo_ui_kit::components::RailItem;
 use kairo_ui_kit::components::modal::OverlaySurface;
-use kairo_ui_kit::tokens::{Hue, TextStep, metrics, radius, text};
+use kairo_ui_kit::tokens::{Hue, Step, TextStep, metrics, radius, text};
 use kairo_ui_kit::{KairoIcon, KairoThemeExt};
 use std::time::Instant;
 
@@ -273,7 +273,7 @@ impl Shell {
                             "search-lyrics",
                             "Search",
                             "Search lyrics, slides, libraries and playlists",
-                            hued(KairoIcon::Search, Hue::Violet, cx),
+                            Icon::new(KairoIcon::Search).size(px(18.)),
                         )
                         .on_click(
                             cx.listener(|this, _, _, cx| {
@@ -308,8 +308,7 @@ impl Shell {
                                             .unwrap_or_default()
                                     ),
                                     Icon::new(KairoIcon::MediaLibrary.weight(self.media_open))
-                                        .size(px(18.))
-                                        .text_color(k.hue(Hue::Orange)),
+                                        .size(px(18.)),
                                 )
                                 .when(self.media_live.is_some(), |b| b.badge(k.live))
                                 .on_click(
@@ -386,9 +385,7 @@ impl Shell {
                             "clear",
                             if clearing { "Clearing" } else { "Clear" },
                             "Clear text and the dock background",
-                            Icon::new(KairoIcon::Eraser.fill())
-                                .size(px(18.))
-                                .text_color(k.hue(Hue::Pink)),
+                            Icon::new(KairoIcon::Eraser.fill()).size(px(18.)),
                         )
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(ShellRequest::ClearLive))),
                     )
@@ -414,17 +411,18 @@ impl Shell {
     ) -> ToolbarButton {
         let k = *cx.kairo();
         let key = if stage { "⌘2" } else { "⌘1" };
-        let (ring_color, title) = match state {
+        // Red only while the group is on; off and missing are a hollow grey ring.
+        let (name, title) = match state {
             Some(true) => (
-                k.success_text,
+                format!("{label} on"),
                 format!("{label} screens are on — click to turn off ({key})"),
             ),
             Some(false) => (
-                k.live,
+                format!("{label} off"),
                 format!("{label} screens are off — click to turn on ({key})"),
             ),
             None => (
-                k.text(TextStep::T500),
+                label.to_owned(),
                 format!("No {label} screens set up — click to add one"),
             ),
         };
@@ -432,8 +430,14 @@ impl Shell {
             Some(problem) => format!("{title}. {problem}"),
             None => title,
         };
-        let dot = div().size(px(14.)).rounded_full().bg(ring_color);
-        ToolbarButton::new(id, label, title, dot)
+        let dot = div().size(px(14.)).rounded_full().map(|d| {
+            if state == Some(true) {
+                d.bg(k.live)
+            } else {
+                d.border_2().border_color(k.text(TextStep::T500))
+            }
+        });
+        ToolbarButton::new(id, name, title, dot)
             .when(problem.is_some(), |b| b.badge(k.hue(Hue::Amber)))
             .on_click(cx.listener(move |this, _, _, cx| this.toggle_screen_group(stage, cx)))
     }
@@ -458,10 +462,10 @@ impl Shell {
     fn render_update_pill(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let k = *cx.kairo();
         let solid = ButtonCustomVariant::new(cx)
-            .color(k.live)
-            .foreground(k.white)
-            .hover(k.live.opacity(0.85))
-            .active(k.live.opacity(0.85));
+            .color(k.control_accent)
+            .foreground(k.on_accent)
+            .hover(k.control_accent.opacity(0.85))
+            .active(k.control_accent.opacity(0.85));
         match self.state.update.clone() {
             UpdateState::Idle | UpdateState::Checking | UpdateState::Error => None,
             UpdateState::Downloading { percent } => Some(
@@ -477,8 +481,8 @@ impl Shell {
                     .gap_1p5()
                     .px_2p5()
                     .rounded(radius::sm())
-                    .bg(k.live.opacity(0.15))
-                    .text_color(k.live)
+                    .bg(k.control_accent.opacity(0.15))
+                    .text_color(k.accent(Step::S300))
                     .text_size(text::LABEL.size)
                     .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                     .child(Icon::new(KairoIcon::Download).size_3())
@@ -490,7 +494,7 @@ impl Shell {
                     .cursor_pointer()
                     .custom(solid)
                     // Solid fill: the custom variant paints its colour at 20%.
-                    .bg(k.live)
+                    .bg(k.control_accent)
                     .icon(Icon::new(KairoIcon::Download).size_3())
                     .label("Update")
                     .small()
@@ -522,7 +526,7 @@ impl Shell {
                         .cursor_pointer()
                         .custom(solid)
                         // Solid fill: the custom variant paints its colour at 20%.
-                        .bg(k.live)
+                        .bg(k.control_accent)
                         .icon(Icon::new(KairoIcon::Download).size_3())
                         .label(label)
                         .small()
@@ -1313,14 +1317,11 @@ impl Shell {
 
     /// The header's Looks button (which theme each screen shows) and its popover.
     fn render_screen_themes(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let k = *cx.kairo();
         let button = ToolbarButton::new(
             "screen-themes",
             "Looks",
             "Choose which theme each screen shows",
-            Icon::new(KairoIcon::Looks.fill())
-                .size(px(18.))
-                .text_color(k.hue(Hue::Pink)),
+            Icon::new(KairoIcon::Looks.fill()).size(px(18.)),
         );
         let Some((view, _)) = self.screen_themes.clone() else {
             return button.disabled(true).into_any_element();

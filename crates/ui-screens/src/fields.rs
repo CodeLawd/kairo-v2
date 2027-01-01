@@ -41,6 +41,16 @@ pub(crate) fn toggle(
         .on_change(move |v, w, cx| change(*v, w, cx))
         .into_any_element()
 }
+/// One screen's column in the Looks grid: the heading and every switch under it
+/// take the same equal share, so they stay in line at any width.
+fn looks_cell() -> gpui_kit::Div {
+    div()
+        .flex()
+        .flex_1()
+        .min_w(px(64.))
+        .justify_center()
+        .overflow_hidden()
+}
 fn row(label: &str, control: impl IntoElement, cx: &App) -> AnyElement {
     pref_group::row(label, None::<&str>, control, cx)
 }
@@ -901,7 +911,12 @@ impl ScreensWindow {
             }
         }
         let available = snapshot.providers.iter().any(|p| p.status.available);
-        let provider_reason = if snapshot.providers.is_empty() {
+        // The engine lists no providers until something asks for the cards.
+        let unchecked = snapshot.providers.is_empty() && !self.cards_checked;
+        let provider_reason = if unchecked {
+            "Kairo has not looked for video cards yet. Use the refresh button to look now."
+                .to_owned()
+        } else if snapshot.providers.is_empty() {
             "This version of Kairo cannot drive video cards yet".to_owned()
         } else {
             snapshot
@@ -932,11 +947,16 @@ impl ScreensWindow {
                 Choice::new(
                     o.device_port_id.clone(),
                     format!(
-                        "{} — disconnected",
+                        "{} — {}",
                         if o.device_port_label.is_empty() {
                             "Saved output"
                         } else {
                             &o.device_port_label
+                        },
+                        if unchecked {
+                            "not checked yet"
+                        } else {
+                            "disconnected"
                         }
                     ),
                 )
@@ -1063,28 +1083,30 @@ impl ScreensWindow {
         body = body.child(rows_and_notes(rows, notes, cx));
         // Only a problem earns a line; a healthy output says nothing.
         if !ready && !driver_explains {
+            let problem: String = if !available {
+                provider_reason
+            } else {
+                state
+                    .map(|s| s.reason.clone())
+                    .filter(|r| !r.is_empty())
+                    .unwrap_or_else(|| {
+                        if snapshot.ports.is_empty() {
+                            "No video cards detected"
+                        } else {
+                            "Choose an output"
+                        }
+                        .into()
+                    })
+            };
             body = body.child(
                 div()
                     .id("screens-card-problem")
                     .test_support()
                     .role(Role::Status)
+                    .aria_label(problem.clone())
                     .text_size(px(13.))
                     .text_color(k.warning_text)
-                    .child(if !available {
-                        provider_reason
-                    } else {
-                        state
-                            .map(|s| s.reason.clone())
-                            .filter(|r| !r.is_empty())
-                            .unwrap_or_else(|| {
-                                if snapshot.ports.is_empty() {
-                                    "No video cards detected"
-                                } else {
-                                    "Choose an output"
-                                }
-                                .into()
-                            })
-                    }),
+                    .child(problem),
             );
         }
         // `SignalDetails`: one line folded, the counters unfolded.
@@ -1215,17 +1237,34 @@ impl ScreensWindow {
         if snapshot.settings.overlay.outputs.is_empty() {
             grid = grid.child(muted("Add a screen or NDI feed first.", cx));
         } else {
-            let mut head = h_flex().gap_2().child(div().w(px(136.)));
+            let mut head = h_flex()
+                .items_end()
+                .gap_2()
+                .child(div().flex_none().w(px(136.)));
             for o in &snapshot.settings.overlay.outputs {
                 let id = o.id.clone();
                 head = head.child(
-                    Button::new(SharedString::from(format!("looks-column-{}", o.id)))
-                        .cursor_pointer()
-                        .small()
-                        .ghost()
-                        .w(px(108.))
-                        .label(o.name.clone())
-                        .on_click(cx.listener(move |t, _, w, cx| t.select(id.clone(), w, cx))),
+                    looks_cell().child(
+                        Button::new(SharedString::from(format!("looks-column-{}", o.id)))
+                            .cursor_pointer()
+                            .small()
+                            .ghost()
+                            .w_full()
+                            .h_auto()
+                            .px_0()
+                            .py_1()
+                            .accessibility_label(o.name.clone())
+                            .child(
+                                div()
+                                    .w_full()
+                                    .text_center()
+                                    .whitespace_normal()
+                                    .line_clamp(2)
+                                    .child(o.name.clone()),
+                            )
+                            .tooltip(o.name.clone())
+                            .on_click(cx.listener(move |t, _, w, cx| t.select(id.clone(), w, cx))),
+                    ),
                 );
             }
             grid = grid.child(head);
@@ -1234,6 +1273,7 @@ impl ScreensWindow {
                 for key in *keys {
                     let mut line = h_flex().gap_2().items_center().child(
                         div()
+                            .flex_none()
                             .w(px(136.))
                             .text_size(text::XS.size)
                             .child(output_show_label(*key)),
@@ -1264,7 +1304,7 @@ impl ScreensWindow {
                         } else {
                             muted("—", cx)
                         };
-                        line = line.child(div().w(px(108.)).flex().justify_center().child(cell));
+                        line = line.child(looks_cell().child(cell));
                     }
                     grid = grid.child(line.py_1());
                 }

@@ -2,8 +2,8 @@
 use futures_channel::mpsc::{UnboundedSender, unbounded};
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{
-    AnyWindowHandle, AppContext, Bounds, ElementId, Entity, TestAppContext, WindowBounds,
-    WindowOptions, px, size,
+    AnyWindowHandle, AppContext, Bounds, ElementId, Entity, SharedString, TestAppContext,
+    WindowBounds, WindowOptions, px, size,
 };
 use kairo_domain::{overlay::OverlayOutputKind, settings::AppSettings};
 use std::collections::HashMap;
@@ -648,4 +648,47 @@ fn theme_tab_uses_the_complete_engine_theme_and_releases_its_surface(cx: &mut Te
     })
     .unwrap();
     assert_eq!(fake.preview_alive.load(Ordering::SeqCst), 0);
+}
+
+#[gpui_kit::test]
+fn looks_switches_sit_under_their_own_screen(cx: &mut TestAppContext) {
+    let fake = Fake::new();
+    fake.snapshot.lock().unwrap().settings.overlay.outputs = (0..5)
+        .map(|i| {
+            let mut o = kairo_domain::overlay_defaults::make_overlay_output(
+                &format!("s{i}"),
+                OverlayOutputKind::Screen,
+            );
+            o.name = ["Main Screen", "Lower Third", "Pastors Screen", "Hall", "B"][i].into();
+            o
+        })
+        .collect();
+    let o = open(cx, Arc::new(fake), Some("show:setup"));
+    for i in 0..5 {
+        cx.update_window(o.handle, |_, w, _| {
+            let x = |id: String| w.find(SharedString::from(id)).bounds().center().x;
+            let heading = x(format!("looks-column-s{i}"));
+            // The second row has the longest name, which used to push it right.
+            for key in ["poll", "question"] {
+                let off = f32::from(x(format!("looks-s{i}-{key}")) - heading).abs();
+                assert!(off <= 2., "screen {i} {key}: {off} points off");
+            }
+        })
+        .unwrap();
+    }
+}
+
+#[gpui_kit::test]
+fn cards_read_as_unchecked_until_a_refresh(cx: &mut TestAppContext) {
+    let o = open(cx, Arc::new(Fake::new()), Some("add:device"));
+    let problem = |cx: &mut TestAppContext| {
+        cx.update_window(o.handle, |_, w, _| {
+            w.find("screens-card-problem").label().map(str::to_owned)
+        })
+        .unwrap()
+        .unwrap()
+    };
+    assert!(problem(cx).contains("not looked for video cards yet"));
+    click(cx, &o, "screens-refresh");
+    assert!(problem(cx).contains("cannot drive video cards"));
 }

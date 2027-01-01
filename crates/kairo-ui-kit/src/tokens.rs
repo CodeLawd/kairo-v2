@@ -818,13 +818,13 @@ pub enum SectionKind {
 pub fn section_color(kind: SectionKind) -> Hsla {
     match kind {
         SectionKind::Verse => rgb(0x3b, 0x63, 0xd9),
-        SectionKind::Chorus => rgb(0xc8, 0x37, 0x2d),
+        // Not red: red is only what is live.
+        SectionKind::Chorus => rgb(0x15, 0x80, 0x3d),
         SectionKind::PreChorus => rgb(0x0e, 0x74, 0x90),
         SectionKind::Bridge => rgb(0x7c, 0x3a, 0xed),
         SectionKind::Tag => rgb(0xa1, 0x5c, 0x07),
         SectionKind::Intro => rgb(0x37, 0x41, 0x51),
-        SectionKind::Outro => rgb(0x4f, 0x46, 0xe5),
-        SectionKind::Ending => rgb(0xbe, 0x12, 0x3c),
+        SectionKind::Outro | SectionKind::Ending => rgb(0x4f, 0x46, 0xe5),
     }
 }
 
@@ -871,6 +871,29 @@ mod tests {
         ] {
             let ratio = contrast(a, b);
             assert!(ratio >= 1.09, "{name}: {ratio}");
+        }
+    }
+
+    /// Red marks only what is live, so no section strip may sit near it.
+    #[test]
+    fn section_colours_read_and_stay_clear_of_live_red() {
+        for kind in [
+            SectionKind::Verse,
+            SectionKind::Chorus,
+            SectionKind::PreChorus,
+            SectionKind::Bridge,
+            SectionKind::Tag,
+            SectionKind::Intro,
+            SectionKind::Outro,
+            SectionKind::Ending,
+        ] {
+            let fill = section_color(kind);
+            assert!(contrast(section_text(), fill) >= 4.5, "{kind:?} text");
+            for k in [KairoColors::dark(), KairoColors::light()] {
+                let apart = (fill.h - k.live.h).abs();
+                let apart = apart.min(1. - apart) * 360.;
+                assert!(apart >= 25., "{kind:?}: {apart} degrees from live");
+            }
         }
     }
 

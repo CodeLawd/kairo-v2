@@ -41,8 +41,6 @@ pub const TRACE_LIMIT: usize = 100;
 pub mod ids {
     /// The default translation picker.
     pub const TRANSLATION: &str = "settings-translation";
-    /// Verse numbers on slides.
-    pub const VERSE_NUMBERS: &str = "settings-scripture-numbers";
     /// Automation.
     pub const AUTO: &str = "settings-scripture-auto";
     /// Confidence.
@@ -493,38 +491,16 @@ impl SettingsWindow {
         let default_group = widgets::group(
             Some("Default Bible"),
             None,
-            vec![
-                widgets::row(
-                    "Translation",
-                    Some(if self.translations_loading {
-                        "Checking available Bibles…"
-                    } else {
-                        "Used for new searches and auto-detection. Add more in Bible library below."
-                    }),
-                    picker,
-                    cx,
-                ),
-                widgets::row(
-                    "Verse numbers",
-                    Some("Include numbers on slides"),
-                    widgets::toggle(
-                        cx,
-                        ids::VERSE_NUMBERS,
-                        "Verse numbers",
-                        sc.show_verse_numbers,
-                        {
-                            let entity = entity.clone();
-                            move |on, _, cx| {
-                                entity.update(cx, |this, cx| {
-                                    this.settings.scripture.show_verse_numbers = on;
-                                    cx.notify();
-                                })
-                            }
-                        },
-                    ),
-                    cx,
-                ),
-            ],
+            vec![widgets::row(
+                "Translation",
+                Some(if self.translations_loading {
+                    "Checking available Bibles…"
+                } else {
+                    "Used for new searches and auto-detection. Add more in Bible library below."
+                }),
+                picker,
+                cx,
+            )],
             cx,
         );
 

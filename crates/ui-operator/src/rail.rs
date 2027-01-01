@@ -434,8 +434,8 @@ impl LiveRail {
         cx: &App,
     ) -> AnyElement {
         let k = *cx.kairo();
-        // A lit layer lifts a step with an accent icon; hover turns it red,
-        // since clicking takes it down. Empty layers stay dim.
+        // A lit layer is on screen, so it takes the live colour. Empty layers
+        // stay dim.
         let variant = if on {
             if danger {
                 ButtonCustomVariant::new(cx)
@@ -445,8 +445,8 @@ impl LiveRail {
                     .active(k.tints.rose)
             } else {
                 ButtonCustomVariant::new(cx)
-                    .color(k.accent(Step::S500).opacity(0.22))
-                    .foreground(k.accent(Step::S200))
+                    .color(k.tints.live)
+                    .foreground(k.live)
                     .hover(k.tints.red)
                     .active(k.tints.red)
             }
@@ -457,13 +457,7 @@ impl LiveRail {
                 .active(k.neutral(Step::S900))
         };
         // Kit paints a custom variant at 20%; a lit layer needs a solid fill.
-        let fill = on.then(|| {
-            if danger {
-                k.tints.red
-            } else {
-                k.accent(Step::S500).opacity(0.22)
-            }
-        });
+        let fill = on.then_some(if danger { k.tints.red } else { k.tints.live });
         div()
             .relative()
             .flex()
@@ -487,7 +481,7 @@ impl LiveRail {
                     .disabled(!on || self.busy)
                     .on_click(click),
             )
-            // A lit layer also carries an accent bar along its foot.
+            // A lit layer also carries a live bar along its foot.
             .when(on && !danger, |this| {
                 this.child(
                     div()
@@ -496,13 +490,18 @@ impl LiveRail {
                         .right_0()
                         .bottom_0()
                         .h(px(2.))
-                        .bg(k.accent(Step::S400)),
+                        .bg(k.live),
                 )
             })
             .into_any_element()
     }
 
-    fn empty_frame(icon: KairoIcon, title: &str, body: &str, cx: &App) -> AnyElement {
+    fn empty_frame(
+        icon: KairoIcon,
+        title: &str,
+        body: &str,
+        cx: &App,
+    ) -> impl IntoElement + ParentElement + use<> {
         let k = *cx.kairo();
         let label = format!("{title}. {body}");
         // Drawn on the monitor, so the greys are fixed whites: the app's quiet
@@ -536,7 +535,6 @@ impl LiveRail {
                     .text_color(k.white.opacity(0.45))
                     .child(body.to_string()),
             )
-            .into_any_element()
     }
 
     /// Something is being drawn on the program, beyond text and background:
@@ -556,7 +554,7 @@ impl LiveRail {
             || p.clock_on_screens
     }
 
-    fn monitor(&self, width: f32, height: f32, cx: &App) -> AnyElement {
+    fn monitor(&self, width: f32, height: f32, cx: &mut Context<Self>) -> AnyElement {
         let drawn = self.drawn_output();
         // A screen on its own source (a lobby loop) has a picture all along.
         let own_source = drawn
@@ -566,15 +564,25 @@ impl LiveRail {
             (_, None) => Self::empty_frame(
                 KairoIcon::MonitorOff,
                 "No screens on",
-                "Turn one on in Theme → Output",
+                "The audience sees nothing",
                 cx,
-            ),
+            )
+            .child(
+                Button::new("open-screens")
+                    .cursor_pointer()
+                    .small()
+                    .mt_2()
+                    .label("Open Screens")
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(RailEvent::OpenScreens))),
+            )
+            .into_any_element(),
             (None, Some(_)) => Self::empty_frame(
                 KairoIcon::MonitorOff,
                 "Preview unavailable",
                 "The screen engine is not running",
                 cx,
-            ),
+            )
+            .into_any_element(),
             (Some(_), Some(_))
                 if !own_source
                     && !self.live.has_text()
@@ -587,6 +595,7 @@ impl LiveRail {
                     "Send a verse or click a background",
                     cx,
                 )
+                .into_any_element()
             }
             (Some(preview), Some(_)) => preview.clone().into_any_element(),
         };

@@ -37,6 +37,8 @@ pub struct ScreensWindow {
     pub(crate) message: String,
     pub(crate) busy: bool,
     pub(crate) refreshing: bool,
+    /// A card refresh has finished since this window opened.
+    pub(crate) cards_checked: bool,
     /// The card Signal details are unfolded (`<details>` in `SignalDetails`).
     pub(crate) signal_open: bool,
     pub(crate) fields:
@@ -123,6 +125,7 @@ impl ScreensWindow {
             message: String::new(),
             busy: false,
             refreshing: false,
+            cards_checked: false,
             signal_open: false,
             fields: Default::default(),
             _subscriptions: subscriptions,
@@ -569,7 +572,10 @@ impl ScreensWindow {
                     this.busy = false;
                 }
                 match result {
-                    Ok(message) => this.message = message,
+                    Ok(message) => {
+                        this.cards_checked |= refresh;
+                        this.message = message
+                    }
                     Err(error) => {
                         this.message.clear();
                         this.error = Some(error);

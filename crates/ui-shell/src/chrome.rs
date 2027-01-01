@@ -1,15 +1,14 @@
 //! Small pieces of the header and rail.
 
 use gpui_kit::base::TestSupportExt;
-use gpui_kit::component::{Icon, v_flex};
+use gpui_kit::component::v_flex;
 use gpui_kit::{
     AccessibleAction, AnyElement, App, ClickEvent, ElementId, Hsla, InteractiveElement,
     IntoElement, ParentElement, RenderOnce, Role, SharedString, StatefulInteractiveElement, Styled,
     Window, div, linear_color_stop, linear_gradient, prelude::FluentBuilder,
 };
-use kairo_ui_kit::KairoIcon;
 use kairo_ui_kit::KairoThemeExt;
-use kairo_ui_kit::tokens::{Appearance, Hue, TextStep, radius, text};
+use kairo_ui_kit::tokens::{Appearance, TextStep, radius, text};
 use std::rc::Rc;
 
 type Handler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
@@ -265,11 +264,4 @@ impl RenderOnce for ToolbarButton {
                 })
             })
     }
-}
-
-/// A hued header icon (`text-[rgb(var(--hue))]`).
-pub fn hued(icon: KairoIcon, hue: Hue, cx: &App) -> Icon {
-    Icon::new(icon)
-        .size(gpui_kit::px(18.))
-        .text_color(cx.kairo().hue(hue))
 }

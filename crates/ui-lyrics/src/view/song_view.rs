@@ -635,6 +635,19 @@ impl LyricsWorkspace {
                                         String::new()
                                     }),
                             )
+                            .when(live, |d| {
+                                d.child(
+                                    h_flex()
+                                        .flex_none()
+                                        .gap_1()
+                                        .px_1p5()
+                                        .rounded(radius::sm())
+                                        .bg(k.monitor())
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .child(div().size_1p5().rounded_full().bg(k.live))
+                                        .child("Live"),
+                                )
+                            })
                             .child(
                                 div()
                                     .flex_none()
