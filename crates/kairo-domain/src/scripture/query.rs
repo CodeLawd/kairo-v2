@@ -426,6 +426,50 @@ pub fn expand_scripture_result(result: &ScriptureResult) -> Vec<ScriptureResult>
         .collect()
 }
 
+/// "John 1:2–3, 8–10": verses of one chapter, in order, naming any gap. A
+/// verse the translation itself leaves out is not a gap.
+pub fn passage_reference(verses: &[super::ScriptureVerse], translation: &str) -> String {
+    let Some(first) = verses.first() else {
+        return String::new();
+    };
+    let omitted = get_verse_numbering_override(translation, book_id(&first.book), first.chapter)
+        .map_or(&[][..], |o| o.omitted);
+    let mut runs: Vec<(f64, f64)> = Vec::new();
+    for verse in verses.iter().map(|v| v.verse) {
+        if let Some((_, end)) = runs.last_mut() {
+            let mut next = *end + 1.0;
+            while next < verse && omitted.iter().any(|o| f64::from(*o) == next) {
+                next += 1.0;
+            }
+            if verse == *end || verse == next {
+                *end = verse;
+                continue;
+            }
+        }
+        runs.push((verse, verse));
+    }
+    let num = js::number_to_string;
+    let runs: Vec<String> = runs
+        .into_iter()
+        .map(|(start, end)| {
+            if start == end {
+                num(start)
+            } else {
+                format!("{}–{}", num(start), num(end))
+            }
+        })
+        .collect();
+    format!("{} {}:{}", first.book, num(first.chapter), runs.join(", "))
+}
+
+/// The book's number from 1. An unknown book gives 0, as `findIndex` of
+/// nothing plus one.
+fn book_id(book: &str) -> f64 {
+    resolve_book_name(book)
+        .and_then(|name| BOOKS.iter().position(|(n, _)| *n == name))
+        .map_or(0.0, |index| index as f64 + 1.0)
+}
+
 /// Joins loaded results into one passage, or `None` when they hold no verses.
 pub fn combine_scripture_results(results: &[ScriptureResult]) -> Option<ScriptureResult> {
     let verses: Vec<_> = results.iter().flat_map(|r| r.verses.clone()).collect();
@@ -447,16 +491,8 @@ pub fn combine_scripture_results(results: &[ScriptureResult]) -> Option<Scriptur
             num(last.chapter),
             num(last.verse)
         )
-    } else if first.verse != last.verse {
-        format!(
-            "{} {}:{}–{}",
-            first.book,
-            num(first.chapter),
-            num(first.verse),
-            num(last.verse)
-        )
     } else {
-        verse_reference(&first.book, first.chapter, first.verse)
+        passage_reference(&verses, &head.translation)
     };
     Some(ScriptureResult {
         reference,
@@ -491,10 +527,7 @@ pub fn get_adjacent_verse_queries(loaded: &[ScriptureResult], direction: Directi
         return Vec::new();
     };
     let (book, chapter, verse) = (&edge_verse.book, edge_verse.chapter, edge_verse.verse);
-    // An unknown book gives id 0, as `findIndex` of nothing plus one.
-    let book_id = resolve_book_name(book)
-        .and_then(|name| BOOKS.iter().position(|(n, _)| *n == name))
-        .map_or(0.0, |index| index as f64 + 1.0);
+    let book_id = book_id(book);
     let omitted = get_verse_numbering_override(&edge_result.translation, book_id, chapter)
         .map(|o| o.omitted)
         .unwrap_or(&[]);

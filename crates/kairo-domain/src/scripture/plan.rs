@@ -362,6 +362,23 @@ pub fn translation_fallback_order(
     ordered
 }
 
+/// The right name for an item saved as "John 1:2–10" that holds only some of
+/// those verses: older versions named a passage by its first and last verse.
+fn gapped_reference(item: &SermonScriptureItem) -> Option<String> {
+    let (first, last) = (item.verses.first()?, item.verses.last()?);
+    let old = format!(
+        "{}–{}",
+        verse_reference(first),
+        crate::js::number_to_string(last.verse)
+    );
+    let one_chapter = item
+        .verses
+        .iter()
+        .all(|v| v.book == first.book && v.chapter == first.chapter);
+    (one_chapter && item.reference == old)
+        .then(|| super::query::passage_reference(&item.verses, &item.translation))
+}
+
 /// Fills a playlist item that has no text by trying each translation in
 /// [`translation_fallback_order`]. An item that already has text is returned
 /// as it is. On success from another translation, `error` says which was
@@ -378,7 +395,10 @@ where
     E: Display,
 {
     if item.available && !item.verses.is_empty() {
-        return item.clone();
+        return SermonScriptureItem {
+            reference: gapped_reference(item).unwrap_or_else(|| item.reference.clone()),
+            ..item.clone()
+        };
     }
     let mut last_error = format!("{} text is unavailable", item.translation);
     for translation in translation_fallback_order(&item.translation, preferred_translation, options)
@@ -557,10 +577,8 @@ pub fn extend_sermon_plan_item_with_adjacent(
             crate::js::number_to_string(last.chapter),
             crate::js::number_to_string(last.verse)
         )
-    } else if first.verse != last.verse {
-        format!("{start}–{}", crate::js::number_to_string(last.verse))
     } else {
-        start
+        super::query::passage_reference(&item.verses, &item.translation)
     };
     if !adjacent.translation.is_empty() {
         item.translation = adjacent.translation;

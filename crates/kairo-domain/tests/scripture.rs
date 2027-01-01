@@ -228,12 +228,48 @@ fn expanding_combining_and_adjacent_verses() {
         one("Psalms", 1.0, &[9.0], "KJV"),
     ])
     .unwrap();
-    assert_eq!(combined.reference, "Psalms 1:2–9");
+    assert_eq!(combined.reference, "Psalms 1:2, 9");
     assert_eq!(
         combined.verses.iter().map(|v| v.verse).collect::<Vec<_>>(),
         [2.0, 9.0]
     );
     assert_eq!(combine_scripture_results(&[]), None);
+}
+
+#[test]
+fn a_split_passage_names_its_gaps() {
+    let name = |verses: &[f64], translation| {
+        combine_scripture_results(&[one("John", 1.0, verses, translation)])
+            .unwrap()
+            .reference
+    };
+    assert_eq!(name(&[2.0, 3.0, 8.0, 9.0, 10.0], "KJV"), "John 1:2–3, 8–10");
+    assert_eq!(name(&[2.0, 3.0], "KJV"), "John 1:2–3");
+    // A verse this Bible leaves out is not a gap.
+    let mark = combine_scripture_results(&[one("Mark", 9.0, &[43.0, 45.0], "AMPC")]).unwrap();
+    assert_eq!(mark.reference, "Mark 9:43–45");
+
+    // Saved by an older version under its first and last verse.
+    let item = |reference: &str| SermonScriptureItem {
+        id: "a".into(),
+        reference: reference.into(),
+        translation: "KJV".into(),
+        verses: one("John", 1.0, &[2.0, 3.0, 8.0], "KJV").verses,
+        available: true,
+        error: None,
+        extra: Default::default(),
+    };
+    let opened = |reference: &str| {
+        block_on(resolve_sermon_plan_item(
+            &item(reference),
+            "KJV",
+            &mut |_, _| async { Err::<Vec<ScriptureResult>, _>("not searched") },
+            &[],
+        ))
+        .reference
+    };
+    assert_eq!(opened("John 1:2–8"), "John 1:2–3, 8");
+    assert_eq!(opened("Opening reading"), "Opening reading");
 }
 
 #[test]
