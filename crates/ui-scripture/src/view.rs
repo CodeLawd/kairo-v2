@@ -834,7 +834,7 @@ impl ScriptureWorkspace {
             .text_size(text::XS.size)
             .map(|d| {
                 if viewing_search {
-                    d.bg(k.surface_elevated).text_color(k.text_primary)
+                    d.bg(k.row_current()).text_color(k.text_primary)
                 } else {
                     d.text_color(k.text(TextStep::T400))
                         .hover(|s| s.bg(k.ink(0.05)))
@@ -1212,7 +1212,7 @@ impl ScriptureWorkspace {
         let shell = div()
             .mx_1()
             .rounded(radius::md())
-            .when(selected, |d| d.bg(k.surface_elevated));
+            .when(selected, |d| d.bg(k.row_selected()));
         if m.renaming() == Some(plan.id.as_str()) {
             let save_model = model.clone();
             let rename = self.rename.clone();

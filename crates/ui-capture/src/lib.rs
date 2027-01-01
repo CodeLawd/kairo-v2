@@ -154,7 +154,7 @@ impl Capture {
         cx.spawn(async move |this, cx| {
             let result = rx
                 .await
-                .unwrap_or_else(|_| Err("The recording engine did not respond.".into()));
+                .unwrap_or_else(|_| Err("Recording did not respond. Try again.".into()));
             let _ = this.update(cx, |this, cx| {
                 this.busy = false;
                 match result {

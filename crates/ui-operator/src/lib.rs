@@ -18,5 +18,5 @@ pub use booth::{Booth, BoothBackend, BoothEvent, BoothViews};
 pub use layers::Layer;
 pub use layout::UiState;
 pub use props::{PropsEditor, PropsEvent};
-pub use rail::{LiveRail, RailEvent};
+pub use rail::{LiveRail, MiniLive, RailEvent};
 pub use workspace::{OperatorEvent, OperatorWorkspace};

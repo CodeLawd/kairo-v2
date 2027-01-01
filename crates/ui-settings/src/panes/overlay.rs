@@ -59,7 +59,7 @@ impl SettingsWindow {
                     Ok(false) => (
                         TestStatus::Fail,
                         if clear {
-                            "Clear failed — check logs"
+                            "Couldn’t clear the screens. Try again."
                         } else {
                             "Nothing took the test verse — check Screens"
                         }
@@ -107,7 +107,7 @@ impl SettingsWindow {
                             move |on, _, cx| {
                                 entity.update(cx, |this, cx| {
                                     this.settings.overlay.show_translation = on;
-                                    cx.notify();
+                                    this.changed(Section::Overlay, cx);
                                 })
                             }
                         },
@@ -116,7 +116,7 @@ impl SettingsWindow {
                 ),
                 widgets::row(
                     "Verse numbers",
-                    Some("On multi-verse pushes"),
+                    Some("When more than one verse is shown"),
                     widgets::toggle(
                         cx,
                         ids::VERSE_NUMBERS,
@@ -127,7 +127,7 @@ impl SettingsWindow {
                             move |on, _, cx| {
                                 entity.update(cx, |this, cx| {
                                     this.settings.overlay.show_verse_numbers = on;
-                                    cx.notify();
+                                    this.changed(Section::Overlay, cx);
                                 })
                             }
                         },
@@ -150,7 +150,7 @@ impl SettingsWindow {
                                 .id(ids::MAX_VERSES)
                                 .appearance(false)
                                 .small()
-                                .aria_label("Maximum verses per overlay push"),
+                                .aria_label("Most verses shown at once"),
                         ),
                     cx,
                 ),
@@ -200,17 +200,7 @@ impl SettingsWindow {
         v_flex()
             .gap_5()
             .child(group)
-            .children(
-                self.save_error
-                    .clone()
-                    .map(|e| widgets::notice("settings-save-error", e, cx)),
-            )
-            .child(widgets::save_bar(
-                Section::Overlay,
-                self.saved == Some(Section::Overlay),
-                cx.listener(|this, _, _, cx| this.save(Section::Overlay, cx)),
-                cx,
-            ))
+            .children(self.save_footer(Section::Overlay, cx))
             .into_any_element()
     }
 }

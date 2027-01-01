@@ -271,7 +271,7 @@ impl Trim {
         } else if self.duration > 0. {
             "Choose a start before the end, within the video.".into()
         } else {
-            "Trim requires a seekable video with a known duration.".into()
+            "Kairo can’t read this video’s length, so it can’t be trimmed.".into()
         }
     }
 }
@@ -457,7 +457,7 @@ mod tests {
         };
         assert_eq!(
             unknown.note(),
-            "Trim requires a seekable video with a known duration."
+            "Kairo can’t read this video’s length, so it can’t be trimmed."
         );
         assert_eq!(clamp_trim(Edge::Start, 9.999, 0., 5., 10.), 4.99);
         assert_eq!(clamp_trim(Edge::End, 0., 2., 5., 10.), 2.01);

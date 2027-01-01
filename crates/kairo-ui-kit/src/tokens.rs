@@ -604,6 +604,16 @@ impl KairoColors {
         self.accent(Step::S500).opacity(0.18)
     }
 
+    /// The open row of a list. `surface_elevated` is white in the light theme,
+    /// which vanishes on a light panel.
+    pub fn row_current(&self) -> Hsla {
+        if self.appearance.is_dark() {
+            self.surface_elevated
+        } else {
+            self.surface_border
+        }
+    }
+
     /// The line inside a `.pref-group` on a normal (`surface-secondary`)
     /// group. `.pref-group-dim` drops it a step.
     pub fn pref_line(&self, dim: bool) -> Hsla {

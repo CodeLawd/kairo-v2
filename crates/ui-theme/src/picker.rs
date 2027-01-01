@@ -249,7 +249,7 @@ impl ThemePicker {
             .gap_3()
             .p_1p5()
             .rounded(radius::md())
-            .when(selected, |d| d.bg(k.ink(0.08)))
+            .when(selected, |d| d.bg(k.row_selected()))
             // Disabled: a press from assistive technology does nothing, as the pointer does.
             .when(disabled, |d| d.opacity(0.5).on_click(|_, _, _| {}))
             .when(!disabled, |d| {

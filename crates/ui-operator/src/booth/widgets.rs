@@ -13,13 +13,13 @@ use kairo_ui_kit::ControlSize;
 use kairo_ui_kit::tokens::{TextStep, radius, text};
 use kairo_ui_kit::{KairoIcon, KairoThemeExt};
 
-/// `text-[10px] font-semibold uppercase tracking-[0.08em]`.
+/// The one heading over a group of rows or controls.
 pub fn eyebrow(label: impl Into<SharedString>, cx: &App) -> Div {
     let k = cx.kairo();
     div()
-        .text_size(text::MICRO.size)
+        .text_size(text::LABEL.size)
         .font_weight(FontWeight::SEMIBOLD)
-        .text_color(k.text(TextStep::T500))
+        .text_color(k.text(TextStep::T400))
         .child(label.into().to_uppercase())
 }
 
@@ -120,13 +120,7 @@ pub fn section(
                 .items_center()
                 .justify_between()
                 .gap_2()
-                .child(
-                    div()
-                        .text_size(text::LABEL.size)
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(k.text(TextStep::T400))
-                        .child(title.to_uppercase()),
-                )
+                .child(eyebrow(title.to_owned(), cx))
                 .when_some(action, |this, action| this.child(action)),
         )
         .child(

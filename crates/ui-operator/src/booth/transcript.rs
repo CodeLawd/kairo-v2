@@ -238,7 +238,6 @@ impl TranscriptPanel {
                             .child(
                                 super::widgets::primary_button(ids::START, "Start listening", cx)
                                     .icon(Icon::new(KairoIcon::Play).size(px(12.)))
-                                    .tooltip("Start transcription")
                                     .disabled(busy)
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.booth.update(cx, |b, cx| b.press_listen(cx))
@@ -339,9 +338,9 @@ impl TranscriptPanel {
                             )
                             .label(label)
                             .tooltip(if transcribing {
-                                "Pause transcription"
+                                "Pause listening"
                             } else {
-                                "Resume transcription"
+                                "Resume listening"
                             })
                             .disabled(busy)
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -532,11 +531,11 @@ impl Render for TranscriptPanel {
                     .flex_1()
                     .overflow_y_scroll()
                     .px_4()
-                    .py_4()
+                    .py_3()
                     .text_size(px(14.))
-                    .line_height(relative(1.75))
+                    .line_height(relative(1.5))
                     .text_color(k.text(TextStep::T500))
-                    .when(count > 0 || !interim.is_empty(), |s| s.gap_2())
+                    .when(count > 0 || !interim.is_empty(), |s| s.gap_1())
                     .children(rows)
                     .when(!interim.is_empty(), |this| {
                         this.child(

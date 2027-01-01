@@ -702,7 +702,7 @@ impl Render for TracksPanel {
                             .truncate()
                             .text_size(text::LABEL.size)
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(k.text(TextStep::T400))
+                            .text_color(k.text(TextStep::T500))
                             .child("HOUSE AUDIO"),
                     )
                     .child(

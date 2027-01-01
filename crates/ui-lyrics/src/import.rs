@@ -1722,7 +1722,7 @@ impl ImportDialog {
         let (k1, k2) = (q.key.clone(), q.key.clone());
         let selected = self.selected.as_deref() == Some(q.key.as_str());
         let detail = match &q.duplicate {
-            Some(_) if q.in_batch => "Already in this batch".to_owned(),
+            Some(_) if q.in_batch => "Already in this import".to_owned(),
             Some(_) => "Already in your library".to_owned(),
             None => format!(
                 "{} · {}",

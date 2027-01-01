@@ -70,6 +70,8 @@ const SEEK_STEPS: f32 = 1000.;
 pub mod ids {
     pub const PAGE: &str = "documents-page";
     pub const IMPORT: &str = "documents-import";
+    /// Its line of file types, shown while the library is empty.
+    pub const IMPORT_FORMATS: &str = "documents-import-formats";
     pub const IMPORT_EMPTY: &str = "documents-import-empty";
     pub const NO_DOCUMENTS: &str = "documents-none";
     pub const EMPTY: &str = "documents-empty";
@@ -1806,6 +1808,8 @@ impl DocumentsPage {
         let k = *cx.kairo();
         let page = cx.entity();
         let importing = self.importing;
+        // With slides in the library the card is a plain button.
+        let full = self.documents.is_empty();
         let visible: Vec<ProjectionDocument> = self.visible().into_iter().cloned().collect();
         let rows: Vec<AnyElement> = visible
             .iter()
@@ -1849,7 +1853,7 @@ impl DocumentsPage {
                         .w_full()
                         .gap_3()
                         .px_3()
-                        .py_2p5()
+                        .map(|d| if full { d.py_2p5() } else { d.py_1p5() })
                         .rounded(radius::lg())
                         .bg(k.surface_tertiary)
                         .when(!self.busy, |d| {
@@ -1864,22 +1868,28 @@ impl DocumentsPage {
                             // does nothing, as the pointer does.
                             d.opacity(0.7).on_click(|_, _, _| {})
                         })
-                        .child(
-                            div()
-                                .flex()
-                                .flex_none()
-                                .items_center()
-                                .justify_center()
-                                .size_8()
-                                .rounded(radius::md())
-                                .bg(k.control_accent)
-                                .text_color(k.on_accent)
-                                .child(Icon::new(if importing {
-                                    KairoIcon::Loader
-                                } else {
-                                    KairoIcon::Upload
-                                })),
-                        )
+                        .child({
+                            let icon = Icon::new(if importing {
+                                KairoIcon::Loader
+                            } else {
+                                KairoIcon::Upload
+                            });
+                            if full {
+                                div()
+                                    .flex()
+                                    .flex_none()
+                                    .items_center()
+                                    .justify_center()
+                                    .size_8()
+                                    .rounded(radius::md())
+                                    .bg(k.control_accent)
+                                    .text_color(k.on_accent)
+                                    .child(icon)
+                                    .into_any_element()
+                            } else {
+                                icon.size_4().into_any_element()
+                            }
+                        })
                         .child(
                             v_flex()
                                 .min_w_0()
@@ -1894,13 +1904,17 @@ impl DocumentsPage {
                                             "Import slides"
                                         }),
                                 )
-                                .child(
-                                    div()
-                                        .truncate()
-                                        .text_size(text::LABEL.size)
-                                        .text_color(k.text(TextStep::T400))
-                                        .child("PDF or PowerPoint"),
-                                ),
+                                .when(full, |d| {
+                                    d.child(
+                                        div()
+                                            .id(ids::IMPORT_FORMATS)
+                                            .test_support()
+                                            .truncate()
+                                            .text_size(text::LABEL.size)
+                                            .text_color(k.text(TextStep::T400))
+                                            .child("PDF or PowerPoint"),
+                                    )
+                                }),
                         ),
                 ),
             )

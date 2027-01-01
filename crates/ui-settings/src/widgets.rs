@@ -1,6 +1,6 @@
 //! The pieces every pane is built from: `PrefGroup` (a titled grouped box),
 //! `PrefRow` (label and hint on the left, the control on the right), the
-//! switch, the Save bar and the small buttons. Colours come from the Kairo
+//! switch, the Save bar for a failed write and the small buttons. Colours come from the Kairo
 //! tokens.
 
 use crate::model::Section;
@@ -17,7 +17,8 @@ use kairo_ui_kit::{KairoIcon, KairoThemeExt};
 
 pub use kairo_ui_kit::components::pref_group::{group, row, stacked, toggle};
 
-/// The Save bar under a pane: "Save", then "Saved" for two seconds.
+/// The Save bar under a pane that could not save by itself: "Save", then
+/// "Saved" for two seconds.
 pub fn save_bar(
     section: Section,
     saved: bool,

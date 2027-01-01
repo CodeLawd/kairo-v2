@@ -205,20 +205,20 @@ impl SettingsWindow {
         }
         self.settings.audio.device_id = id;
         self.sync_meter(cx);
-        cx.notify();
+        self.changed(Section::Audio, cx);
     }
 
     /// Picks the input channel (from 1; 0 mixes them all).
     pub fn pick_channel(&mut self, channel: u16, cx: &mut Context<Self>) {
         self.settings.audio.channel = channel;
         self.sync_meter(cx);
-        cx.notify();
+        self.changed(Section::Audio, cx);
     }
 
     /// Picks the playback device (`""` for System Default).
     pub fn pick_output(&mut self, label: String, cx: &mut Context<Self>) {
         self.settings.presentation.audio.output_label = label;
-        cx.notify();
+        self.changed(Section::Audio, cx);
     }
 
     /// Whether the meter is capturing.
@@ -334,7 +334,7 @@ impl SettingsWindow {
                         .cursor_pointer()
                         .map(|this| {
                             if active {
-                                this.bg(k.surface_elevated).text_color(k.text_primary)
+                                this.bg(k.row_selected()).text_color(k.text_primary)
                             } else {
                                 this.text_color(k.text(TextStep::T200))
                                     .hover(|s| s.bg(k.surface_tertiary))
@@ -404,10 +404,11 @@ impl SettingsWindow {
             .gap_2()
             .child(
                 div()
+                    .id("pref-group-Input")
+                    .role(Role::Heading)
                     .px_0p5()
-                    .text_size(text::XS.size)
-                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                    .text_color(k.text(TextStep::T400))
+                    .text_size(text::LABEL.size)
+                    .text_color(k.text(TextStep::T500))
                     .child("Input"),
             )
             .child(
@@ -480,10 +481,11 @@ impl SettingsWindow {
             .gap_2()
             .child(
                 div()
+                    .id("pref-group-Output")
+                    .role(Role::Heading)
                     .px_0p5()
-                    .text_size(text::XS.size)
-                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                    .text_color(k.text(TextStep::T400))
+                    .text_size(text::LABEL.size)
+                    .text_color(k.text(TextStep::T500))
                     .child("Output"),
             )
             .child(
@@ -537,17 +539,7 @@ impl SettingsWindow {
             .gap_3()
             .child(input)
             .child(output)
-            .children(
-                self.save_error
-                    .clone()
-                    .map(|e| widgets::notice("settings-save-error", e, cx)),
-            )
-            .child(widgets::save_bar(
-                Section::Audio,
-                self.saved == Some(Section::Audio),
-                cx.listener(|this, _, _, cx| this.save(Section::Audio, cx)),
-                cx,
-            ))
+            .children(self.save_footer(Section::Audio, cx))
             .into_any_element()
     }
 }

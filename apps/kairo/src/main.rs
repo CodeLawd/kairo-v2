@@ -416,6 +416,22 @@ fn open_operator_window(
             },
         )
         .detach();
+        // The clear shortcuts press the strip's own buttons.
+        let rail = workspace.read(cx).rail().clone();
+        let mini = cx.new(|cx| ui_operator::MiniLive::new(rail.clone(), cx));
+        shell.update(cx, |shell, cx| shell.set_mini_live(mini.into(), cx));
+        cx.subscribe(&shell, move |_, request: &ui_shell::ShellRequest, cx| {
+            rail.update(cx, |rail, cx| match request {
+                ui_shell::ShellRequest::ClearAll => rail.clear_all(cx),
+                ui_shell::ShellRequest::ClearLayer(index) => {
+                    if let Some(layer) = ui_operator::Layer::ALL.get(*index) {
+                        rail.clear_layer(*layer, cx);
+                    }
+                }
+                _ => {}
+            })
+        })
+        .detach();
         let booth_views =
             booth::install(booth_backend, &workspace, &shell, booth_account, window, cx);
         let tracks_backend: Arc<dyn ui_media::tracks::TracksBackend> =

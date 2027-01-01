@@ -29,7 +29,7 @@ use kairo_domain::{
 };
 use kairo_engine_proto::VideoTime;
 use kairo_ui_kit::tokens::{Step, TextStep, radius, text};
-use kairo_ui_kit::{KairoIcon, KairoThemeExt};
+use kairo_ui_kit::{KairoIcon, KairoThemeExt, LiveRailCollapsed};
 
 use crate::backend::{LiveMedia, LiveSnapshot, OperatorBackend, OperatorCommand};
 use crate::layers::{self, Layer};
@@ -57,6 +57,18 @@ pub fn set_rail_width(ui_state: &dyn UiState, width: f32, cx: &mut App) {
     cx.set_global(RailWidth(width));
     layout::save_panel_width(ui_state, PanelSide::Right, width);
     cx.refresh_windows();
+}
+
+/// Whether the rail is folded: loaded from `ui-state` on first use.
+pub fn rail_collapsed(ui_state: &dyn UiState, cx: &mut App) -> bool {
+    if !cx.has_global::<LiveRailCollapsed>() {
+        let collapsed = ui_state
+            .get(layout::PREVIEW_COLLAPSED_KEY)
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        cx.set_global(LiveRailCollapsed(collapsed));
+    }
+    cx.global::<LiveRailCollapsed>().0
 }
 
 /// What the rail asks its owner to do.
@@ -113,6 +125,7 @@ impl LiveRail {
         cx: &mut Context<Self>,
     ) -> Self {
         rail_width(&*ui_state, cx);
+        rail_collapsed(&*ui_state, cx);
         let preview = backend
             .preview_hub()
             .map(|hub| cx.new(|cx| LivePreview::new(hub, cx)));
@@ -373,7 +386,86 @@ impl LiveRail {
         set_rail_width(&*self.ui_state, width, cx);
     }
 
+    /// Folds the rail to a strip, or opens it again, on every page.
+    pub fn set_collapsed(&mut self, collapsed: bool, cx: &mut Context<Self>) {
+        cx.set_global(LiveRailCollapsed(collapsed));
+        self.ui_state
+            .set(layout::PREVIEW_COLLAPSED_KEY, collapsed.into());
+        cx.refresh_windows();
+    }
+
     // ── Rendering ──────────────────────────────────────────────────────────
+
+    /// The folded rail: a way back, and whether anything is on screen.
+    fn folded(&self, cx: &mut Context<Self>) -> AnyElement {
+        let k = *cx.kairo();
+        let live = !layers::lit(&self.live).is_empty();
+        v_flex()
+            .id("live-rail-folded")
+            .h_full()
+            .flex_shrink_0()
+            .w_10()
+            .items_center()
+            .gap_2()
+            .py_2()
+            .border_l(kairo_ui_kit::tokens::metrics::panel_border_width())
+            .border_color(k.panel_border)
+            .bg(k.surface_rail)
+            .child(
+                Button::new("live-rail-expand")
+                    .cursor_pointer()
+                    .ghost()
+                    .small()
+                    .icon(Icon::new(KairoIcon::ChevronLeft).size_4())
+                    .accessibility_label("Show live panel")
+                    .tooltip("Show live panel")
+                    .on_click(cx.listener(|this, _, _, cx| this.set_collapsed(false, cx))),
+            )
+            .child(
+                div()
+                    .text_size(text::LABEL.size)
+                    .font_weight(gpui_kit::FontWeight::MEDIUM)
+                    .text_color(if live { k.live } else { k.text(TextStep::T500) })
+                    .child(if live { "Live" } else { "Idle" }),
+            )
+            .into_any_element()
+    }
+
+    /// The monitor alone, for the small header preview. No words beyond
+    /// "Nothing live": there is no room for the monitor's own messages.
+    fn mini(&self, width: Pixels, height: Pixels, cx: &App) -> AnyElement {
+        let k = *cx.kairo();
+        let preview = self.preview.clone().filter(|_| self.has_picture());
+        div()
+            .w(width)
+            .h(height)
+            .flex()
+            .items_center()
+            .justify_center()
+            .overflow_hidden()
+            .rounded(radius::base())
+            .bg(k.monitor())
+            .map(|this| match preview {
+                Some(preview) => this.child(preview),
+                None => this.child(
+                    div()
+                        .text_size(text::LABEL.size)
+                        .text_color(k.white.opacity(0.6))
+                        .child("Nothing live"),
+                ),
+            })
+            .into_any_element()
+    }
+
+    /// The engine has a picture to show on the monitor.
+    fn has_picture(&self) -> bool {
+        self.drawn_output().is_some_and(|o| {
+            !follows_program(o.kind, o.source)
+                || self.live.has_text()
+                || self.live.has_background()
+                || self.program_drawn()
+        })
+    }
 
     fn strip(&self, cx: &mut Context<Self>) -> AnyElement {
         let k = *cx.kairo();
@@ -391,6 +483,7 @@ impl LiveRail {
             .child(self.strip_button(
                 "clear-all".into(),
                 "Clear all".into(),
+                layers::CLEAR_ALL_KEYS.into(),
                 KairoIcon::X,
                 anything,
                 true,
@@ -410,6 +503,7 @@ impl LiveRail {
             row = row.child(self.strip_button(
                 SharedString::from(format!("clear-{}", layer.id())),
                 layer.button_label(on).into(),
+                layers::clear_keys(index).into(),
                 layer.icon(),
                 on,
                 false,
@@ -426,6 +520,7 @@ impl LiveRail {
         &self,
         id: SharedString,
         label: SharedString,
+        keys: SharedString,
         icon: KairoIcon,
         on: bool,
         danger: bool,
@@ -477,7 +572,11 @@ impl LiveRail {
                     .w_full()
                     .h_full()
                     .accessibility_label(label.clone())
-                    .tooltip(label)
+                    .tooltip(if on {
+                        format!("{label} ({keys})").into()
+                    } else {
+                        label
+                    })
                     .disabled(!on || self.busy)
                     .on_click(click),
             )
@@ -556,10 +655,6 @@ impl LiveRail {
 
     fn monitor(&self, width: f32, height: f32, cx: &mut Context<Self>) -> AnyElement {
         let drawn = self.drawn_output();
-        // A screen on its own source (a lobby loop) has a picture all along.
-        let own_source = drawn
-            .as_ref()
-            .is_some_and(|o| !follows_program(o.kind, o.source));
         let body = match (&self.preview, drawn) {
             (_, None) => Self::empty_frame(
                 KairoIcon::MonitorOff,
@@ -583,20 +678,13 @@ impl LiveRail {
                 cx,
             )
             .into_any_element(),
-            (Some(_), Some(_))
-                if !own_source
-                    && !self.live.has_text()
-                    && !self.live.has_background()
-                    && !self.program_drawn() =>
-            {
-                Self::empty_frame(
-                    KairoIcon::BookOpenCheck,
-                    "Nothing is live",
-                    "Send a verse or click a background",
-                    cx,
-                )
-                .into_any_element()
-            }
+            (Some(_), Some(_)) if !self.has_picture() => Self::empty_frame(
+                KairoIcon::BookOpenCheck,
+                "Nothing is live",
+                "Send a verse or click a background",
+                cx,
+            )
+            .into_any_element(),
             (Some(preview), Some(_)) => preview.clone().into_any_element(),
         };
         div()
@@ -843,6 +931,9 @@ impl LiveRail {
 
 impl Render for LiveRail {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if rail_collapsed(&*self.ui_state, cx) {
+            return self.folded(cx);
+        }
         let k = *cx.kairo();
         let width = rail_width(&*self.ui_state, cx);
         // The frame sits inside 12 px insets and takes the rail's full width.
@@ -940,14 +1031,27 @@ impl Render for LiveRail {
                             .border_b(kairo_ui_kit::tokens::metrics::panel_border_width())
                             .border_color(k.panel_border)
                             .child(
-                                div()
-                                    .px_3()
-                                    .pb_1p5()
-                                    .pt_2()
+                                h_flex()
+                                    .pl_3()
+                                    .pr_2()
+                                    .py_1()
+                                    .justify_between()
                                     .text_size(text::LABEL.size)
                                     .font_weight(gpui_kit::FontWeight::MEDIUM)
                                     .text_color(k.text(TextStep::T400))
-                                    .child("Live"),
+                                    .child("Live")
+                                    .child(
+                                        Button::new("live-rail-collapse")
+                                            .cursor_pointer()
+                                            .ghost()
+                                            .xsmall()
+                                            .icon(Icon::new(KairoIcon::ChevronRight).size_3p5())
+                                            .accessibility_label("Hide live panel")
+                                            .tooltip("Hide live panel")
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.set_collapsed(true, cx)
+                                            })),
+                                    ),
                             )
                             .child(
                                 div().px_3().child(
@@ -1000,5 +1104,57 @@ impl Render for LiveRail {
                             .when_some(self.toolbox.clone(), |this, toolbox| this.child(toolbox)),
                     ),
             )
+            .into_any_element()
+    }
+}
+
+/// The small live picture in the header, for pages without the rail and
+/// while the rail is folded. Pressing it opens the rail.
+pub struct MiniLive {
+    rail: Entity<LiveRail>,
+    _follow: Subscription,
+}
+
+impl MiniLive {
+    pub fn new(rail: Entity<LiveRail>, cx: &mut Context<Self>) -> Self {
+        let follow = cx.observe(&rail, |_, _, cx| cx.notify());
+        Self {
+            rail,
+            _follow: follow,
+        }
+    }
+}
+
+impl Render for MiniLive {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let k = *cx.kairo();
+        let height = kairo_ui_kit::tokens::metrics::header_height() - px(20.);
+        let rail = self.rail.read(cx);
+        let live = !layers::lit(&rail.live).is_empty();
+        let picture = rail.mini(height * (16. / 9.), height, cx);
+        div()
+            .id("mini-live")
+            .test_support()
+            .role(gpui_kit::Role::Button)
+            .aria_label(if live {
+                "Live preview: something is on screen. Show live panel"
+            } else {
+                "Live preview: nothing is live. Show live panel"
+            })
+            .tab_index(0)
+            .occlude()
+            .cursor_pointer()
+            .rounded(radius::base())
+            .border_1()
+            .border_color(if live { k.live } else { k.ink(0.12) })
+            .focus_visible(move |s| s.border_color(k.control_accent))
+            .tooltip(|window, cx| {
+                gpui_kit::component::tooltip::Tooltip::new("Show live panel").build(window, cx)
+            })
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.rail
+                    .update(cx, |rail, cx| rail.set_collapsed(false, cx))
+            }))
+            .child(picture)
     }
 }

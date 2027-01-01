@@ -102,7 +102,7 @@ fn the_rail_navigates_every_workspace(cx: &mut TestAppContext) {
     ready(cx, handle, &shell);
     cx.update_window(handle, |_, window, cx| {
         assert_eq!(window.find("app-workspace").label(), Some("Operator"));
-        for w in ui_shell::WORKSPACES.iter().filter(|w| !w.route.in_apps()) {
+        for w in ui_shell::WORKSPACES.iter() {
             window.click(SharedString::from(format!("rail-{}", w.route.as_str())), cx);
             window.render_frame(cx);
             assert_eq!(window.find("app-workspace").label(), Some(w.label));
@@ -559,6 +559,88 @@ fn audience_and_stage_toggles_switch_screen_groups(cx: &mut TestAppContext) {
     });
 }
 
+#[gpui_kit::test]
+fn the_key_asks_twice_before_screens_go_dark_over_something_live(cx: &mut TestAppContext) {
+    use ui_shell::keymap::ToggleAudienceScreens;
+    setup(cx);
+    let (handle, shell) = open(cx, "1.0.0");
+    ready(cx, handle, &shell);
+    let set = |cx: &mut TestAppContext, on: bool, live: Option<&'static str>| {
+        cx.update(|cx| {
+            cx.global_mut::<Seen>().requests.clear();
+            shell.update(cx, |s, cx| {
+                s.set_state(
+                    ShellState {
+                        audience_on: Some(on),
+                        live_label: live.map(Into::into),
+                        ..Default::default()
+                    },
+                    cx,
+                )
+            })
+        })
+    };
+    let off = ShellRequest::SetScreenGroupEnabled {
+        stage: false,
+        enabled: false,
+    };
+
+    // Nothing live: one press is enough.
+    set(cx, true, None);
+    dispatch(cx, handle, ToggleAudienceScreens);
+    assert!(requests(cx).contains(&off));
+
+    // Live: the first press only warns, the second turns them off.
+    set(cx, true, Some("John 3:16"));
+    dispatch(cx, handle, ToggleAudienceScreens);
+    assert!(!requests(cx).contains(&off));
+    cx.update_window(handle, |_, window, _| {
+        assert!(window.try_find("screens-off-armed").is_some());
+    })
+    .unwrap();
+    dispatch(cx, handle, ToggleAudienceScreens);
+    assert!(requests(cx).contains(&off));
+
+    // The warning lapses, so a late press warns again.
+    set(cx, true, Some("John 3:16"));
+    dispatch(cx, handle, ToggleAudienceScreens);
+    cx.executor()
+        .advance_clock(ui_shell::shell::SCREENS_OFF_WINDOW);
+    cx.run_until_parked();
+    dispatch(cx, handle, ToggleAudienceScreens);
+    assert!(!requests(cx).contains(&off));
+
+    // Turning them on never asks.
+    set(cx, false, Some("John 3:16"));
+    dispatch(cx, handle, ToggleAudienceScreens);
+    assert!(requests(cx).contains(&ShellRequest::SetScreenGroupEnabled {
+        stage: false,
+        enabled: true,
+    }));
+}
+
+#[gpui_kit::test]
+fn the_clear_keys_name_their_layer(cx: &mut TestAppContext) {
+    setup(cx);
+    let (handle, shell) = open(cx, "1.0.0");
+    ready(cx, handle, &shell);
+    let (one, all) = if cfg!(target_os = "macos") {
+        ("ctrl-cmd-4", "ctrl-cmd-backspace")
+    } else {
+        ("ctrl-f4", "ctrl-shift-backspace")
+    };
+    cx.update_window(handle, |_, window, cx| {
+        shell.read(cx).focus_handle(cx).focus(window, cx);
+        window.render_frame(cx);
+        window.press(one, cx);
+        window.press(all, cx);
+    })
+    .unwrap();
+    let seen = requests(cx);
+    assert!(seen.contains(&ShellRequest::ClearLayer(3)));
+    assert!(seen.contains(&ShellRequest::ClearAll));
+}
+
 struct ThemesBody;
 
 impl gpui_kit::Render for ThemesBody {
@@ -605,30 +687,28 @@ fn the_looks_button_opens_its_popover(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn more_is_as_wide_as_the_workspaces_above_it(cx: &mut TestAppContext) {
+fn screens_is_as_wide_as_the_workspaces_above_it(cx: &mut TestAppContext) {
     setup(cx);
     let (handle, shell) = open(cx, "1.0.0");
     ready(cx, handle, &shell);
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        let more = window.find("rail-apps").bounds();
+        let screens = window.find("rail-screens").bounds();
         let operator = window.find("rail-operator").bounds();
-        assert_eq!(more.size.width, operator.size.width);
-        assert_eq!(more.origin.x, operator.origin.x);
+        assert_eq!(screens.size.width, operator.size.width);
+        assert_eq!(screens.origin.x, operator.origin.x);
     })
     .unwrap();
 }
 
 #[gpui_kit::test]
-fn more_opens_screens_and_view_keys_switch_workspaces(cx: &mut TestAppContext) {
+fn the_rail_opens_screens_and_view_keys_switch_workspaces(cx: &mut TestAppContext) {
     setup(cx);
     let (handle, shell) = open(cx, "1.0.0");
     ready(cx, handle, &shell);
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        window.click("rail-apps", cx);
-        window.render_frame(cx);
-        window.click("apps-screens", cx);
+        window.click("rail-screens", cx);
         window.render_frame(cx);
     })
     .unwrap();

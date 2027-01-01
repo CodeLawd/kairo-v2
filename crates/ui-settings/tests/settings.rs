@@ -613,6 +613,22 @@ fn search_filters_the_sidebar_and_shows_no_matches(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn search_opens_the_pane_of_a_setting(cx: &mut TestAppContext) {
+    let opened = open(cx, Some(Section::Audio));
+    cx.update_window(opened.handle, |_, window, cx| {
+        window.click(ids::SEARCH, cx);
+        window.input("interface", cx);
+    })
+    .unwrap();
+    draw(cx, &opened);
+    click(cx, &opened, ids::matched("Interface size"));
+    assert_eq!(
+        opened.view.read_with(cx, |v, _| v.section()),
+        Section::General
+    );
+}
+
+#[gpui_kit::test]
 fn a_failed_read_shows_defaults_with_a_notice(cx: &mut TestAppContext) {
     let fake = Fake {
         settings: Mutex::new(Err("settings.json is unreadable".into())),
@@ -621,10 +637,20 @@ fn a_failed_read_shows_defaults_with_a_notice(cx: &mut TestAppContext) {
     let opened = open_with(cx, fake, None, signed_in());
     assert!(!shows(cx, &opened, ids::LOADING));
     assert!(shows(cx, &opened, "settings-load-error"));
+    // The defaults shown never replace the stored settings by themselves.
+    click(
+        cx,
+        &opened,
+        gpui_kit::SharedString::from(pane_ids::general::theme("light")),
+    );
+    assert!(sets(&opened, "display").is_empty());
+    click(cx, &opened, ids::save("general"));
+    assert_eq!(sets(&opened, "display")[0]["theme"], "light");
+    assert!(shows(cx, &opened, "settings-saved-general"));
 }
 
 #[gpui_kit::test]
-fn general_saves_display_and_lyrics_and_live_controls_save_at_once(cx: &mut TestAppContext) {
+fn general_changes_save_at_once_and_a_half_typed_color_does_not(cx: &mut TestAppContext) {
     let opened = open(cx, None);
     // The theme and privacy apply the moment they change.
     click(
@@ -651,24 +677,41 @@ fn general_saves_display_and_lyrics_and_live_controls_save_at_once(cx: &mut Test
     })
     .unwrap();
     draw(cx, &opened);
-    assert!(sets(&opened, "lyrics").is_empty());
+    let before = sets(&opened, "lyrics").len();
+    click(
+        cx,
+        &opened,
+        gpui_kit::SharedString::from(pane_ids::general::theme("dark")),
+    );
+    assert_eq!(sets(&opened, "lyrics").len(), before);
+    reveal(cx, &opened, &pane_ids::general::GLOSS.into());
+    cx.update_window(opened.handle, |_, window, cx| {
+        window.click(pane_ids::general::GLOSS, cx);
+        window.press("secondary-a", cx);
+        window.input("#12", cx);
+    })
+    .unwrap();
     cx.update_window(opened.handle, |_, window, cx| window.input("3456", cx))
         .unwrap();
     draw(cx, &opened);
-    assert_eq!(sets(&opened, "lyrics")[0]["glossColor"], "#123456");
-
-    click(cx, &opened, ids::save("general"));
-    assert_eq!(sets(&opened, "display").len(), 3);
-    assert!(shows(cx, &opened, "settings-saved-general"));
+    assert_eq!(
+        sets(&opened, "lyrics").last().unwrap()["glossColor"],
+        "#123456"
+    );
+    // Nothing is left to press.
+    assert!(!shows(cx, &opened, ids::save("general")));
 }
 
 #[gpui_kit::test]
-fn a_failed_save_says_so_and_does_not_flash_saved(cx: &mut TestAppContext) {
+fn a_failed_save_says_so_and_can_be_retried(cx: &mut TestAppContext) {
     let opened = open(cx, Some(Section::Scripture));
     *opened.fake.set_error.lock().unwrap() = Some("disk full".into());
-    click(cx, &opened, ids::save("scripture"));
+    click(cx, &opened, pane_ids::scripture::AUTO);
     assert!(shows(cx, &opened, "settings-save-error"));
     assert!(!shows(cx, &opened, "settings-saved-scripture"));
+    *opened.fake.set_error.lock().unwrap() = None;
+    click(cx, &opened, ids::save("scripture"));
+    assert!(!shows(cx, &opened, "settings-save-error"));
 }
 
 #[gpui_kit::test]
@@ -683,19 +726,20 @@ fn overlay_saves_only_its_fields_and_reports_a_test_nobody_took(cx: &mut TestApp
     let message = opened.view.read_with(cx, |v, _| v.test_message());
     assert_eq!(message, "Nothing took the test verse — check Screens");
 
-    // Max verses: text that is not a number reads as 0.
     reveal(cx, &opened, &pane_ids::overlay::MAX_VERSES.into());
     cx.update_window(opened.handle, |_, window, cx| {
         window.click(pane_ids::overlay::MAX_VERSES, cx);
         window.press("secondary-a", cx);
-        window.input("abc", cx);
+        window.input("12", cx);
     })
     .unwrap();
     draw(cx, &opened);
-    click(cx, &opened, ids::save("overlay"));
+    // A number waits until its field is left, here by changing pane.
+    assert!(sets(&opened, "overlay").is_empty());
+    click(cx, &opened, ids::nav("general"));
     let saved = sets(&opened, "overlay");
     assert_eq!(saved.len(), 1);
-    assert_eq!(saved[0]["maxVerses"], 0.0);
+    assert_eq!(saved[0]["maxVerses"], 12.0);
     // Only the four fields: the theme and routing are never sent.
     assert_eq!(saved[0].as_object().unwrap().len(), 4);
 }
@@ -761,10 +805,10 @@ fn a_many_channel_input_offers_a_channel_and_meters_it(cx: &mut TestAppContext) 
     draw(cx, &opened);
     assert_eq!(opened.fake.calls.lock().unwrap().channels, vec![0, 0, 5]);
 
-    click(cx, &opened, ids::save("audio"));
     let saved = sets(&opened, "audio");
-    assert_eq!(saved[0]["deviceId"], "dvs");
-    assert_eq!(saved[0]["channel"], 5);
+    let saved = saved.last().unwrap();
+    assert_eq!(saved["deviceId"], "dvs");
+    assert_eq!(saved["channel"], 5);
 
     // Another input listens to all its channels again.
     click(cx, &opened, pane_ids::audio::input(0));
@@ -868,13 +912,21 @@ fn audio_save_merges_the_output_into_the_stored_presentation(cx: &mut TestAppCon
     opened
         .view
         .update(cx, |v, cx| v.pick_output("Speakers".into(), cx));
-    click(cx, &opened, ids::save("audio"));
+    draw(cx, &opened);
     let presentation = sets(&opened, "presentation");
     assert_eq!(presentation[0]["audio"]["outputLabel"], "Speakers");
     // What was stored stays.
     assert_eq!(presentation[0]["audio"]["volume"], 0.5);
     assert_eq!(sets(&opened, "audio").len(), 1);
-    assert!(shows(cx, &opened, "settings-saved-audio"));
+    // A change made while a write is under way is saved after it.
+    opened.view.update(cx, |v, cx| {
+        v.pick_channel(1, cx);
+        v.pick_channel(2, cx);
+    });
+    draw(cx, &opened);
+    let audio = sets(&opened, "audio");
+    assert_eq!(audio.len(), 3);
+    assert_eq!(audio[2]["channel"], 2);
 }
 
 #[gpui_kit::test]

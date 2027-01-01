@@ -92,6 +92,23 @@ impl Layer {
     }
 }
 
+/// The keys that clear the `index`th layer, as the strip's tooltips show them.
+/// The shell binds them (`ui_shell::keymap`).
+pub fn clear_keys(index: usize) -> String {
+    if cfg!(target_os = "macos") {
+        format!("⌃⌘{}", index + 1)
+    } else {
+        format!("Ctrl+F{}", index + 1)
+    }
+}
+
+/// The keys that clear every layer.
+pub const CLEAR_ALL_KEYS: &str = if cfg!(target_os = "macos") {
+    "⌃⌘⌫"
+} else {
+    "Ctrl+Shift+Backspace"
+};
+
 /// A question, the join code or a poll is on screen.
 pub fn engage_on(program: &kairo_domain::program::ProgramState) -> bool {
     program.question.is_some() || program.poll.is_some()

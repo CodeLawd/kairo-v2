@@ -293,6 +293,7 @@ fn an_empty_library_offers_import(cx: &mut TestAppContext) {
     let o = open(cx, core.clone());
     assert!(exists(cx, &o, ids::EMPTY));
     assert!(exists(cx, &o, ids::NO_DOCUMENTS));
+    assert!(exists(cx, &o, ids::IMPORT_FORMATS));
     click(cx, &o, ids::IMPORT_EMPTY);
     assert_eq!(core.imports(), 1);
     assert_eq!(core.0.lock().unwrap().imports[0].kind, None);
@@ -497,6 +498,8 @@ fn the_converter_offer_imports_simplified_or_stops(cx: &mut TestAppContext) {
 fn pushing_a_page_marks_it_live_and_preview_only_says_so(cx: &mut TestAppContext) {
     let core = Core::new(vec![doc("a", "Announcements", 4)]);
     let o = open(cx, core.clone());
+    assert!(exists(cx, &o, ids::IMPORT));
+    assert!(!exists(cx, &o, ids::IMPORT_FORMATS), "a plain button now");
     click(cx, &o, &ids::document("a"));
     click(cx, &o, &ids::slide(2));
     assert_eq!(core.pushes(), [2]);

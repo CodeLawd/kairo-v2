@@ -15,7 +15,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, Textar
 use gpui_kit::component::menu::{ContextMenuExt, DropdownMenu, PopupMenu, PopupMenuItem};
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::slider::{SliderEvent, SliderState};
-use gpui_kit::component::{Icon, Sizable, h_flex, v_flex};
+use gpui_kit::component::{Disableable, Icon, Sizable, h_flex, v_flex};
 use std::cell::{Cell, RefCell};
 use std::time::{Duration, Instant};
 
@@ -35,7 +35,7 @@ use kairo_ui_kit::{KairoIcon, KairoThemeExt};
 
 use super::LyricsWorkspace;
 use crate::grid::{self, GridItem, SlideCard};
-use crate::model::{Lyrics, PickGesture};
+use crate::model::{Back, Lyrics, PickGesture};
 use crate::rows;
 
 /// Element ids, for tests.
@@ -46,6 +46,9 @@ pub mod ids {
     pub const NO_MATCH: &str = "lyrics-slide-no-match";
     pub const HINT: &str = "lyrics-slide-hint";
     pub const DONE: &str = "lyrics-select-done";
+    /// Shown while a letter would put its section live.
+    pub const HOTKEYS_ON: &str = "lyrics-hotkeys-on";
+    pub const BACK: &str = "lyrics-back-to-previous";
     pub const TRANSITION: &str = "lyrics-transition";
     pub const TRANSITION_ALL: &str = "lyrics-transition-all";
     pub const TRANSITION_SCREENS: &str = "lyrics-transition-add-screen";
@@ -302,6 +305,10 @@ impl SongControls {
         }
     }
 
+    pub(super) fn search_focus(&self, cx: &App) -> gpui_kit::FocusHandle {
+        self.search.read(cx).focus_handle(cx)
+    }
+
     pub(super) fn sync_search(&self, model: &Entity<Lyrics>, window: &mut Window, cx: &mut App) {
         let query = model.read(cx).slide_query().to_owned();
         if self.search.read(cx).value().as_ref() != query {
@@ -327,8 +334,21 @@ impl SongControls {
 }
 
 impl LyricsWorkspace {
+    /// The song view answers keys: it has focus, and nobody is typing in it.
+    fn takes_keys(&self, window: &Window, cx: &App) -> bool {
+        self.song_focus.contains_focused(window, cx)
+            && !self
+                .song
+                .search
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window)
+            && self.model.read(cx).quick_edit().is_none()
+    }
+
     /// Keys while the song view has focus: arrows step, letters and digits
-    /// are section hotkeys, Esc ends paint, picks and select mode.
+    /// are section hotkeys, Backspace goes back to the previous slide, Esc
+    /// ends paint, picks and select mode.
     pub(super) fn song_key(
         &mut self,
         event: &KeyDownEvent,
@@ -336,8 +356,7 @@ impl LyricsWorkspace {
         cx: &mut Context<Self>,
     ) {
         // Letters typed in the search are not hotkeys.
-        let search = self.song.search.read(cx).focus_handle(cx);
-        if search.is_focused(window) {
+        if !self.takes_keys(window, cx) {
             return;
         }
         let k = &event.keystroke;
@@ -349,6 +368,13 @@ impl LyricsWorkspace {
             "escape" => model.escape(cx),
             "left" | "up" if !m.shift => model.arrow(false, cx).is_some(),
             "right" | "down" if !m.shift => model.arrow(true, cx).is_some(),
+            // With slides picked, Backspace reads as delete: leave the screens be.
+            "backspace" if !m.shift => {
+                !model.selecting()
+                    && model.slide_picks().is_empty()
+                    && model.paint().is_none()
+                    && model.go_back(cx)
+            }
             key if !m.shift => model.hotkey(key, cx).is_some(),
             _ => false,
         });
@@ -1069,11 +1095,11 @@ impl LyricsWorkspace {
                 menu.submenu("Paint line colour", window, cx, move |menu, _, _| {
                     let (a, b) = (paint.clone(), paint.clone());
                     let g = gloss.clone();
-                    menu.item(
-                        PopupMenuItem::new("Gloss colour").on_click(move |_, _, cx| {
+                    menu.item(PopupMenuItem::new("Translation line color").on_click(
+                        move |_, _, cx| {
                             a.update(cx, |m, cx| m.set_paint(Some(Some(g.clone())), cx))
-                        }),
-                    )
+                        },
+                    ))
                     .item(
                         PopupMenuItem::new("Clear colour (automatic)").on_click(move |_, _, cx| {
                             b.update(cx, |m, cx| m.set_paint(Some(None), cx))
@@ -1093,7 +1119,12 @@ impl LyricsWorkspace {
     }
 
     /// The right pane when a song is open.
-    pub(super) fn render_song_view(&self, song: LyricsSong, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_song_view(
+        &self,
+        song: LyricsSong,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let k = *cx.kairo();
         let scroller = self.scroller(cx);
         let m = self.model.read(cx);
@@ -1173,6 +1204,51 @@ impl LyricsWorkspace {
                 .label("Done")
                 .on_click(move |_, _, cx| model.update(cx, |m, cx| m.clear_slide_picks(cx)))
         });
+        let hotkeys_on = (song.sections.iter().any(|s| s.hotkey.is_some())
+            && self.takes_keys(window, cx))
+        .then(|| {
+            h_flex()
+                .id(ids::HOTKEYS_ON)
+                .test_support()
+                .role(Role::Status)
+                .aria_label("Hotkeys on: a section's letter puts it live")
+                .tooltip(|window, cx| {
+                    gpui_kit::component::tooltip::Tooltip::new(
+                        "Press a section's letter to put it live",
+                    )
+                    .build(window, cx)
+                })
+                .gap_1()
+                .px_1p5()
+                .py_0p5()
+                .rounded(radius::sm())
+                .bg(k.ink(0.06))
+                .text_size(text::LABEL.size)
+                .text_color(k.text(TextStep::T300))
+                .child(Icon::new(KairoIcon::Keyboard).size_3p5())
+                .child("Hotkeys on")
+        });
+        let back = {
+            let model = self.model.clone();
+            let back = m.back();
+            let label = match back {
+                Some(Back::Clear) => "Take this slide off the screens",
+                _ => "Back to the previous slide",
+            };
+            Button::new(ids::BACK)
+                .cursor_pointer()
+                .outline()
+                .small()
+                .icon(Icon::new(KairoIcon::Undo))
+                .accessibility_label(label)
+                .tooltip(format!("{label} (⌫)"))
+                .disabled(back.is_none())
+                .on_click(move |_, _, cx| {
+                    model.update(cx, |m, cx| {
+                        m.go_back(cx);
+                    })
+                })
+        };
         let query = m.slide_query().trim().to_owned();
         let gloss = m.gloss().to_owned();
         {
@@ -1287,9 +1363,13 @@ impl LyricsWorkspace {
                     .child(div().flex_1().min_w_0().child(header))
                     .child(
                         h_flex()
-                            .flex_none()
+                            .max_w_full()
+                            .flex_wrap()
+                            .justify_end()
                             .gap_2()
+                            .children(hotkeys_on)
                             .children(done)
+                            .child(back)
                             .child(
                                 div().id(ids::SEARCH).test_support().w_48().child(
                                     Input::new(&self.song.search)

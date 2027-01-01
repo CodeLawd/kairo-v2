@@ -153,9 +153,9 @@ impl SettingsWindow {
                     Ok(Some(info)) => {
                         this.workspace.info = Some(info);
                         this.workspace.note = Some(if move_contents {
-                            "Workspace moved.".into()
+                            "Kairo folder moved.".into()
                         } else {
-                            "Workspace folder changed.".into()
+                            "Kairo folder changed.".into()
                         });
                         this.load_workspace(cx);
                     }
@@ -204,9 +204,9 @@ impl SettingsWindow {
                 match result {
                     Ok(()) => {
                         this.workspace.note = Some(if move_contents {
-                            "Backgrounds moved into the workspace.".into()
+                            "Backgrounds moved into the Kairo folder.".into()
                         } else {
-                            "Backgrounds folder switched to the workspace.".into()
+                            "Backgrounds now come from the Kairo folder.".into()
                         });
                         this.load_workspace(cx);
                     }
@@ -421,8 +421,8 @@ impl SettingsWindow {
             Some("Lyrics"),
             None,
             vec![widgets::stacked(
-                "Gloss color",
-                Some("Parenthetical translation lines"),
+                "Translation line color",
+                Some("Lines in brackets under the lyrics"),
                 v_flex()
                     .gap_2()
                     .child(
@@ -433,7 +433,7 @@ impl SettingsWindow {
                             .child(
                                 div().id(ids::GLOSS_PICKER).test_support().child(
                                     ColorPicker::new(&self.gloss_picker)
-                                        .accessibility_label("Gloss color"),
+                                        .accessibility_label("Translation line color"),
                                 ),
                             )
                             .child(
@@ -450,7 +450,7 @@ impl SettingsWindow {
                                             .id(ids::GLOSS)
                                             .appearance(false)
                                             .small()
-                                            .aria_label("Gloss color hex"),
+                                            .aria_label("Translation line color code"),
                                     ),
                             ),
                     )
@@ -522,7 +522,6 @@ impl SettingsWindow {
         );
 
         let updates = self.render_updates(cx);
-        let saved = self.saved == Some(Section::General);
         v_flex()
             .gap_5()
             .child(appearance)
@@ -531,17 +530,7 @@ impl SettingsWindow {
             .child(converter)
             .child(privacy)
             .child(updates)
-            .children(
-                self.save_error
-                    .clone()
-                    .map(|e| widgets::notice("settings-save-error", e, cx)),
-            )
-            .child(widgets::save_bar(
-                Section::General,
-                saved,
-                cx.listener(|this, _, _, cx| this.save(Section::General, cx)),
-                cx,
-            ))
+            .children(self.save_footer(Section::General, cx))
             .into_any_element()
     }
 

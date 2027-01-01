@@ -1197,7 +1197,7 @@ impl ThemeEditor {
                 .text_size(text::XS.size)
                 .text_color(k.text(TextStep::T500))
                 .child(if self.preview_failed() {
-                    "The preview is unavailable. The output engine is not running."
+                    "The screens are not ready yet, so there is no preview."
                 } else {
                     ""
                 })

@@ -1787,7 +1787,7 @@ impl ListenState {
     /// The banner's headline and what happens next; `None` when all is well.
     pub fn notice(self) -> Option<(&'static str, &'static str)> {
         Some(match self {
-            Self::Stopped => ("Transcription stopped", "Pause and resume to retry"),
+            Self::Stopped => ("Listening stopped", "Pause and resume to retry"),
             Self::MicUnavailable => ("Microphone unavailable", "Check the audio input"),
             Self::MicInterrupted => ("Microphone interrupted", "Reconnecting to the input"),
             Self::Offline => (
@@ -1795,7 +1795,7 @@ impl ListenState {
                 "Captions resume when it\u{2019}s back",
             ),
             Self::WeakConnection => ("Weak connection", "Captions may lag"),
-            Self::Reconnecting => ("Reconnecting\u{2026}", "Audio is buffered"),
+            Self::Reconnecting => ("Reconnecting\u{2026}", "Recent audio is kept"),
             Self::Listening => return None,
         })
     }

@@ -34,6 +34,11 @@ pub use tokens::{Appearance, Hue, KairoColors};
 pub struct LiveRailWidth(pub f32);
 impl gpui_kit::Global for LiveRailWidth {}
 
+/// The Live Rail is folded to a thin strip, on every page that shows it.
+#[derive(Clone, Copy, Default)]
+pub struct LiveRailCollapsed(pub bool);
+impl gpui_kit::Global for LiveRailCollapsed {}
+
 /// Registers fonts, key bindings and the theme. Call once, after
 /// `gpui_kit::init`.
 /// How full a level meter is, 0 to 1, on a decibel scale from -60 dBFS

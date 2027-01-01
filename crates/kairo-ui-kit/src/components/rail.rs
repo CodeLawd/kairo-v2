@@ -80,7 +80,7 @@ impl RailItem {
     }
 }
 
-/// A rail item can open a popover (the More menu): "selected" is "its
+/// A rail item can open a popover (a menu): "selected" is "its
 /// popover is open", the lifted look `open` gives.
 impl gpui_kit::component::Selectable for RailItem {
     fn selected(mut self, selected: bool) -> Self {
@@ -119,8 +119,14 @@ impl RenderOnce for RailItem {
             .text_color(if lifted { hue } else { k.text(TextStep::T500) })
             .border_color(transparent_black())
             .bg(selection)
-            .when(!lifted, |this| {
-                this.hover(move |s| s.bg(k.ink(0.05)).text_color(hue))
+            // Always attached: an item that stops tracking hover while active
+            // keeps its hue after another is chosen.
+            .hover(move |s| {
+                if lifted {
+                    s
+                } else {
+                    s.bg(k.ink(0.05)).text_color(hue)
+                }
             })
             .focus_visible(move |s| s.border_2().border_color(hue.opacity(0.6)))
             .child(Icon::new(self.icon.fill()).size_6())

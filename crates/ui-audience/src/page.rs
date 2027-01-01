@@ -1726,7 +1726,7 @@ fn heading(label: &'static str, cx: &App) -> gpui_kit::Div {
         .px_1()
         .text_size(text::LABEL.size)
         .font_weight(FontWeight::SEMIBOLD)
-        .text_color(cx.kairo().text(TextStep::T500))
+        .text_color(cx.kairo().text(TextStep::T400))
         .child(label)
 }
 
@@ -2199,7 +2199,7 @@ impl AudiencePage {
                 h_flex()
                     .group("engage-item")
                     .rounded(radius::md())
-                    .when(is_current && selected, |d| d.bg(k.surface_tertiary))
+                    .when(is_current && selected, |d| d.bg(k.row_selected()))
                     .when(!(is_current && selected), |d| {
                         d.hover(|s| s.bg(k.surface_menu_hover))
                     })
@@ -4898,7 +4898,7 @@ impl Render for AudiencePage {
                             .mt_3()
                             .flex_none()
                             .rounded(radius::md())
-                            .bg(k.tints.live)
+                            .bg(k.tints.red)
                             .px_3()
                             .py_2()
                             .text_size(text::XS.size)

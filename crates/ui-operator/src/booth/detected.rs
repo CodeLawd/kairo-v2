@@ -443,14 +443,14 @@ impl DetectedPanel {
             let (title, body): (SharedString, SharedString) = if offline {
                 (
                     "No internet".into(),
-                    "Scripture detection is using local matching until you're back online.".into(),
+                    "Kairo is finding verses on this computer until you're back online.".into(),
                 )
             } else {
                 (
                     "AI detection unavailable".into(),
                     reason
                         .map(|r| SharedString::from(r.message.clone()))
-                        .unwrap_or_else(|| "Scripture detection is using local matching.".into()),
+                        .unwrap_or_else(|| "Kairo is finding verses on this computer.".into()),
                 )
             };
             out.push(kairo_ui_kit::motion::pop_in(
@@ -494,9 +494,9 @@ impl DetectedPanel {
                     .gap_2()
                     .child(
                         div()
-                            .text_size(text::LABEL.size)
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(k.text(TextStep::T400))
+                            .text_size(text::SM.size)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(k.text_primary)
                             .child("Detected"),
                     )
                     .when(groups > 0, |this| {
@@ -524,8 +524,7 @@ impl DetectedPanel {
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(k.text(TextStep::T400))
                             .tooltip(super::widgets::tip(
-                                "Present confident detections after a countdown · Ctrl+A"
-                                    .to_owned(),
+                                "Show likely verses after a countdown · Ctrl+A".to_owned(),
                             ))
                             .child(coach_anchor("automation"))
                             .child(if compact { "Auto" } else { "Automation mode" })
@@ -916,7 +915,7 @@ impl DetectedPanel {
             .min_w_0()
             .rounded_lg()
             .px_4()
-            .py(px(14.))
+            .py_2()
             .map(|s| {
                 if group_live {
                     s.bg(k.live.opacity(0.7)).text_color(k.white)
@@ -985,7 +984,7 @@ impl DetectedPanel {
                 div()
                     .id(SharedString::from(ids::verse_text(&shown.id)))
                     .test_support()
-                    .mt_1p5()
+                    .mt_1()
                     .w_full()
                     .text_size(text::BASE.size)
                     .line_height(text::BASE.line_height)
@@ -1085,7 +1084,7 @@ impl Render for DetectedPanel {
                     .overflow_y_scroll()
                     .px_4()
                     .py_3()
-                    .child(v_flex().w_full().min_w_0().gap_2().children(rows))
+                    .child(v_flex().w_full().min_w_0().gap_1p5().children(rows))
                     .when(empty, |this| {
                         this.child(
                             v_flex()
@@ -1115,7 +1114,7 @@ impl Render for DetectedPanel {
                                         .child(if transcribing {
                                             "Quoted verses land here as slides. Click one to send it live."
                                         } else {
-                                            "Start the speech pipeline to detect verses as they are read."
+                                            "Start listening to detect verses as they are read."
                                         }),
                                 ),
                         )

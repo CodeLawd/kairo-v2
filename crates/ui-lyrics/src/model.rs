@@ -161,22 +161,34 @@ impl Usage {
     }
 }
 
+/// What [`Lyrics::go_back`] does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Back {
+    Slide(String, usize),
+    Clear,
+}
+
 /// Runs one backend call to completion.
 pub(crate) fn ask(
     backend: &Arc<dyn LyricsBackend>,
     call: LyricsCall,
 ) -> impl Future<Output = Result<LyricsAnswer, String>> + use<> {
-    let (tx, rx) = futures_channel::oneshot::channel();
-    backend.call(
-        call,
-        Box::new(move |result| {
-            let _ = tx.send(result);
-        }),
-    );
+    let answer = answer_to(|reply| backend.call(call, reply));
     async move {
-        rx.await
+        answer
+            .await
             .unwrap_or_else(|_| Err("The request was dropped.".into()))
     }
+}
+
+fn answer_to(
+    send: impl FnOnce(crate::backend::Reply),
+) -> futures_channel::oneshot::Receiver<Result<LyricsAnswer, String>> {
+    let (tx, rx) = futures_channel::oneshot::channel();
+    send(Box::new(move |result| {
+        let _ = tx.send(result);
+    }));
+    rx
 }
 
 pub(crate) fn now_ms() -> f64 {
@@ -247,6 +259,8 @@ pub struct Lyrics {
     transition: ProgramTransition,
     screens: Vec<crate::backend::ScreenTransition>,
     live: Option<(String, usize)>,
+    /// The lyric slide `live` replaced; `None` when no lyric was on screen.
+    previous: Option<(String, usize)>,
     /// The program still shows a lyric. `live` outlasts it, so Next carries on
     /// from the same slide once something else has been up.
     on_screen: bool,
@@ -330,6 +344,7 @@ impl Lyrics {
             transition: snapshot.transition,
             screens: snapshot.screens,
             live: None,
+            previous: None,
             on_screen: true,
             pushing: None,
             push_seq: 0,
@@ -1790,6 +1805,8 @@ impl Lyrics {
         if self.selected.as_deref() != Some(song_id.as_str()) {
             self.select_song(song_id.clone(), cx);
         }
+        let replaced = self.live().map(|(s, i)| (s.to_owned(), i));
+        let before = self.live.clone();
         self.push_seq += 1;
         let seq = self.push_seq;
         self.pushing = Some(index);
@@ -1808,7 +1825,20 @@ impl Lyrics {
                     this.pushing = None;
                 }
                 match answer {
-                    Ok(_) => this.live = Some((song_id, index)),
+                    Ok(_) => {
+                        // A quicker push may have landed while this one ran.
+                        let replaced = if this.live == before {
+                            replaced
+                        } else {
+                            this.live.clone()
+                        };
+                        let now = Some((song_id, index));
+                        // Sending the live slide again replaces nothing.
+                        if replaced != now {
+                            this.previous = replaced;
+                        }
+                        this.live = now;
+                    }
                     Err(e) => this.error = Some(clean_error(&e)),
                 }
                 cx.notify();
@@ -1816,6 +1846,46 @@ impl Lyrics {
         })
         .detach();
         cx.notify();
+    }
+
+    /// What Back to previous would do now. `None` while nothing from here is
+    /// on screen, so it never replaces what something else put up.
+    pub fn back(&self) -> Option<Back> {
+        self.live()?;
+        if self.busy || self.pushing.is_some() || self.quick_edit.is_some() {
+            return None;
+        }
+        match &self.previous {
+            None => Some(Back::Clear),
+            Some((id, index)) => self
+                .song(id)
+                .filter(|s| *index < crate::grid::slide_count(s))
+                .map(|_| Back::Slide(id.clone(), *index)),
+        }
+    }
+
+    /// Puts back the slide the live one replaced, or takes the live one off
+    /// the screens when no lyric was up before it.
+    pub fn go_back(&mut self, cx: &mut Context<Self>) -> bool {
+        match self.back() {
+            None => return false,
+            Some(Back::Slide(song, index)) => self.push_slide(song, index, cx),
+            Some(Back::Clear) => {
+                self.error = None;
+                let answer = answer_to(|reply| self.backend.clear_slide(reply));
+                cx.spawn(async move |this, cx| {
+                    if let Ok(Err(e)) = answer.await {
+                        let _ = this.update(cx, |this, cx| {
+                            this.error = Some(clean_error(&e));
+                            cx.notify();
+                        });
+                    }
+                })
+                .detach();
+                cx.notify();
+            }
+        }
+        true
     }
 
     /// A plain click on a card of the open song: go live, or pick while

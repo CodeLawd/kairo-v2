@@ -232,6 +232,14 @@ fn now_ms() -> f64 {
 }
 
 impl LyricsBackend for ServicesLyrics {
+    fn clear_slide(&self, reply: ui_lyrics::backend::Reply) {
+        let services = self.services.clone();
+        self.services.runtime().spawn(async move {
+            services.orchestrator.clear_text().await;
+            reply(Ok(LyricsAnswer::Done));
+        });
+    }
+
     fn snapshot(&self) -> LyricsSnapshot {
         let services = &self.services;
         let all = services

@@ -1723,7 +1723,7 @@ impl ApplicationServices {
             match request {
                 Bootstrap { generation } => services.bootstrap(generation).await,
                 // The UI side handles these (`open_operator_window`).
-                SignOut | ShowTips | ShowAbout => {}
+                SignOut | ShowTips | ShowAbout | ClearAll | ClearLayer(_) => {}
                 WindowFocused => {
                     services
                         .core

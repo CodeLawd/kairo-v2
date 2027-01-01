@@ -68,7 +68,7 @@ fn the_top_bar_and_rail_are_named_and_pressable(cx: &mut TestAppContext) {
 
     // Every rail button, in rail order, and the current one is selected.
     let rail: Vec<_> = [
-        "Operator", "Bible", "Lyrics", "Slides", "Engage", "Web", "More",
+        "Operator", "Bible", "Lyrics", "Slides", "Engage", "Web", "Prompter", "Theme", "Screens",
     ]
     .iter()
     .map(|name| {
@@ -95,15 +95,8 @@ fn the_top_bar_and_rail_are_named_and_pressable(cx: &mut TestAppContext) {
         assert_eq!(selected.len(), 1, "{route:?}: {selected:?}");
     }
 
-    // A workspace from the More menu selects the More button.
-    cx.update(|cx| shell.update(cx, |s, cx| s.navigate(Route::Theme, cx)));
-    let t = tree(cx, handle);
-    assert_eq!(t.named("More").selected, Some(true));
-    cx.update(|cx| shell.update(cx, |s, cx| s.navigate(Route::Operator, cx)));
-    let t = tree(cx, handle);
-
     // The footer's popover buttons open from VoiceOver as well as the mouse.
-    for name in ["More", "Account"] {
+    for name in ["Screens", "Account"] {
         assert!(t.named(name).pressable(), "{name}");
     }
 }
@@ -111,19 +104,18 @@ fn the_top_bar_and_rail_are_named_and_pressable(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn rail_popovers_still_open_with_the_mouse(cx: &mut TestAppContext) {
     let (handle, _) = open(cx);
-    for button in ["rail-apps", "account"] {
-        assert!(tree(cx, handle).with_role("Dialog").is_empty());
-        cx.update_window(handle, |_, window, cx| window.click(button, cx))
-            .unwrap();
-        // An open Kit popover is a non-modal dialog node.
-        assert_eq!(
-            tree(cx, handle).with_role("Dialog").len(),
-            1,
-            "{button} popover did not open"
-        );
-        cx.update_window(handle, |_, window, cx| window.press("escape", cx))
-            .unwrap();
-    }
+    let button = "account";
+    assert!(tree(cx, handle).with_role("Dialog").is_empty());
+    cx.update_window(handle, |_, window, cx| window.click(button, cx))
+        .unwrap();
+    // An open Kit popover is a non-modal dialog node.
+    assert_eq!(
+        tree(cx, handle).with_role("Dialog").len(),
+        1,
+        "{button} popover did not open"
+    );
+    cx.update_window(handle, |_, window, cx| window.press("escape", cx))
+        .unwrap();
 }
 
 /// Radix `AlertDialog`: focus moves in, Tab stays inside, Escape closes and

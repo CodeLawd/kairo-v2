@@ -493,7 +493,7 @@ impl Render for QueueSearch {
                         .items_start()
                         .gap_2()
                         .px_2p5()
-                        .py_2()
+                        .py_1p5()
                         .cursor_pointer()
                         .when(selected, |s| s.bg(k.row_selected()))
                         .when(!selected, |s| s.hover(|s| s.bg(k.surface_tertiary)))
@@ -656,7 +656,7 @@ impl QueuePanel {
                     .gap_2()
                     .rounded_md()
                     .px_2p5()
-                    .py_2()
+                    .py_1p5()
                     .when(!is_busy, |s| s.cursor_pointer())
                     .when(live, |s| s.bg(k.tints.live))
                     .when(!live, |s| s.hover(|s| s.bg(k.surface)))
@@ -785,7 +785,7 @@ impl QueuePanel {
                         .text_center()
                         .text_size(text::MICRO.size)
                         .text_color(k.text(TextStep::T600))
-                        .child("Stage verses here with + on a detection, or search above. Click a row to put it on screen."),
+                        .child("Add verses here with + on a detected verse, or search above. Click a row to put it on screen."),
                 )
                 .into_any_element();
         }
@@ -926,7 +926,7 @@ impl QueuePanel {
                 .gap_2()
                 .rounded_md()
                 .px_2p5()
-                .py_2()
+                .py_1p5()
                 .when(live, |s| s.bg(k.tints.live))
                 .when(!live, |s| s.hover(|s| s.bg(k.surface_secondary)))
                 .child(content)

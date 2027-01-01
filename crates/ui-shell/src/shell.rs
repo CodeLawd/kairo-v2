@@ -21,6 +21,8 @@ use std::time::{Duration, Instant};
 
 /// The update toast's time on screen.
 pub const TOAST_FOR: Duration = Duration::from_millis(12_000);
+/// How long the first ⌘1 waits for the second while something is live.
+pub const SCREENS_OFF_WINDOW: Duration = Duration::from_secs(3);
 /// The feedback popover closes this long after the thank-you.
 pub const FEEDBACK_CLOSE_AFTER: Duration = Duration::from_millis(2_200);
 /// The longest feedback message (`FEEDBACK_MAX_CHARS`).
@@ -111,7 +113,11 @@ pub struct Shell {
     /// The operator clicked into the open panel: hovering other rows leaves it open.
     pub(crate) account_pinned: bool,
     /// The rail's Apps menu is open.
-    pub(crate) apps_open: bool,
+    /// The header's small live preview, for pages without the live rail.
+    pub(crate) mini_live: Option<AnyView>,
+    /// ⌘1 was pressed once while something was live; a second press within
+    /// [`SCREENS_OFF_WINDOW`] turns the audience screens off.
+    pub(crate) screens_off_armed: Option<Task<()>>,
     /// A closed overlay's view, kept on screen while it fades out.
     pub(crate) overlay_leaving: Option<(AnyView, Task<()>)>,
     pub(crate) feedback_kind: FeedbackKind,
@@ -261,7 +267,8 @@ impl Shell {
             account_open: false,
             account_page: AccountPage::Menu,
             account_pinned: false,
-            apps_open: false,
+            mini_live: None,
+            screens_off_armed: None,
             overlay_leaving: None,
             feedback_kind: FeedbackKind::Idea,
             feedback_input,
@@ -684,6 +691,40 @@ impl Shell {
 
     /// Turns every Audience (`stage = false`) or Stage screen on or off, or
     /// opens Screens to add one when there is none.
+    /// ⌘1 and Screens → Turn Off: turning the audience screens off while
+    /// something is live takes a second press. Turning them on never does.
+    pub(crate) fn toggle_audience_from_key(&mut self, cx: &mut Context<Self>) {
+        let text_live = self
+            .state
+            .live_label
+            .as_deref()
+            .is_some_and(|l| !l.trim().is_empty());
+        let turning_off = self.state.audience_on == Some(true);
+        if turning_off
+            && (text_live || self.media_live.is_some())
+            && self.screens_off_armed.is_none()
+        {
+            self.screens_off_armed = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(SCREENS_OFF_WINDOW).await;
+                let _ = this.update(cx, |this, cx| {
+                    this.screens_off_armed = None;
+                    cx.notify();
+                });
+            }));
+            cx.notify();
+            return;
+        }
+        self.screens_off_armed = None;
+        cx.notify();
+        self.toggle_screen_group(false, cx);
+    }
+
+    /// The header's small live preview.
+    pub fn set_mini_live(&mut self, view: AnyView, cx: &mut Context<Self>) {
+        self.mini_live = Some(view);
+        cx.notify();
+    }
+
     pub(crate) fn toggle_screen_group(&mut self, stage: bool, cx: &mut Context<Self>) {
         let state = if stage {
             self.state.stage_on

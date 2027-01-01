@@ -115,7 +115,7 @@ impl Teleprompter {
                     .child(
                         div()
                             .flex_1()
-                            .text_size(text::BASE.size)
+                            .text_size(text::SM.size)
                             .font_weight(FontWeight::SEMIBOLD)
                             .child("Scripts"),
                     )

@@ -936,7 +936,7 @@ impl ScreensWindow {
                         .text_size(text::XS.size)
                         .text_color(k.text_primary)
                         .cursor_pointer()
-                        .when(current, |el| el.bg(k.surface_elevated))
+                        .when(current, |el| el.bg(k.row_current()))
                         .when(!current, |el| el.hover(move |s| s.bg(k.ink(0.05))))
                         .child(Icon::new(icon).size(px(15.)))
                         .child(label)

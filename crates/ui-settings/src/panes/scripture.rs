@@ -143,7 +143,7 @@ impl SettingsWindow {
     pub fn pick_translation(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
         if !needs_download(&self.translations, &id) {
             self.settings.scripture.default_translation = id;
-            cx.notify();
+            self.changed(Section::Scripture, cx);
             return;
         }
         let Some(option) = self.translations.iter().find(|t| t.id == id).cloned() else {
@@ -181,6 +181,7 @@ impl SettingsWindow {
                             this.translations = list;
                         }
                         this.settings.scripture.default_translation = id;
+                        this.changed(Section::Scripture, cx);
                         this.open_library(cx);
                     }
                     Err(error) => alert(error, window, cx),
@@ -557,7 +558,7 @@ impl SettingsWindow {
                         div().flex_1().child(
                             Slider::new(&self.confidence)
                                 .disabled(!sc.auto_mode)
-                                .accessibility_label("Confidence threshold range slider"),
+                                .accessibility_label("Confidence"),
                         ),
                     )
                     .child(
@@ -600,29 +601,29 @@ impl SettingsWindow {
                             };
                             entity.update(cx, |this, cx| {
                                 this.settings.scripture.auto_present_delay_sec = value;
-                                cx.notify();
+                                this.changed(Section::Scripture, cx);
                             })
                         }
                     }),
                 cx,
             ))
             .child(widgets::row(
-                "Debounce",
-                Some("Minimum gap between suggestions"),
+                "Time between suggestions",
+                Some("Shortest wait before another verse is suggested"),
                 number(
                     ids::DEBOUNCE,
                     &self.debounce,
-                    "Detection debounce duration in seconds",
+                    "Seconds between suggestions",
                 ),
                 cx,
             ))
             .child(widgets::row(
-                "Context window",
-                Some("Transcript sent for analysis"),
+                "Look back",
+                Some("How much recent speech Kairo checks for a verse"),
                 number(
                     ids::CONTEXT,
                     &self.context_window,
-                    "Context window size in seconds",
+                    "Seconds of speech to look back over",
                 ),
                 cx,
             ));
@@ -640,7 +641,7 @@ impl SettingsWindow {
                         move |on, _, cx| {
                             entity.update(cx, |this, cx| {
                                 this.settings.scripture.auto_mode = on;
-                                cx.notify();
+                                this.changed(Section::Scripture, cx);
                             })
                         }
                     }),
@@ -667,17 +668,7 @@ impl SettingsWindow {
             .child(library_group)
             .child(auto_group)
             .child(timing_group)
-            .children(
-                self.save_error
-                    .clone()
-                    .map(|e| widgets::notice("settings-save-error", e, cx)),
-            )
-            .child(widgets::save_bar(
-                Section::Scripture,
-                self.saved == Some(Section::Scripture),
-                cx.listener(|this, _, _, cx| this.save(Section::Scripture, cx)),
-                cx,
-            ))
+            .children(self.save_footer(Section::Scripture, cx))
             .into_any_element()
     }
 

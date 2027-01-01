@@ -870,7 +870,7 @@ impl WebPage {
                 h_flex()
                     .group("web-bookmark")
                     .rounded(radius::md())
-                    .when(selected, |d| d.bg(k.surface_tertiary))
+                    .when(selected, |d| d.bg(k.row_selected()))
                     .when(!selected, |d| d.hover(|s| s.bg(k.surface_menu_hover)))
                     .child(
                         h_flex()

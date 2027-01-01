@@ -193,11 +193,12 @@ impl RenderOnce for ToolbarButton {
             .px_1()
             .when(self.disabled, |this| this.opacity(0.4))
             .focus_visible(move |s| s.border_1().border_color(k.white.opacity(0.3)))
-            .tooltip({
+            // Its open popover hangs right below; a tooltip would cover it.
+            .when(!self.selected, |this| {
                 let title = self.title.clone();
-                move |window, cx| {
+                this.tooltip(move |window, cx| {
                     gpui_kit::component::tooltip::Tooltip::new(title.clone()).build(window, cx)
-                }
+                })
             })
             .child(
                 div()

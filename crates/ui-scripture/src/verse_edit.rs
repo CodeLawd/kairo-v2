@@ -574,7 +574,9 @@ impl VerseEditor {
                     .py_1p5()
                     .rounded(radius::lg())
                     .cursor_pointer()
-                    .when(selected, |d| d.bg(k.accent[5]).text_color(k.on_accent))
+                    .when(selected, |d| {
+                        d.bg(k.row_selected()).text_color(k.text_primary)
+                    })
                     .when(!selected, |d| d.hover(|s| s.bg(k.surface_tertiary)))
                     .on_click(cx.listener(move |this, _, window, cx| this.select(i, window, cx)))
                     .child(
@@ -609,7 +611,7 @@ impl VerseEditor {
                                 .mt_1()
                                 .size_1p5()
                                 .rounded_full()
-                                .bg(if selected { k.on_accent } else { k.accent[5] }),
+                                .bg(k.accent[5]),
                         )
                     })
             })

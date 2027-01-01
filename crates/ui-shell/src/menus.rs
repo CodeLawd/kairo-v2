@@ -5,8 +5,8 @@
 //! In, Zoom Out and Actual Size drive the persisted interface scale.
 
 use crate::keymap::{
-    About, ActualSize, BringAllToFront, CheckForUpdates, CloseWindow, Hide, HideOthers, Import,
-    ImportKindValue, Minimize, OpenCaptureSettings, OpenScreenThemes, OpenWorkspace, Quit,
+    About, ActualSize, BringAllToFront, CheckForUpdates, ClearAll, CloseWindow, Hide, HideOthers,
+    Import, ImportKindValue, Minimize, OpenCaptureSettings, OpenScreenThemes, OpenWorkspace, Quit,
     RouteValue, ShowAll, SongSearch, ToggleAudienceScreens, ToggleCapture, ToggleFullScreen,
     ToggleMediaBin, ToggleScreens, ToggleStageScreens, WhatsNew, ZoomIn, ZoomOut, ZoomWindow,
 };
@@ -75,6 +75,8 @@ pub fn screens_menu(state: ScreensMenu) -> Menu {
             MenuItem::separator(),
             heading("Stage"),
             group_switch(state.stage_on, ToggleStageScreens),
+            MenuItem::separator(),
+            MenuItem::action("Clear All", ClearAll),
             MenuItem::separator(),
             MenuItem::action("Configure Screens…", ToggleScreens),
             MenuItem::separator(),
@@ -323,6 +325,8 @@ mod tests {
                 "Stage",
                 "Set Up…",
                 "-",
+                "Clear All",
+                "-",
                 "Configure Screens…",
                 "-",
                 "Start Capture",
@@ -337,7 +341,7 @@ mod tests {
         let on = names(&on);
         assert_eq!(on[1], "Turn On");
         assert_eq!(on[5], "Turn Off");
-        assert_eq!(on[9], "Stop Capture");
+        assert_eq!(on[11], "Stop Capture");
     }
 
     #[test]

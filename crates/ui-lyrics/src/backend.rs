@@ -240,6 +240,11 @@ pub trait LyricsBackend: Send + Sync + 'static {
     /// Starts pushing to `sink` until the guard drops.
     fn listen(&self, sink: FeedSink) -> Listening;
     fn call(&self, call: LyricsCall, reply: Reply);
+    /// Takes the slide off the screens, keeping what plays behind it; answers
+    /// once it is done.
+    fn clear_slide(&self, reply: Reply) {
+        reply(Err("This slide could not be taken off the screens.".into()));
+    }
     /// Byte ranges of misspelt words in `text` (the system spell checker);
     /// none where the platform has no checker.
     fn misspelled(&self, _text: &str) -> Vec<std::ops::Range<usize>> {

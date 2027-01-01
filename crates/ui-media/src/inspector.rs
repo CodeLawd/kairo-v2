@@ -925,7 +925,7 @@ impl Inspector {
                         }
                         menu
                     }))
-                    .when(self.fit.is_none(), |d| d.child(div().text_size(text::XS.size).text_color(k.text(TextStep::T400)).child("The preview shows the full source. Each output uses its own scaling.")))
+                    .when(self.fit.is_none(), |d| d.child(div().text_size(text::XS.size).text_color(k.text(TextStep::T400)).child("The preview shows the whole picture. Each screen fits it in its own way.")))
                     .when(still, |d| {
                         d.child(div().text_size(text::XS.size).font_weight(FontWeight::SEMIBOLD).child("Motion"))
                             .child(label("Camera"))

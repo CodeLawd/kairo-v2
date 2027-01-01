@@ -438,6 +438,32 @@ fn the_transport_drives_the_engine_video(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_rail_folds_and_remembers_it(cx: &mut TestAppContext) {
+    setup(cx);
+    let state = Arc::new(Memory::default());
+    let opened = open(cx, Fake::new(true), state.clone());
+    settle(cx, &opened);
+    click(cx, &opened, "live-rail-collapse");
+    settle(cx, &opened);
+    assert_eq!(
+        state.get(ui_operator::layout::PREVIEW_COLLAPSED_KEY),
+        Some(json!(true))
+    );
+    assert_eq!(label(cx, &opened, "live-monitor"), None);
+    click(cx, &opened, "live-rail-expand");
+    settle(cx, &opened);
+    assert_eq!(
+        state.get(ui_operator::layout::PREVIEW_COLLAPSED_KEY),
+        Some(json!(false))
+    );
+    cx.update_window(opened.handle, |_, window, _| {
+        assert!(window.try_find("live-monitor").is_some());
+        assert!(window.try_find("live-rail-expand").is_none());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn panel_widths_persist_in_ui_state(cx: &mut TestAppContext) {
     setup(cx);
     let state = Arc::new(Memory::default());

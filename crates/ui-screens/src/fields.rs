@@ -497,7 +497,7 @@ impl ScreensWindow {
                 let notes = if s.ndi_audio {
                     Vec::new()
                 } else {
-                    vec!["This machine’s NDI library can only send video. Sound needs the NDI 6 runtime Kairo ships for your platform.".into()]
+                    vec!["NDI on this computer can only send video. Sound needs NDI 6.".into()]
                 };
                 body = body.child(rows_and_notes(vec![sound], notes, cx));
             }
@@ -1334,7 +1334,7 @@ impl ScreensWindow {
         let mut transition_rows = vec![row("Transition", transition_choice, cx)];
         let mut body = v_flex()
             .gap_5()
-            .child(muted("Which layers each screen shows, how slides change, and a check of everything a push depends on.", cx))
+            .child(muted("Which layers each screen shows, how slides change, and a check that everything is ready to go live.", cx))
             .child(
                 v_flex().gap_2().child(heading("Looks")).child(
                     div()
@@ -1406,7 +1406,11 @@ impl ScreensWindow {
                 .iter()
                 .filter(|o| o.kind == OverlayOutputKind::Ndi)
                 .all(|o| snapshot.outputs.get(&o.id).is_some_and(|s| s.0));
-            steps.push(("NDI sender running".into(),ready,"The NDI runtime failed to load or the sender could not start — check the logs. Other screens still work.".into()));
+            steps.push((
+                "NDI feed running".into(),
+                ready,
+                "NDI could not start on this computer. Other screens still work.".into(),
+            ));
         }
         let count = steps.iter().filter(|s| !s.1).count();
         let summary = if count == 0 {

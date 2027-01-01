@@ -39,6 +39,7 @@ struct State {
     calls: Vec<LyricsCall>,
     sink: Option<FeedSink>,
     script: Option<Script>,
+    cleared: usize,
 }
 
 struct Core(Mutex<State>);
@@ -120,6 +121,10 @@ impl LyricsBackend for Core {
     fn listen(&self, sink: FeedSink) -> Listening {
         self.0.lock().unwrap().sink = Some(sink);
         Box::new(())
+    }
+    fn clear_slide(&self, reply: Reply) {
+        self.0.lock().unwrap().cleared += 1;
+        reply(Ok(LyricsAnswer::Done));
     }
     fn call(&self, call: LyricsCall, reply: Reply) {
         let mut state = self.0.lock().unwrap();
@@ -2124,4 +2129,84 @@ fn searching_an_open_song_marks_its_matches_and_hides_nothing(cx: &mut TestAppCo
         exists(cx, &opened, &song_ids::found(&other, false))
             || exists(cx, &opened, &song_ids::found(&other, true))
     );
+}
+
+#[gpui_kit::test]
+fn backspace_goes_back_to_the_slide_before(cx: &mut TestAppContext) {
+    use ui_lyrics::model::Back;
+    let core = grid_core();
+    let opened = open_song(cx, core.clone(), "x");
+    let back = |cx: &mut TestAppContext| read(cx, &opened, |m| m.back());
+    let sent = |slide: usize| ("x".to_string(), slide);
+    assert_eq!(back(cx), None, "nothing is live yet");
+
+    // The first slide replaced no lyric: going back takes it off.
+    click(cx, &opened, &song_ids::slide(0));
+    assert_eq!(back(cx), Some(Back::Clear));
+    press(cx, &opened, "backspace");
+    assert_eq!(core.0.lock().unwrap().cleared, 1);
+    assert_eq!(pushes(&core), [sent(0)]);
+
+    // Back and back again swaps the last two; sending the live slide again
+    // does not lose the one before it.
+    click(cx, &opened, &song_ids::slide(3));
+    click(cx, &opened, &song_ids::slide(3));
+    press(cx, &opened, "backspace");
+    assert_eq!(pushes(&core).last(), Some(&sent(0)));
+    click(cx, &opened, song_ids::BACK);
+    assert_eq!(pushes(&core).last(), Some(&sent(3)));
+
+    // Typing in the search, or picked slides, leave the screens alone.
+    let before = pushes(&core).len();
+    click(cx, &opened, song_ids::SEARCH);
+    press(cx, &opened, "backspace");
+    focus_song(cx, &opened);
+    act(cx, &opened, |m, cx| {
+        m.pick_slide(1, PickGesture::Toggle, cx)
+    });
+    press(cx, &opened, "backspace");
+    act(cx, &opened, |m, cx| m.clear_slide_picks(cx));
+
+    // Something else went up since: it stays.
+    core.push(LyricsFeed::OnScreen(false));
+    draw(cx, &opened);
+    assert_eq!(back(cx), None);
+    press(cx, &opened, "backspace");
+    assert_eq!(pushes(&core).len(), before);
+    assert_eq!(core.0.lock().unwrap().cleared, 1);
+
+    // A slide sent over it replaced no lyric.
+    click(cx, &opened, &song_ids::slide(1));
+    core.push(LyricsFeed::OnScreen(true));
+    draw(cx, &opened);
+    assert_eq!(back(cx), Some(Back::Clear));
+}
+
+#[gpui_kit::test]
+fn hotkeys_show_as_on_only_while_a_letter_would_fire(cx: &mut TestAppContext) {
+    let opened = open_song(cx, grid_core(), "x");
+    assert!(!exists(cx, &opened, song_ids::HOTKEYS_ON), "no focus yet");
+    focus_song(cx, &opened);
+    draw(cx, &opened);
+    draw(cx, &opened);
+    assert!(exists(cx, &opened, song_ids::HOTKEYS_ON));
+    click(cx, &opened, song_ids::SEARCH);
+    draw(cx, &opened);
+    assert!(!exists(cx, &opened, song_ids::HOTKEYS_ON), "typing");
+    press(cx, &opened, "escape");
+    draw(cx, &opened);
+    assert!(exists(cx, &opened, song_ids::HOTKEYS_ON));
+    act(cx, &opened, |m, cx| m.set_hotkeys(false, cx));
+    assert!(!exists(cx, &opened, song_ids::HOTKEYS_ON), "no hotkeys");
+}
+
+#[gpui_kit::test]
+fn the_import_card_shrinks_once_there_are_songs(cx: &mut TestAppContext) {
+    let core = Core::new(LyricsSnapshot::default());
+    let opened = open(cx, core.clone());
+    assert!(exists(cx, &opened, ids::UPLOAD_FORMATS));
+    core.push(LyricsFeed::Songs(vec![song("a", "Amazing Grace", "", 1.0)]));
+    draw(cx, &opened);
+    assert!(exists(cx, &opened, ids::UPLOAD_LYRICS));
+    assert!(!exists(cx, &opened, ids::UPLOAD_FORMATS));
 }

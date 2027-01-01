@@ -57,6 +57,10 @@ pub mod ids {
     pub const TITLE: &str = "settings-title";
     /// "Loading settings…".
     pub const LOADING: &str = "settings-loading";
+    /// A setting found by the search: `settings-match-<name>`.
+    pub fn matched(name: &str) -> String {
+        format!("settings-match-{name}")
+    }
     /// A section's Save button: `settings-save-<section id>`.
     pub fn save(section: &str) -> String {
         format!("settings-save-{section}")
@@ -104,7 +108,12 @@ pub struct SettingsWindow {
     pub(crate) loading: bool,
     pub(crate) load_error: Option<SharedString>,
     pub(crate) saved: Option<Section>,
-    pub(crate) save_error: Option<SharedString>,
+    pub(crate) save_error: Option<(Section, SharedString)>,
+    /// A write is under way; changes made meanwhile wait in `resave`.
+    saving: bool,
+    resave: Vec<Section>,
+    /// A number was typed and its field not left yet.
+    unsaved_number: Option<Section>,
     saved_timer: Option<Task<()>>,
     _age_clock: Task<()>,
     // General.
@@ -241,12 +250,18 @@ impl SettingsWindow {
                 if let SliderEvent::Change(value) = event {
                     this.settings.display.font_size = value.start().round() as f64;
                     cx.notify();
+                } else {
+                    // Saved on release: the size change would move the
+                    // slider under the pointer.
+                    this.changed(Section::General, cx);
                 }
             }),
             cx.subscribe(&transcript_size, |this, _, event: &SliderEvent, cx| {
                 if let SliderEvent::Change(value) = event {
                     this.settings.display.transcription_font_size = value.start().round() as f64;
                     cx.notify();
+                } else {
+                    this.changed(Section::General, cx);
                 }
             }),
             cx.subscribe(&confidence, |this, _, event: &SliderEvent, cx| {
@@ -255,6 +270,8 @@ impl SettingsWindow {
                     this.settings.scripture.confidence_threshold =
                         (value.start() as f64 * 100.0).round() / 100.0;
                     cx.notify();
+                } else {
+                    this.changed(Section::Scripture, cx);
                 }
             }),
             cx.subscribe_in(&gloss, window, Self::on_gloss),
@@ -314,6 +331,9 @@ impl SettingsWindow {
             load_error: None,
             saved: None,
             save_error: None,
+            saving: false,
+            resave: Vec::new(),
+            unsaved_number: None,
             saved_timer: None,
             _age_clock: cx.spawn(async move |this, cx| {
                 loop {
@@ -436,6 +456,7 @@ impl SettingsWindow {
     }
 
     fn on_section_shown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.save_number(cx);
         self.scroll.set_offset(gpui_kit::point(px(0.), px(0.)));
         // Only the Audio pane listens to the microphone, as the meter lives
         // and dies with `AudioSection`.
@@ -456,8 +477,10 @@ impl SettingsWindow {
         cx.notify();
     }
 
-    /// Stops the meter: the window is going away.
+    /// Stops the meter and saves a number still being typed: the window is
+    /// going away.
     pub fn close(&mut self, cx: &mut Context<Self>) {
+        self.save_number(cx);
         self.close_audio(cx);
         self.close_companion(cx);
     }
@@ -586,7 +609,7 @@ impl SettingsWindow {
         }
         self.settings.lyrics.gloss_color = value.clone();
         if crate::model::is_hex_color(value.trim()) {
-            self.persist("lyrics", cx);
+            self.changed(Section::General, cx);
         }
         cx.notify();
     }
@@ -607,12 +630,23 @@ impl SettingsWindow {
         };
         match event {
             InputEvent::Change => {
-                match kind {
-                    NumberKind::MaxVerses => self.settings.overlay.max_verses = value,
-                    NumberKind::Debounce => self.settings.scripture.debounce_interval = value,
-                    NumberKind::ContextWindow => {
-                        self.settings.scripture.context_window_size = value
+                let (section, stored) = match kind {
+                    NumberKind::MaxVerses => {
+                        (Section::Overlay, &mut self.settings.overlay.max_verses)
                     }
+                    NumberKind::Debounce => (
+                        Section::Scripture,
+                        &mut self.settings.scripture.debounce_interval,
+                    ),
+                    NumberKind::ContextWindow => (
+                        Section::Scripture,
+                        &mut self.settings.scripture.context_window_size,
+                    ),
+                };
+                // Loading the stored value into the field is not an edit.
+                if *stored != value {
+                    *stored = value;
+                    self.unsaved_number = Some(section);
                 }
                 cx.notify();
             }
@@ -622,6 +656,7 @@ impl SettingsWindow {
                 if text != shown {
                     field.update(cx, |input, cx| input.set_value(shown, window, cx));
                 }
+                self.save_number(cx);
             }
             InputEvent::Focus => {}
         }
@@ -647,11 +682,12 @@ impl SettingsWindow {
             DisplayTheme::System => kairo_ui_kit::theme::appearance_of(window.appearance()),
         };
         kairo_ui_kit::set_appearance(appearance, Some(window), cx);
-        self.persist("display", cx);
+        self.changed(Section::General, cx);
         cx.notify();
     }
 
-    /// A privacy choice takes effect the moment it is made, not on Save.
+    /// A privacy choice takes effect the moment it is made, whatever else
+    /// could not be read or saved.
     pub(crate) fn set_usage(
         &mut self,
         share: Option<bool>,
@@ -685,12 +721,67 @@ impl SettingsWindow {
 
     // ── Saving ──────────────────────────────────────────────────────────
 
-    /// The Save button of `section`.
+    /// Saves `section` after a change. When the settings could not be read
+    /// the pane shows defaults, and writing those takes the Save button.
+    pub(crate) fn changed(&mut self, section: Section, cx: &mut Context<Self>) {
+        if self.load_error.is_none() {
+            self.save(section, cx);
+        }
+        cx.notify();
+    }
+
+    /// Saves a typed number once its field is left: half a number is a
+    /// different setting.
+    fn save_number(&mut self, cx: &mut Context<Self>) {
+        if let Some(section) = self.unsaved_number.take() {
+            self.changed(section, cx);
+        }
+    }
+
+    /// The error and Save button of `section`, only when saving by itself
+    /// failed or must wait for the button.
+    pub(crate) fn save_footer(&self, section: Section, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let error = self
+            .save_error
+            .as_ref()
+            .filter(|(failed, _)| *failed == section)
+            .map(|(_, error)| error.clone());
+        if error.is_none() && self.load_error.is_none() {
+            return Vec::new();
+        }
+        let bar = widgets::save_bar(
+            section,
+            self.saved == Some(section),
+            cx.listener(move |this, _, _, cx| this.save(section, cx)),
+            cx,
+        );
+        error
+            .map(|e| widgets::notice("settings-save-error", e, cx))
+            .into_iter()
+            .chain([bar])
+            .collect()
+    }
+
+    /// Writes `section` as it stands. Writes go one at a time, so a slow one
+    /// never lands on top of a newer value.
     pub fn save(&mut self, section: Section, cx: &mut Context<Self>) {
-        self.save_error = None;
+        if self.saving {
+            if !self.resave.contains(&section) {
+                self.resave.push(section);
+            }
+            return;
+        }
+        if self.save_error.as_ref().is_some_and(|(s, _)| *s == section) {
+            self.save_error = None;
+        }
         let writes: Vec<(&'static str, Value)> = match section {
+            // A half-typed color stays out of the file.
             Section::General => ["display", "lyrics"]
                 .into_iter()
+                .filter(|k| {
+                    *k != "lyrics"
+                        || crate::model::is_hex_color(self.settings.lyrics.gloss_color.trim())
+                })
                 .filter_map(|k| section_value(&self.settings, k).map(|v| (k, v)))
                 .collect(),
             Section::Scripture => section_value(&self.settings, "scripture")
@@ -715,18 +806,22 @@ impl SettingsWindow {
             }
             Section::ApiKeys | Section::Shortcuts | Section::Account | Section::Companion => return,
         };
+        self.saving = true;
+        // Held, not weak: a change queued behind this write is still saved
+        // when the window closes first.
+        let this = cx.entity();
         let requests: Vec<_> = writes
             .into_iter()
             .map(|(k, v)| self.backend.set_section(k, v))
             .collect();
-        cx.spawn(async move |this, cx| {
+        cx.spawn(async move |_, cx| {
             let mut failure = None;
             for request in requests {
                 if let Err(error) = request.await {
                     failure = Some(error);
                 }
             }
-            let _ = this.update(cx, |this, cx| this.saved_result(section, failure, cx));
+            this.update(cx, |this, cx| this.saved_result(section, failure, cx));
         })
         .detach();
     }
@@ -737,7 +832,9 @@ impl SettingsWindow {
         let backend = self.backend.clone();
         let set_audio = audio.map(|v| backend.set_section("audio", v));
         let current = backend.get_section("presentation");
-        cx.spawn(async move |this, cx| {
+        self.saving = true;
+        let this = cx.entity();
+        cx.spawn(async move |_, cx| {
             let mut failure = None;
             if let Some(request) = set_audio
                 && let Err(error) = request.await
@@ -760,7 +857,7 @@ impl SettingsWindow {
                 }
                 Err(error) => failure = Some(error),
             }
-            let _ = this.update(cx, |this, cx| {
+            this.update(cx, |this, cx| {
                 this.saved_result(Section::Audio, failure, cx)
             });
         })
@@ -781,8 +878,13 @@ impl SettingsWindow {
             }
             Some(error) => {
                 tracing::warn!(%error, section = section.id(), "[Settings] save failed");
-                self.save_error = Some(format!("Couldn’t save: {error}").into());
+                self.save_error = Some((section, format!("Couldn’t save: {error}").into()));
             }
+        }
+        self.saving = false;
+        if !self.resave.is_empty() {
+            let next = self.resave.remove(0);
+            self.save(next, cx);
         }
         cx.notify();
     }
@@ -939,10 +1041,10 @@ impl SettingsWindow {
                                         .py_3()
                                         .text_size(text::XS.size)
                                         .text_color(k.text(TextStep::T500))
-                                        .child("No matches"),
+                                        .child(format!("No settings match “{}”.", query.trim())),
                                 )
                             })
-                            .children(items.into_iter().map(|section| {
+                            .children(items.into_iter().flat_map(|section| {
                                 let active = section == current;
                                 let selection = kairo_ui_kit::motion::selection(
                                     ("settings-selection", section.id()),
@@ -950,8 +1052,39 @@ impl SettingsWindow {
                                     window,
                                     cx,
                                 );
+                                let found = crate::model::matching_settings(section, &query)
+                                    .into_iter()
+                                    .map(|name| {
+                                        let entity = entity.clone();
+                                        h_flex()
+                                            .id(SharedString::from(ids::matched(name)))
+                                            .test_support()
+                                            .role(Role::Link)
+                                            .aria_label(format!("{name}, in {}", section.label()))
+                                            .tab_index(0)
+                                            .w_full()
+                                            .items_center()
+                                            .rounded(radius::md())
+                                            .pl(px(33.))
+                                            .pr(px(10.))
+                                            .h_6()
+                                            .text_size(text::XS.size)
+                                            .text_color(k.text(TextStep::T400))
+                                            .cursor_pointer()
+                                            .hover(|s| {
+                                                s.bg(k.ink(0.05)).text_color(k.text(TextStep::T200))
+                                            })
+                                            .child(div().min_w_0().truncate().child(name))
+                                            .on_click(move |_, window, cx| {
+                                                entity.update(cx, |this, cx| {
+                                                    this.select(section, window, cx)
+                                                })
+                                            })
+                                            .into_any_element()
+                                    })
+                                    .collect::<Vec<_>>();
                                 let entity = entity.clone();
-                                h_flex()
+                                let item = h_flex()
                                     .id(SharedString::from(ids::nav(section.id())))
                                     .test_support()
                                     .role(Role::Link)
@@ -982,7 +1115,8 @@ impl SettingsWindow {
                                     .on_click(move |_, window, cx| {
                                         entity
                                             .update(cx, |this, cx| this.select(section, window, cx))
-                                    })
+                                    });
+                                std::iter::once(item.into_any_element()).chain(found)
                             })),
                     ),
             )
@@ -1097,7 +1231,7 @@ impl SettingsWindow {
             .when_some(self.load_error.clone(), |this, error| {
                 this.child(widgets::notice(
                     "settings-load-error",
-                    format!("Couldn’t read your settings ({error}). Showing defaults; saving writes them."),
+                    format!("Couldn’t read your settings ({error}). Showing defaults. Changes are kept only when you press Save."),
                     cx,
                 ))
             })

@@ -10,6 +10,8 @@ use serde_json::Value;
 pub const PREVIEW_WIDTH_KEY: &str = "operator-preview-width";
 /// `operator-transcript-width`: the Operator's left transcript panel.
 pub const TRANSCRIPT_WIDTH_KEY: &str = "operator-transcript-width";
+/// The live rail is folded to a strip.
+pub const PREVIEW_COLLAPSED_KEY: &str = "operator-preview-collapsed";
 
 /// The keys `DraggableFrame` remembers sizes under (`App.tsx`).
 pub const FRAME_SCREENS_KEY: &str = "kairo.frame.screens.v4";
@@ -48,7 +50,7 @@ impl PanelSide {
     pub fn bounds(self) -> (f32, f32) {
         match self {
             PanelSide::Left => (180.0, 420.0),
-            PanelSide::Right => (420.0, 680.0),
+            PanelSide::Right => (340.0, 680.0),
         }
     }
 
@@ -183,6 +185,7 @@ mod tests {
         assert_eq!(resize_panel(PanelSide::Left, 280.0, 30.4), 310.0);
         assert_eq!(resize_panel(PanelSide::Right, 460.0, 30.0), 430.0);
         assert_eq!(resize_panel(PanelSide::Right, 460.0, -1000.0), 680.0);
+        assert_eq!(resize_panel(PanelSide::Right, 460.0, 1000.0), 340.0);
         assert_eq!(resize_panel(PanelSide::Left, 280.0, -1000.0), 180.0);
         assert_eq!(resize_panel(PanelSide::Left, 280.0, 0.5), 281.0);
     }

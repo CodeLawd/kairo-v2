@@ -3,12 +3,13 @@
 use crate::chrome::{Tone, ToolbarButton};
 use crate::crash::panic_message;
 use crate::keymap::{
-    self, About, ActualSize, BringAllToFront, CheckForUpdates, CloseWindow, Hide, HideOthers,
-    Import, Minimize, OpenCaptureSettings, OpenScreenThemes, OpenSettings, OpenWorkspace, Quit,
-    ShowAll, SongSearch, ToggleAudienceScreens, ToggleCapture, ToggleFullScreen, ToggleMediaBin,
-    ToggleScreens, ToggleStageScreens, WhatsNew, ZoomIn, ZoomOut, ZoomWindow,
+    self, About, ActualSize, BringAllToFront, CheckForUpdates, ClearAll, ClearLayer, CloseWindow,
+    Hide, HideOthers, Import, Minimize, OpenCaptureSettings, OpenScreenThemes, OpenSettings,
+    OpenWorkspace, Quit, ShowAll, SongSearch, ToggleAudienceScreens, ToggleCapture,
+    ToggleFullScreen, ToggleMediaBin, ToggleScreens, ToggleStageScreens, WhatsNew, ZoomIn, ZoomOut,
+    ZoomWindow,
 };
-use crate::route::{APPS, Route, WORKSPACES};
+use crate::route::{Route, WORKSPACES};
 use crate::shell::{AccountPage, FeedbackPhase, Overlay, Shell};
 use crate::state::{FeedbackKind, ScreensLevel, ShellRequest, UpdateState, screens_status};
 use crate::whats_new::{self, CHANGELOG_URL};
@@ -159,7 +160,11 @@ impl Render for Shell {
                 cx.listener(|_, _: &ToggleMediaBin, _, cx| cx.emit(ShellRequest::ToggleMedia)),
             )
             .on_action(cx.listener(|this, _: &ToggleAudienceScreens, _, cx| {
-                this.toggle_screen_group(false, cx)
+                this.toggle_audience_from_key(cx)
+            }))
+            .on_action(cx.listener(|_, _: &ClearAll, _, cx| cx.emit(ShellRequest::ClearAll)))
+            .on_action(cx.listener(|_, action: &ClearLayer, _, cx| {
+                cx.emit(ShellRequest::ClearLayer(action.0))
             }))
             .on_action(
                 cx.listener(|this, _: &ToggleStageScreens, _, cx| {
@@ -217,7 +222,15 @@ impl Shell {
         let (_, live_detail) = self.state.live_text();
         let live = self.state.is_live() || self.state.recording;
         let clearing = false;
-        let live_rail_width = cx.try_global::<kairo_ui_kit::LiveRailWidth>().map(|w| w.0);
+        let folded = cx
+            .try_global::<kairo_ui_kit::LiveRailCollapsed>()
+            .is_some_and(|c| c.0);
+        let live_rail_width = cx
+            .try_global::<kairo_ui_kit::LiveRailWidth>()
+            .filter(|_| !folded)
+            .map(|w| w.0);
+        let hides_live_rail = self.route.hides_live_rail();
+        let mini_live = self.mini_live.clone().filter(|_| folded || hides_live_rail);
 
         h_flex()
             .id(ids::HEADER)
@@ -289,6 +302,20 @@ impl Shell {
                             .flex_1()
                             .overflow_hidden(),
                     )
+                    .when_some(mini_live, |this, view| {
+                        this.child(
+                            div()
+                                .id("header-mini-live")
+                                .flex_shrink_0()
+                                // These pages have no rail to open, so go to one that does.
+                                .when(hides_live_rail, |this| {
+                                    this.on_click(cx.listener(|this, _, _, cx| {
+                                        this.navigate(Route::Operator, cx)
+                                    }))
+                                })
+                                .child(view),
+                        )
+                    })
                     .child(
                         h_flex()
                             .relative()
@@ -413,13 +440,10 @@ impl Shell {
         let key = if stage { "⌘2" } else { "⌘1" };
         // Red only while the group is on; off and missing are a hollow grey ring.
         let (name, title) = match state {
-            Some(true) => (
-                format!("{label} on"),
-                format!("{label} screens are on — click to turn off ({key})"),
-            ),
-            Some(false) => (
-                format!("{label} off"),
-                format!("{label} screens are off — click to turn on ({key})"),
+            // The tooltip can outlast a click, so it never says which it is now.
+            Some(on) => (
+                format!("{label} {}", if on { "on" } else { "off" }),
+                format!("Turn {label} screens on or off ({key})"),
             ),
             None => (
                 label.to_owned(),
@@ -552,7 +576,7 @@ impl Shell {
         let k = *cx.kairo();
         let route = self.route;
         let account = self.render_account(cx);
-        let apps = self.render_apps(cx);
+        let screens = self.render_screens_item(cx);
         v_flex()
             .id(ids::RAIL)
             .test_support()
@@ -582,7 +606,7 @@ impl Shell {
                             .gap_2()
                             .px_1()
                             .py_2()
-                            .children(WORKSPACES.iter().filter(|w| !w.route.in_apps()).map(|w| {
+                            .children(WORKSPACES.iter().map(|w| {
                                 let target = w.route;
                                 let item = RailItem::new(
                                     SharedString::from(format!("rail-{}", w.route.as_str())),
@@ -610,7 +634,7 @@ impl Shell {
                                     None => item.into_any_element(),
                                 }
                             }))
-                            .child(apps),
+                            .child(screens),
                     ),
             )
             .child(
@@ -1005,215 +1029,28 @@ impl Shell {
             .into_any_element()
     }
 
-    /// The rail's Apps button: workspaces used now and then, kept off the
-    /// rail so the daily ones stand out.
-    fn render_apps(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let route = self.route;
-        let current = APPS.iter().find(|r| **r == route).map(|r| r.workspace());
-        let open = self.apps_open;
-        let entity = cx.entity();
-        // The rail's own item, so More looks like every workspace above it;
-        // an app from its menu lights it in that app's colour.
-        let trigger = RailItem::new(
-            "rail-apps",
-            KairoIcon::MoreHorizontal,
-            "More",
-            current.map_or(Hue::Indigo, |w| w.hue),
-        )
-        .active(current.is_some())
-        .open(open)
-        // Pressable from VoiceOver; the popover opens it for the pointer.
-        .on_click(|_, _, _| {});
-        Popover::new("apps-popover")
-            // The popover wraps its trigger: stretch the wrapper so More is
-            // as wide as every rail item, not just its label.
-            .trigger_style({
-                let mut style = gpui_kit::StyleRefinement::default();
-                style.size.width = Some(gpui_kit::relative(1.).into());
-                style
+    /// Screens in the rail: it opens a window over the page, so it lights
+    /// while that window is open.
+    fn render_screens_item(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let keys = if cfg!(target_os = "macos") {
+            "⌥⌘1"
+        } else {
+            "Ctrl+Alt+1"
+        };
+        let tip = format!("Set up displays, NDI and feeds ({keys})");
+        div()
+            .id("rail-tip-screens")
+            .w_full()
+            .tooltip(move |window, cx| {
+                gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
             })
-            .anchor(gpui_kit::Anchor::LeftCenter)
-            .offset(px(8.))
-            .appearance(false)
-            .open(open)
-            .on_open_change({
-                let entity = entity.clone();
-                move |next, _, cx| {
-                    let next = *next;
-                    entity.update(cx, |this, cx| {
-                        this.apps_open = next;
-                        cx.notify();
-                    })
-                }
-            })
-            .trigger(trigger)
-            .content(move |_, _, cx| {
-                let k = *cx.kairo();
-                let menu = v_flex()
-                    .w(px(264.))
-                    .p_1p5()
-                    .popup_surface(cx)
-                    .child(
-                        div()
-                            .px_2p5()
-                            .pt_1p5()
-                            .pb_1()
-                            .text_size(text::LABEL.size)
-                            .font_weight(gpui_kit::FontWeight::MEDIUM)
-                            .text_color(k.text(TextStep::T500))
-                            .child("More"),
-                    )
-                    .children(APPS.iter().map(|r| {
-                        let w = r.workspace();
-                        let target = w.route;
-                        let active = target == route;
-                        let entity = entity.clone();
-                        h_flex()
-                            .id(SharedString::from(format!("apps-{}", target.as_str())))
-                            .test_support()
-                            .role(Role::Button)
-                            .aria_label(w.label)
-                            .aria_selected(active)
-                            .w_full()
-                            .gap_3()
-                            .px_2()
-                            .py_1p5()
-                            .rounded(radius::md())
-                            .cursor_pointer()
-                            .when(active, |s| s.bg(k.ink(0.06)))
-                            .hover(|s| s.bg(k.ink(0.06)))
-                            .on_click(move |_, _, cx| {
-                                entity.update(cx, |this, cx| {
-                                    this.apps_open = false;
-                                    this.navigate(target, cx);
-                                })
-                            })
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .size_8()
-                                    .rounded(radius::md())
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .bg(k.hue(w.hue).opacity(0.16))
-                                    .child(
-                                        Icon::new(w.icon.weight(active))
-                                            .size_4()
-                                            .text_color(k.hue(w.hue)),
-                                    ),
-                            )
-                            .child(
-                                v_flex()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .child(
-                                        div()
-                                            .truncate()
-                                            .text_size(text::SM.size)
-                                            .font_weight(gpui_kit::FontWeight::MEDIUM)
-                                            .text_color(k.text_primary)
-                                            .child(w.label),
-                                    )
-                                    .when_some(w.hint, |this, hint| {
-                                        this.child(
-                                            div()
-                                                .truncate()
-                                                .text_size(text::LABEL.size)
-                                                .text_color(k.text(TextStep::T400))
-                                                .child(hint),
-                                        )
-                                    }),
-                            )
-                            .when(active, |s| {
-                                s.child(
-                                    Icon::new(KairoIcon::Check)
-                                        .size_3p5()
-                                        .text_color(k.text(TextStep::T400)),
-                                )
-                            })
-                    }))
-                    // Screen setup lives here too, beside the apps.
-                    .child(
-                        div()
-                            .mx_2()
-                            .my_1()
-                            .h(metrics::panel_border_width())
-                            .bg(k.panel_border),
-                    )
-                    .child({
-                        let entity = entity.clone();
-                        let hue = k.hue(Hue::Indigo);
-                        h_flex()
-                            .id("apps-screens")
-                            .test_support()
-                            .role(Role::Button)
-                            .aria_label("Screens")
-                            .w_full()
-                            .gap_3()
-                            .px_2()
-                            .py_1p5()
-                            .rounded(radius::md())
-                            .cursor_pointer()
-                            .hover(|s| s.bg(k.ink(0.06)))
-                            .on_click(move |_, _, cx| {
-                                entity.update(cx, |this, cx| {
-                                    this.apps_open = false;
-                                    this.open_overlay(Overlay::Screens, cx);
-                                })
-                            })
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .size_8()
-                                    .rounded(radius::md())
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .bg(hue.opacity(0.16))
-                                    .child(
-                                        Icon::new(KairoIcon::PhMonitor).size_4().text_color(hue),
-                                    ),
-                            )
-                            .child(
-                                v_flex()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .child(
-                                        div()
-                                            .truncate()
-                                            .text_size(text::SM.size)
-                                            .font_weight(gpui_kit::FontWeight::MEDIUM)
-                                            .text_color(k.text_primary)
-                                            .child("Screens"),
-                                    )
-                                    .child(
-                                        div()
-                                            .truncate()
-                                            .text_size(text::LABEL.size)
-                                            .text_color(k.text(TextStep::T400))
-                                            .child("Set up displays, NDI and feeds"),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .text_size(text::LABEL.size)
-                                    .text_color(k.text(TextStep::T500))
-                                    .child(if cfg!(target_os = "macos") {
-                                        "⌥⌘1"
-                                    } else {
-                                        "Ctrl+Alt+1"
-                                    }),
-                            )
-                    });
-                kairo_ui_kit::motion::pop_in(
-                    menu,
-                    "apps-menu-in",
-                    kairo_ui_kit::motion::From::Leading,
-                    cx,
-                )
-            })
+            .child(
+                RailItem::new("rail-screens", KairoIcon::PhMonitor, "Screens", Hue::Indigo)
+                    .open(self.overlay == Some(Overlay::Screens))
+                    .on_click(
+                        cx.listener(|this, _, _, cx| this.open_overlay(Overlay::Screens, cx)),
+                    ),
+            )
             .into_any_element()
     }
 
@@ -1850,6 +1687,44 @@ impl Shell {
     fn render_notices(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let k = *cx.kairo();
         let mut notices = Vec::new();
+        if self.screens_off_armed.is_some() {
+            let message = format!(
+                "Something is live. Press {} again to turn the audience screens off.",
+                if cfg!(target_os = "macos") {
+                    "⌘1"
+                } else {
+                    "Ctrl+1"
+                }
+            );
+            notices.push(
+                h_flex()
+                    .absolute()
+                    .top(metrics::header_height() + px(8.))
+                    .left_0()
+                    .right_0()
+                    .justify_center()
+                    .child(
+                        h_flex()
+                            .id("screens-off-armed")
+                            .test_support()
+                            .role(Role::Alert)
+                            .aria_label(message.clone())
+                            .gap_2()
+                            .popup_surface(cx)
+                            .px_3p5()
+                            .py_2p5()
+                            .text_size(text::SM.size)
+                            .font_weight(gpui_kit::FontWeight::MEDIUM)
+                            .child(
+                                Icon::new(KairoIcon::AlertTriangle)
+                                    .size_4()
+                                    .text_color(k.warning_text),
+                            )
+                            .child(message),
+                    )
+                    .into_any_element(),
+            );
+        }
         if !self.migration_notes.is_empty() {
             notices.push(
                 v_flex()

@@ -81,7 +81,7 @@ impl Section {
             Section::Scripture => "Detection & display",
             Section::Audio => "Input device & levels",
             Section::Companion => "Bitfocus Companion, Stream Deck & pairing",
-            Section::ApiKeys => "Activation and managed cloud services",
+            Section::ApiKeys => "Activation and online services",
             Section::Shortcuts => "Commands & key bindings",
             Section::Account => "Sign in, team sync & setup",
         }
@@ -113,6 +113,59 @@ pub const SECTIONS: [Section; 8] = [
     Section::Account,
 ];
 
+/// The settings on each pane, by the name shown there, for the search. A
+/// test checks that every name is still on its pane.
+pub const SETTINGS: [(Section, &str); 36] = [
+    (Section::General, "Theme"),
+    (Section::General, "Interface size"),
+    (Section::General, "Transcription size"),
+    (Section::General, "Translation line color"),
+    (Section::General, "Kairo folder"),
+    (Section::General, "Re-read Songs folder"),
+    (Section::General, "Slide converter"),
+    (Section::General, "Share usage statistics"),
+    (Section::General, "Send crash reports"),
+    (Section::General, "Software update"),
+    (Section::Overlay, "Show translation"),
+    (Section::Overlay, "Verse numbers"),
+    (Section::Overlay, "Max verses"),
+    (Section::Scripture, "Default Bible"),
+    (Section::Scripture, "Bible library"),
+    (Section::Scripture, "Automation"),
+    (Section::Scripture, "Confidence"),
+    (Section::Scripture, "Safety delay"),
+    (Section::Scripture, "Time between suggestions"),
+    (Section::Scripture, "Look back"),
+    (Section::Scripture, "Verse timing"),
+    (Section::Audio, "Input"),
+    (Section::Audio, "Input level"),
+    (Section::Audio, "Playback device"),
+    (Section::Companion, "Allow remote control"),
+    (Section::Companion, "Pair a device"),
+    (Section::Companion, "Paired devices"),
+    (Section::ApiKeys, "Activation"),
+    (Section::Shortcuts, "Focus search"),
+    (Section::Shortcuts, "Previous suggestion / page"),
+    (Section::Shortcuts, "Next suggestion / page"),
+    (Section::Shortcuts, "Present selected suggestion"),
+    (Section::Shortcuts, "Dismiss top suggestion"),
+    (Section::Shortcuts, "Clear live text"),
+    (Section::Shortcuts, "Toggle auto mode"),
+    (Section::Account, "Show tips again"),
+];
+
+/// The settings on `section` whose names match a search; none without one.
+pub fn matching_settings(section: Section, query: &str) -> Vec<&'static str> {
+    let query = query.trim().to_lowercase();
+    SETTINGS
+        .into_iter()
+        .filter(|(s, name)| {
+            *s == section && !query.is_empty() && name.to_lowercase().contains(&query)
+        })
+        .map(|(_, name)| name)
+        .collect()
+}
+
 /// The sidebar items for a search. Account sits in the card above the list,
 /// so it is listed only while searching.
 pub fn nav_items(query: &str) -> Vec<Section> {
@@ -126,6 +179,7 @@ pub fn nav_items(query: &str) -> Vec<Section> {
             format!("{} {}", s.label(), s.hint())
                 .to_lowercase()
                 .contains(&query)
+                || !matching_settings(*s, &query).is_empty()
         })
         .collect()
 }
@@ -709,12 +763,12 @@ pub fn stages(metrics: &ScriptureLatencyMetrics) -> Vec<(&'static str, f64, bool
     [
         ("Detection", metrics.detection_ms, false),
         ("Bible lookup", metrics.bible_lookup_ms, false),
-        ("Suggestion publish", metrics.suggestion_publish_ms, false),
-        ("On-screen render", metrics.suggestion_render_ms, false),
+        ("Suggestion sent", metrics.suggestion_publish_ms, false),
+        ("Shown in Kairo", metrics.suggestion_render_ms, false),
         ("Safety delay", metrics.countdown_ms, true),
-        ("Output request", metrics.presenter_request_ms, false),
+        ("Sent to screens", metrics.presenter_request_ms, false),
         (
-            "Output confirmation",
+            "Confirmed on screens",
             metrics.presenter_confirmation_ms,
             false,
         ),
@@ -952,6 +1006,38 @@ mod tests {
         assert_eq!(nav_items("team sync"), vec![Section::Account]);
         assert_eq!(nav_items("  BINDINGS "), vec![Section::Shortcuts]);
         assert!(nav_items("zzz").is_empty());
+    }
+
+    #[test]
+    fn search_finds_settings_by_name() {
+        assert_eq!(nav_items("interface"), vec![Section::General]);
+        assert_eq!(
+            matching_settings(Section::General, " INTERFACE "),
+            vec!["Interface size"]
+        );
+        assert_eq!(nav_items("safety delay"), vec![Section::Scripture]);
+        assert!(matching_settings(Section::General, "").is_empty());
+    }
+
+    #[test]
+    fn every_searched_setting_is_on_its_pane() {
+        for (section, name) in SETTINGS {
+            let source = match section {
+                Section::General => include_str!("panes/general.rs"),
+                Section::Overlay => include_str!("panes/overlay.rs"),
+                Section::Scripture => include_str!("panes/scripture.rs"),
+                Section::Audio => include_str!("panes/audio.rs"),
+                Section::Companion => include_str!("panes/companion.rs"),
+                Section::Account => include_str!("panes/account.rs"),
+                // Drawn by the account crate.
+                Section::ApiKeys => continue,
+                Section::Shortcuts => {
+                    assert!(SHORTCUT_COMMANDS.iter().any(|c| c.label == name), "{name}");
+                    continue;
+                }
+            };
+            assert!(source.contains(&format!("\"{name}\"")), "{name}");
+        }
     }
 
     #[test]

@@ -926,13 +926,13 @@ impl ServicePanel {
                 .rounded_lg()
                 .bg(k.surface_secondary)
                 .px(px(14.))
-                .py_3()
+                .py_2()
         };
         match self.tab {
             ReviewTab::Nuggets => {
                 let id = record.id.clone();
                 let mut list =
-                    v_flex().gap_3().child(
+                    v_flex().gap_2().child(
                         h_flex()
                             .items_center()
                             .justify_between()
@@ -1034,7 +1034,7 @@ impl ServicePanel {
                 empty("No transcript recorded.")
             }
             ReviewTab::Transcript => v_flex()
-                .gap_3()
+                .gap_2()
                 .children(record.transcript.iter().map(|s| {
                     div()
                         .text_size(text::SM.size)
@@ -1119,7 +1119,7 @@ impl ServicePanel {
                 empty("No scriptures detected.")
             }
             ReviewTab::Scriptures => v_flex()
-                .gap_3()
+                .gap_2()
                 .children(record.scriptures.iter().map(|s| {
                     card()
                         .child(

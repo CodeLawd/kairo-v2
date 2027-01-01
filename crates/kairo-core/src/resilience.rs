@@ -158,7 +158,7 @@ impl Resilience {
         self.set_fallback(
             (!connected).then(|| DetectorFallbackReason {
                 kind: DetectorFallbackKind::Offline,
-                message: "No internet — scripture detection is using local matching.".into(),
+                message: "No internet. Kairo is finding verses on this computer.".into(),
             }),
             now_ms,
         );
@@ -178,7 +178,7 @@ impl Resilience {
                 Some(DetectorFallbackReason {
                     kind: DetectorFallbackKind::Provider,
                     message: format!(
-                        "AI detection is unavailable ({message}). Using local matching."
+                        "AI detection is unavailable ({message}). Kairo is finding verses on this computer."
                     ),
                 }),
                 now_ms,
@@ -697,7 +697,7 @@ mod tests {
                 .detector_fallback_reason
                 .unwrap()
                 .message,
-            "AI detection is unavailable (second). Using local matching."
+            "AI detection is unavailable (second). Kairo is finding verses on this computer."
         );
         assert!(resilience.begin_detector_probe(ticket, 30_002.0));
         assert!(!resilience.begin_detector_probe(ticket, 30_003.0));

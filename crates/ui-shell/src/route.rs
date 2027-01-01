@@ -136,14 +136,11 @@ pub const WORKSPACES: [Workspace; 9] = [
     },
 ];
 
-/// Workspaces opened from the rail's Apps menu instead of their own rail
-/// button: used now and then, not every Sunday.
-pub const APPS: [Route; 1] = [Route::Theme];
-
 impl Route {
-    /// Opened from the Apps menu, not its own rail button.
-    pub fn in_apps(self) -> bool {
-        APPS.contains(&self)
+    /// The page has no live rail of its own, so the header shows a small
+    /// live preview instead.
+    pub fn hides_live_rail(self) -> bool {
+        matches!(self, Route::Imagine | Route::Teleprompter | Route::Theme)
     }
 
     /// The `NavRoute` string.

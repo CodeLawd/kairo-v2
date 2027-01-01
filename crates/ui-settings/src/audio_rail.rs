@@ -455,7 +455,8 @@ impl Render for AudioRail {
                         .py_1p5()
                         .rounded(radius::md())
                         .cursor_pointer()
-                        .hover(|s| s.bg(k.ink(0.06)))
+                        .when(chosen, |this| this.bg(k.row_selected()))
+                        .when(!chosen, |this| this.hover(|s| s.bg(k.ink(0.06))))
                         .on_click(cx.listener(move |this, _, _, cx| this.pick(id.clone(), cx)))
                         .child(
                             Icon::new(kind_icon(&d.kind))

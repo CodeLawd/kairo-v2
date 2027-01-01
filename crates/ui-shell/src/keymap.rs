@@ -67,6 +67,8 @@ actions!(
         ToggleCapture,
         /// Screens → Capture Settings…: the Live popover, where capture is set up.
         OpenCaptureSettings,
+        /// Screens → Clear All: take every layer off the screens.
+        ClearAll,
         /// View → Media Bin: open or close the media dock.
         ToggleMediaBin,
     ]
@@ -81,6 +83,29 @@ pub struct Import(pub ImportKindValue);
 #[derive(Clone, Debug, PartialEq, Eq, Action)]
 #[action(namespace = kairo_shell, no_json)]
 pub struct OpenWorkspace(pub RouteValue);
+
+/// Clear one layer, by its place in the strip under the live preview
+/// (⌃⌘1–⌃⌘8 on macOS, Ctrl+F1–F8 elsewhere).
+#[derive(Clone, Debug, PartialEq, Eq, Action)]
+#[action(namespace = kairo_shell, no_json)]
+pub struct ClearLayer(pub usize);
+
+/// One key for each layer in the strip, in its order.
+#[cfg(target_os = "macos")]
+const CLEAR_LAYER_KEYS: [&str; 8] = [
+    "ctrl-cmd-1",
+    "ctrl-cmd-2",
+    "ctrl-cmd-3",
+    "ctrl-cmd-4",
+    "ctrl-cmd-5",
+    "ctrl-cmd-6",
+    "ctrl-cmd-7",
+    "ctrl-cmd-8",
+];
+#[cfg(not(target_os = "macos"))]
+const CLEAR_LAYER_KEYS: [&str; 8] = [
+    "ctrl-f1", "ctrl-f2", "ctrl-f3", "ctrl-f4", "ctrl-f5", "ctrl-f6", "ctrl-f7", "ctrl-f8",
+];
 
 /// [`Route`] wrapped so it can ride an action.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -142,8 +167,15 @@ pub fn bind(cx: &mut App) {
             })
             .collect::<Vec<_>>(),
     );
+    cx.bind_keys(
+        CLEAR_LAYER_KEYS
+            .iter()
+            .enumerate()
+            .map(|(i, key)| KeyBinding::new(key, ClearLayer(i), None)),
+    );
     #[cfg(target_os = "macos")]
     cx.bind_keys([
+        KeyBinding::new("ctrl-cmd-backspace", ClearAll, None),
         KeyBinding::new("cmd-q", Quit, None),
         KeyBinding::new("cmd-w", CloseWindow, None),
         KeyBinding::new("cmd-=", ZoomIn, None),
@@ -162,6 +194,7 @@ pub fn bind(cx: &mut App) {
     ]);
     #[cfg(not(target_os = "macos"))]
     cx.bind_keys([
+        KeyBinding::new("ctrl-shift-backspace", ClearAll, None),
         KeyBinding::new("ctrl-q", Quit, None),
         KeyBinding::new("ctrl-w", CloseWindow, None),
         KeyBinding::new("ctrl-=", ZoomIn, None),

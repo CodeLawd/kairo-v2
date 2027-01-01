@@ -60,6 +60,8 @@ pub mod ids {
     pub const HYMNAL_ADD: &str = "lyrics-hymnal-add";
     pub const HYMNAL_DISMISS: &str = "lyrics-hymnal-dismiss";
     pub const UPLOAD_LYRICS: &str = "lyrics-upload";
+    /// Its line of file types, shown while the library is empty.
+    pub const UPLOAD_FORMATS: &str = "lyrics-upload-formats";
     pub const NEW_SONG: &str = "lyrics-new";
     pub const QUERY: &str = "lyrics-query";
     pub const CLEAR_QUERY: &str = "lyrics-query-clear";
@@ -117,7 +119,8 @@ pub mod ids {
     }
 }
 
-const ROW_HEIGHT: f32 = 38.;
+/// Follows the interface size, so large text still fits.
+const ROW_HEIGHT: gpui_kit::Rems = gpui_kit::Rems(1.875);
 
 /// `LyricsReviewNotice`, shared with quick open.
 pub(crate) fn review_notice_element(review: Option<&LyricsReview>, cx: &App) -> Option<AnyElement> {
@@ -271,6 +274,12 @@ impl LyricsWorkspace {
             }
         }));
         let song = song_view::SongControls::new(&model, window, cx);
+        // Whether hotkeys would fire is on screen, so focus moves redraw.
+        let song_focus = cx.focus_handle();
+        for handle in [song_focus.clone(), song.search_focus(cx)] {
+            subs.push(cx.on_focus_in(&handle, window, |_, _, cx| cx.notify()));
+            subs.push(cx.on_focus_out(&handle, window, |_, _, _, cx| cx.notify()));
+        }
         subs.push(cx.subscribe_in(
             &model,
             window,
@@ -301,7 +310,7 @@ impl LyricsWorkspace {
             import_focus: kairo_ui_kit::components::ModalFocus::new(cx),
             usage_focus: kairo_ui_kit::components::ModalFocus::new(cx),
             hymnal_focus: kairo_ui_kit::components::ModalFocus::new(cx),
-            song_focus: cx.focus_handle(),
+            song_focus,
             model,
             rail: None,
             media_dock: None,
@@ -704,7 +713,7 @@ impl LyricsWorkspace {
                             if over {
                                 d.bg(k.surface_border).text_color(k.text_primary)
                             } else if landed || selected {
-                                d.bg(k.surface_elevated).text_color(k.text_primary)
+                                d.bg(k.row_current()).text_color(k.text_primary)
                             } else {
                                 d.text_color(k.text(TextStep::T400))
                                     .hover(|s| s.bg(k.white.opacity(0.05)))
@@ -847,6 +856,8 @@ impl LyricsWorkspace {
         let k = *cx.kairo();
         let click_model = self.model.clone();
         let drop_model = self.model.clone();
+        // With songs in the library the card is a plain button.
+        let full = self.model.read(cx).songs().is_empty();
         div()
             .flex_none()
             .bg(k.surface_secondary)
@@ -864,7 +875,7 @@ impl LyricsWorkspace {
                     .rounded(radius::lg())
                     .bg(k.surface_tertiary)
                     .px_3()
-                    .py_2p5()
+                    .map(|d| if full { d.py_2p5() } else { d.py_1p5() })
                     .cursor_pointer()
                     .hover(|s| s.bg(k.surface_elevated))
                     .drag_over::<ExternalPaths>(move |s, _, _, cx| s.bg(cx.kairo().tints.teal))
@@ -875,7 +886,7 @@ impl LyricsWorkspace {
                     .on_click(move |_, _, cx| {
                         click_model.update(cx, |m, cx| m.open_import_file(cx))
                     })
-                    .child(
+                    .child(if full {
                         div()
                             .flex()
                             .flex_none()
@@ -885,8 +896,11 @@ impl LyricsWorkspace {
                             .rounded(radius::md())
                             .bg(k.accent(Step::S500))
                             .text_color(k.on_accent)
-                            .child(Icon::new(KairoIcon::Upload).size_4()),
-                    )
+                            .child(Icon::new(KairoIcon::Upload).size_4())
+                            .into_any_element()
+                    } else {
+                        Icon::new(KairoIcon::Upload).size_4().into_any_element()
+                    })
                     .child(
                         v_flex()
                             .min_w_0()
@@ -897,13 +911,17 @@ impl LyricsWorkspace {
                                     .text_color(k.text_primary)
                                     .child("Import lyrics"),
                             )
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_size(text::LABEL.size)
-                                    .text_color(k.text(TextStep::T400))
-                                    .child("ProPresenter, USR, TXT or RTF"),
-                            ),
+                            .when(full, |d| {
+                                d.child(
+                                    div()
+                                        .id(ids::UPLOAD_FORMATS)
+                                        .test_support()
+                                        .truncate()
+                                        .text_size(text::LABEL.size)
+                                        .text_color(k.text(TextStep::T400))
+                                        .child("ProPresenter, USR, TXT or RTF"),
+                                )
+                            }),
                     ),
             )
             .into_any_element()
@@ -1155,7 +1173,7 @@ impl LyricsWorkspace {
             .text_size(text::XS.size)
             .map(|d| {
                 if favorites_on {
-                    d.bg(k.surface_elevated).text_color(k.text_primary)
+                    d.bg(k.row_current()).text_color(k.text_primary)
                 } else {
                     d.text_color(k.text(TextStep::T400))
                         .hover(|s| s.bg(k.white.opacity(0.05)))
@@ -1414,6 +1432,7 @@ impl LyricsWorkspace {
             .test_support()
             .role(Role::Button)
             .aria_label(SharedString::from(song.title.clone()))
+            .aria_selected(selected || picked)
             .tooltip({
                 let tip = SharedString::from(tip);
                 move |window, cx| {
@@ -1422,7 +1441,7 @@ impl LyricsWorkspace {
             })
             .group("song-row")
             .relative()
-            .h(px(ROW_HEIGHT))
+            .h(ROW_HEIGHT)
             .w_full()
             .gap_2()
             .px_3()
@@ -1432,7 +1451,7 @@ impl LyricsWorkspace {
                 if picked {
                     d.bg(k.row_selected())
                 } else if selected {
-                    d.bg(k.surface_elevated)
+                    d.bg(k.row_current())
                 } else {
                     d.hover(|s| s.bg(k.white.opacity(0.05)))
                 }
@@ -1476,7 +1495,7 @@ impl LyricsWorkspace {
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .text_size(px(15.))
+                            .text_size(text::SM.size)
                             .font_weight(if selected {
                                 FontWeight::MEDIUM
                             } else {
@@ -1598,9 +1617,9 @@ impl LyricsWorkspace {
                 h_flex()
                     .gap_1p5()
                     .px_1()
-                    .text_size(text::MICRO.size)
+                    .text_size(text::LABEL.size)
                     .font_weight(FontWeight::BOLD)
-                    .text_color(k.text(TextStep::T500))
+                    .text_color(k.text(TextStep::T400))
                     .child(Icon::new(KairoIcon::Globe).size_2p5())
                     .child("FROM THE WEB")
                     .when(online.searching, |d| {
@@ -1732,12 +1751,13 @@ impl LyricsWorkspace {
         let in_setlist = m.viewing_setlist_id().is_some();
         let picks = m.picks().len();
         let model = self.model.clone();
+        let row_height = ROW_HEIGHT.to_pixels(window.rem_size());
         let sizes = Rc::new(vec![
             size(
                 px(kairo_ui_kit::components::page_sidebar::PageSidebar::width(
                     None, cx
                 )),
-                px(ROW_HEIGHT)
+                row_height
             );
             count
         ]);
@@ -1769,10 +1789,9 @@ impl LyricsWorkspace {
         .w_full()
         .when(footer.is_none(), |d| d.flex_1())
         .when(footer.is_some() && count > 0, |d| {
-            d.flex_1().max_h(px(ROW_HEIGHT * count as f32 + 1.))
+            d.flex_1().max_h(row_height * count as f32 + px(1.))
         })
         .when(count == 0, |d| d.h_0());
-        let _ = window;
         v_flex()
             .flex_1()
             .min_h_0()
@@ -2088,7 +2107,7 @@ impl LyricsWorkspace {
         )
     }
 
-    fn render_song_pane(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_song_pane(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         if let Some((editor, _)) = &self.editor {
             return self.render_edit_pane(editor.clone(), cx);
         }
@@ -2163,7 +2182,7 @@ impl LyricsWorkspace {
                 )
                 .into_any_element();
         };
-        self.render_song_view(song, cx)
+        self.render_song_view(song, window, cx)
     }
 
     // ─── Song usage ─────────────────────────────────────────────────────────
@@ -2577,7 +2596,7 @@ impl Render for LyricsWorkspace {
         let sidebar = self.render_sidebar(window, cx);
         let pane = match self.render_preview_pane(cx) {
             Some(p) => p,
-            None => self.render_song_pane(cx),
+            None => self.render_song_pane(window, cx),
         };
         let usage_open = self.model.read(cx).usage().is_some();
         self.usage_focus.sync(usage_open, window, cx);

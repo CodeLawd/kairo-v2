@@ -208,6 +208,10 @@ pub enum ShellRequest {
     WindowFocused,
     /// Clear text and the dock background.
     ClearLive,
+    /// Clear every layer on screen (⌃⌘⌫).
+    ClearAll,
+    /// Clear one layer, by its place in the strip under the live preview.
+    ClearLayer(usize),
     /// Turn all Audience (`stage = false`) or Stage (`stage = true`) screens on or off.
     SetScreenGroupEnabled {
         /// `false` for Audience screens, `true` for Stage screens.

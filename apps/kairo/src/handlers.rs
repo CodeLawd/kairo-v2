@@ -386,10 +386,10 @@ impl Handlers {
                 .next()
                 .await
                 .map(|v| (*v).clone())
-                .ok_or_else(|| "The recording engine stopped.".into())
+                .ok_or_else(|| "Recording stopped. Try again.".into())
         })
         .await
-        .map_err(|_| "The recording engine did not respond.".to_owned())?
+        .map_err(|_| "Recording did not respond. Try again.".to_owned())?
     }
     pub async fn stop_capture(&self) -> Result<kairo_domain::capture::CaptureStatus, String> {
         use kairo_core::shutdown::ShutdownServices;
