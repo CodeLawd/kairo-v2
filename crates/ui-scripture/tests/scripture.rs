@@ -19,7 +19,7 @@ use ui_scripture::backend::{
     FeedSink, Listening, OptionChange, Reply, ScriptureAnswer, ScriptureBackend, ScriptureCall,
     ScriptureFeed, ScriptureSnapshot, VerseAt,
 };
-use ui_scripture::model::{PickGesture, Source};
+use ui_scripture::model::{PickGesture, SidebarSource, Source};
 use ui_scripture::rows::SendStatus;
 use ui_scripture::view::ids;
 use ui_scripture::{Scripture, ScriptureEvent, ScriptureWorkspace};
@@ -1202,6 +1202,36 @@ fn looked_up_verses_go_to_a_playlist_from_the_toolbar(cx: &mut TestAppContext) {
     // Opening the playlist itself, the button gives way.
     click(cx, &opened, &ids::plan("p1"));
     assert!(!exists(cx, &opened, ids::SAVE_TO_PLAYLIST));
+}
+
+#[gpui_kit::test]
+fn one_sidebar_source_is_chosen_at_a_time(cx: &mut TestAppContext) {
+    let a = passage("John 3:16-18", "John", 3.0, &[16., 17., 18.], "KJV");
+    let mut snap = base();
+    snap.plans = vec![plan("p1", vec![item("i1", &a)])];
+    let core = Core::new(snap);
+    core.script(bible());
+    let opened = open(cx, core);
+    let chosen = |cx: &mut TestAppContext| read(cx, &opened, |m| m.sidebar_source());
+    assert_eq!(chosen(cx), SidebarSource::Library);
+    click(cx, &opened, &ids::plan("p1"));
+    assert_eq!(chosen(cx), SidebarSource::Plan);
+    cx.update(|cx| {
+        opened
+            .model
+            .update(cx, |m, cx| m.select_library("default".into(), cx))
+    });
+    assert_eq!(chosen(cx), SidebarSource::Library);
+    click(cx, &opened, &ids::item("i1"));
+    assert_eq!(
+        chosen(cx),
+        SidebarSource::Plan,
+        "an item is in its playlist"
+    );
+    lookup(cx, &opened, "John 3:19");
+    assert_eq!(chosen(cx), SidebarSource::Search);
+    click(cx, &opened, &ids::plan("p1"));
+    assert_eq!(chosen(cx), SidebarSource::Plan);
 }
 
 #[gpui_kit::test]

@@ -42,7 +42,9 @@ use kairo_ui_kit::{KairoIcon, KairoThemeExt};
 
 use crate::backend::{OptionChange, ScriptureBackend};
 use crate::card::VerseCard;
-use crate::model::{MissingPassage, PickGesture, Scripture, ScriptureEvent, ScrollTarget, Source};
+use crate::model::{
+    MissingPassage, PickGesture, Scripture, ScriptureEvent, ScrollTarget, SidebarSource, Source,
+};
 use crate::review::{ReviewEvent, SermonReview};
 use crate::rows::{
     self, BarItem, CARD_ZOOM_DEFAULT, CARD_ZOOM_MAX, CARD_ZOOM_MIN, GridKey, GridLine, SendStatus,
@@ -610,10 +612,10 @@ impl ScriptureWorkspace {
                     count: counts.get(&l.id).copied().unwrap_or(0),
                 })
                 .collect();
-            let active = if m.source() == Some(Source::Search) {
-                String::new()
-            } else {
+            let active = if m.sidebar_source() == SidebarSource::Library {
                 m.active_library().to_owned()
+            } else {
+                String::new()
             };
             (
                 libraries,
@@ -758,7 +760,7 @@ impl ScriptureWorkspace {
         let m = self.model.read(cx);
         let model = self.model.clone();
         let importing = m.importing();
-        let viewing_search = m.source() == Some(Source::Search);
+        let viewing_search = m.sidebar_source() == SidebarSource::Search;
         let search_count = m.search_count();
         let show_items = m.selected_plan().is_some();
         let open_items = m.open_plan_items().len();
@@ -835,7 +837,6 @@ impl ScriptureWorkspace {
             .flex()
             .items_center()
             .gap_2()
-            .mx_1()
             .rounded(radius::md())
             .px_2()
             .py_1p5()
@@ -1208,7 +1209,9 @@ impl ScriptureWorkspace {
         let k = *cx.kairo();
         let m = self.model.read(cx);
         let model = self.model.clone();
-        let selected = m.selected_plan_id() == Some(plan.id.as_str());
+        // Its items stay listed during a lookup, but only one source is lit.
+        let selected = m.sidebar_source() == SidebarSource::Plan
+            && m.selected_plan_id() == Some(plan.id.as_str());
         let id = plan.id.clone();
         let shell = div()
             .mx_1()
@@ -1307,6 +1310,7 @@ impl ScriptureWorkspace {
                             .test_support()
                             .role(Role::Button)
                             .aria_label(plan.title.clone())
+                            .aria_selected(selected)
                             .flex_1()
                             .min_w_0()
                             .gap_2()
@@ -1383,6 +1387,9 @@ impl ScriptureWorkspace {
         let k = *cx.kairo();
         let m = self.model.read(cx);
         let total = m.open_plan_items().len();
+        let title = m
+            .selected_plan()
+            .map_or_else(String::new, |p| p.title.clone());
         let filtered: Vec<(usize, kairo_domain::scripture::SermonScriptureItem)> = m
             .filtered_items()
             .into_iter()
@@ -1408,6 +1415,8 @@ impl ScriptureWorkspace {
             .text_size(text::LABEL.size)
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(k.text(TextStep::T400))
+            .gap_2()
+            .child(div().flex_1().truncate().child(title))
             .child(format!(
                 "{} {}",
                 if filtered.len() == total {

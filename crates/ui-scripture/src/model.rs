@@ -41,6 +41,14 @@ use crate::rows::{
     self, CARD_ZOOM_DEFAULT, GridKey, ResultRow, RowOptions, Scope, SendStatus, create_result_row,
 };
 
+/// Where the sidebar says you are.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SidebarSource {
+    Library,
+    Search,
+    Plan,
+}
+
 /// Where the cards on screen came from (`cardsSource`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Source {
@@ -315,6 +323,8 @@ pub struct Scripture {
     passages: Vec<SavedPassage>,
     libraries: LibraryState,
     active_library: String,
+    /// The library was clicked since the cards last changed.
+    library_chosen: bool,
     passage_picks: Picks<String>,
     library_to_rename: Option<String>,
     _listening: Option<Listening>,
@@ -373,6 +383,7 @@ impl Scripture {
             passages: snapshot.passages,
             libraries: snapshot.libraries,
             active_library: DEFAULT_LIBRARY_ID.into(),
+            library_chosen: false,
             passage_picks: Picks::default(),
             library_to_rename: None,
             _listening: None,
@@ -473,6 +484,15 @@ impl Scripture {
     }
     pub fn source(&self) -> Option<Source> {
         self.source
+    }
+    /// The one sidebar row shown as chosen.
+    pub fn sidebar_source(&self) -> SidebarSource {
+        match self.source {
+            _ if self.library_chosen => SidebarSource::Library,
+            Some(Source::Search) => SidebarSource::Search,
+            _ if self.selected_plan.is_some() => SidebarSource::Plan,
+            _ => SidebarSource::Library,
+        }
     }
     pub fn active(&self) -> usize {
         self.active
@@ -928,6 +948,7 @@ impl Scripture {
     fn show_search(&mut self, found: Vec<ResultRow>) {
         self.search_rows = found;
         self.source = Some(Source::Search);
+        self.library_chosen = false;
         self.refresh_search_view();
         self.added_all = None;
         self.active = 0;
@@ -1300,6 +1321,7 @@ impl Scripture {
     /// The Library's "Search results" row.
     pub fn show_search_results(&mut self, cx: &mut Context<Self>) {
         self.source = Some(Source::Search);
+        self.library_chosen = false;
         self.refresh_search_view();
         cx.notify();
     }
@@ -1508,6 +1530,7 @@ impl Scripture {
     /// Picks the playlist without opening it.
     pub fn set_selected_plan(&mut self, id: String, cx: &mut Context<Self>) {
         self.selected_plan = Some(id);
+        self.library_chosen = false;
         self.added_all = None;
         cx.notify();
     }
@@ -1552,6 +1575,7 @@ impl Scripture {
         self.item_filter.clear();
         self.item_picks.clear();
         self.source = Some(Source::Plan);
+        self.library_chosen = false;
         self.rows = plan_rows(&plan);
         let missing = plan.items.iter().filter(|i| !i.available).count();
         if missing > 0 {
@@ -1564,6 +1588,7 @@ impl Scripture {
 
     /// A sidebar item: focus and scroll only, never live.
     pub fn select_plan_item(&mut self, item_id: &str, cx: &mut Context<Self>) {
+        self.library_chosen = false;
         // From a lookup, the item opens its playlist first.
         if self.source != Some(Source::Plan)
             && let Some(plan) = self.selected_plan().cloned()
@@ -1801,6 +1826,7 @@ impl Scripture {
                         if this.source != Some(Source::Search) {
                             this.rows.clear();
                             this.source = Some(Source::Plan);
+                            this.library_chosen = false;
                         }
                         this.active = 0;
                         this.cue = false;
@@ -2320,6 +2346,7 @@ impl Scripture {
 
     pub fn select_library(&mut self, id: String, cx: &mut Context<Self>) {
         self.active_library = id;
+        self.library_chosen = true;
         self.passage_picks.clear();
         cx.notify();
     }
