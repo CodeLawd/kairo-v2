@@ -1666,7 +1666,7 @@ fn search_skeleton_rows(
     )
 }
 
-fn kbd(k: kairo_ui_kit::KairoColors, keys: &str) -> AnyElement {
+pub(crate) fn kbd(k: kairo_ui_kit::KairoColors, keys: &str) -> AnyElement {
     div()
         .flex_none()
         .rounded(radius::sm())

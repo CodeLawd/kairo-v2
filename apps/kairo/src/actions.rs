@@ -8,14 +8,12 @@ mod tests {
         serde_json::from_value(json!({"id":"song", "title":"Grace", "artist":"", "sections":[{"type":"verse", "label":"Verse 1", "lines":["First", "", "Second"]}], "source":"text", "isFavorite":false, "createdAt":0, "updatedAt":0})).unwrap()
     }
     #[test]
-    fn clicked_grid_index_builds_current_and_following_slide() {
+    fn a_clicked_grid_index_builds_its_slide() {
         let push = lyric_slide(&song(), 0.0, None).unwrap();
         assert_eq!(push.reference, "Grace — Verse 1 (1/2)");
         assert_eq!(push.text, "First");
-        assert_eq!(push.next.unwrap().text, "Second");
         assert_eq!(push.colored[0].text, "First");
         assert_eq!((push.column.index, push.column.slides.len()), (0, 2));
-        assert!(lyric_slide(&song(), 1.0, None).unwrap().next.is_none());
     }
     #[test]
     fn missing_fractional_negative_and_nonfinite_slide_indices_fail() {
@@ -73,7 +71,13 @@ pub struct Actions {
 }
 
 impl Actions {
-    pub async fn push_lyrics(&self, song_id: &str, index: f64) -> Result<(), String> {
+    /// `next`: the song and slide the stage screens show as coming up.
+    pub async fn push_lyrics(
+        &self,
+        song_id: &str,
+        index: f64,
+        next: Option<(String, usize)>,
+    ) -> Result<(), String> {
         self.usage.track("lyrics_slide");
         let song = self
             .lyrics
@@ -91,13 +95,29 @@ impl Actions {
             .and_then(|v| v.as_str())
             .map(str::to_owned);
         let push = lyric_slide(&song, index, gloss.as_deref())?;
+        let next = match next {
+            Some((id, slide)) => {
+                let other = if id == song.id {
+                    None
+                } else {
+                    self.lyrics.get_song(&id).await.ok().flatten()
+                };
+                let from = other.as_ref().or((id == song.id).then_some(&song));
+                from.and_then(|s| lyric_slide(s, slide as f64, None).ok())
+                    .map(|p| ProgramSlideInfo {
+                        reference: p.reference,
+                        text: p.text,
+                    })
+            }
+            None => None,
+        };
         self.orchestrator
             .present_lyric_slide(
                 push.reference,
                 push.text,
                 Some(push.colored),
                 Some(push.column),
-                push.next,
+                next,
             )
             .await?;
         self.song_usage.record(&song);
@@ -487,7 +507,6 @@ pub struct LyricPush {
     pub text: String,
     pub colored: Vec<ColoredLine>,
     pub column: LyricColumn,
-    pub next: Option<ProgramSlideInfo>,
 }
 
 pub fn lyric_slide(
@@ -508,10 +527,6 @@ pub fn lyric_slide(
     }
     let index = index as usize;
     let slide = &slides[index];
-    let next = slides.get(index + 1).map(|next| ProgramSlideInfo {
-        reference: format!("{} — {}", song.title, next.section_label),
-        text: next.lines.join("\n"),
-    });
     Ok(LyricPush {
         reference: format!("{} — {}", song.title, slide.section_label),
         text: slide.lines.join("\n"),
@@ -524,7 +539,6 @@ pub fn lyric_slide(
                 color: slide.line_colors.get(i).cloned().flatten(),
             })
             .collect(),
-        next,
         column: LyricColumn {
             song: song.id.clone(),
             index,
@@ -645,6 +659,7 @@ mod effects {
         settings: Arc<Mutex<SettingsStore>>,
         song_usage: kairo_transfer::SongUsageService,
         calls: Mutex<Vec<String>>,
+        next: Mutex<Option<String>>,
     }
     impl Presenter for Presentation {
         fn present_lyric_slide(
@@ -653,13 +668,14 @@ mod effects {
             _text: String,
             _colored: Option<Vec<ColoredLine>>,
             _column: Option<LyricColumn>,
-            _next: Option<ProgramSlideInfo>,
+            next: Option<ProgramSlideInfo>,
         ) -> BoxFuture<'_, Result<(), String>> {
             assert!(
                 self.song_usage.list(Some(0.), Some(f64::MAX)).is_empty(),
                 "usage recorded before push"
             );
             self.calls.lock().unwrap().push(reference);
+            *self.next.lock().unwrap() = next.map(|n| format!("{}: {}", n.reference, n.text));
             let fail = self.fail_lyrics.load(Ordering::SeqCst);
             Box::pin(async move {
                 if fail {
@@ -812,6 +828,7 @@ mod effects {
             settings: settings.clone(),
             song_usage: song_usage.clone(),
             calls: Mutex::default(),
+            next: Mutex::default(),
         });
         let engine = Arc::new(FakeEngine::new());
         engine.command(Command::OpenSurface(kairo_engine_proto::SurfaceSpec {
@@ -870,7 +887,7 @@ mod effects {
         let rig = rig().await;
         rig.presenter.fail_lyrics.store(true, Ordering::SeqCst);
         assert_eq!(
-            rig.actions.push_lyrics("song", 0.).await.unwrap_err(),
+            rig.actions.push_lyrics("song", 0., None).await.unwrap_err(),
             "push failed"
         );
         assert!(
@@ -880,13 +897,19 @@ mod effects {
                 .is_empty()
         );
         rig.presenter.fail_lyrics.store(false, Ordering::SeqCst);
-        rig.actions.push_lyrics("song", 0.).await.unwrap();
+        let next = Some(("song".to_owned(), 0));
+        rig.actions.push_lyrics("song", 0., next).await.unwrap();
+        // The stage screens are told what the page says comes next.
+        assert_eq!(
+            rig.presenter.next.lock().unwrap().as_deref(),
+            Some("Grace — Verse 1: First")
+        );
         assert_eq!(
             rig.actions.song_usage.list(Some(0.), Some(f64::MAX)).len(),
             1
         );
         assert_eq!(
-            rig.actions.push_lyrics("gone", 0.).await.unwrap_err(),
+            rig.actions.push_lyrics("gone", 0., None).await.unwrap_err(),
             "Song not found: gone"
         );
         assert_eq!(

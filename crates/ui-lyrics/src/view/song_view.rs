@@ -46,6 +46,12 @@ pub mod ids {
     pub const SEARCH: &str = "lyrics-slide-search";
     pub const NO_MATCH: &str = "lyrics-slide-no-match";
     pub const HINT: &str = "lyrics-slide-hint";
+    pub const UP_NEXT: &str = "lyrics-up-next";
+    pub const NEXT: &str = "lyrics-up-next-next";
+    pub const AGAIN: &str = "lyrics-up-next-again";
+    pub fn choice(nth: usize) -> String {
+        format!("lyrics-up-next-{nth}")
+    }
     pub const DONE: &str = "lyrics-select-done";
     /// Turns the section hotkeys on and off.
     pub const HOTKEYS: &str = "lyrics-hotkeys";
@@ -1216,7 +1222,10 @@ impl LyricsWorkspace {
                 .label("Done")
                 .on_click(move |_, _, cx| model.update(cx, |m, cx| m.clear_slide_picks(cx)))
         });
-        let hotkeys = song.sections.iter().any(|s| s.hotkey.is_some()).then(|| {
+        // While the song is up, every part has a key.
+        let keys =
+            song.sections.iter().any(|s| s.hotkey.is_some()) || m.live_slide_of(&song.id).is_some();
+        let hotkeys = keys.then(|| {
             let on = m.hotkeys_on();
             let live = on && self.takes_keys(window, cx);
             let (label, tip) = if live {
@@ -1516,7 +1525,119 @@ impl LyricsWorkspace {
                             ),
                     ),
             )
+            .children(self.render_up_next(cx))
             .into_any_element()
+    }
+
+    /// What the operator can do next, one key each, while a lyric is up.
+    fn render_up_next(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let k = *cx.kairo();
+        let up = self.model.read(cx).up_next()?;
+        let button = |id: SharedString, key: Option<&str>, kind, label: String, words: String| {
+            let name = match key {
+                Some(key) => format!("{label} ({key})"),
+                None => label.clone(),
+            };
+            Button::new(id)
+                .outline()
+                .small()
+                .accessibility_label(SharedString::from(name))
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .min_w_0()
+                        .children(key.map(|key| crate::quick_open::kbd(k, key)))
+                        .child(
+                            div()
+                                .flex_none()
+                                .size_2()
+                                .rounded(radius::sm())
+                                .bg(section_color(rows::section_kind(kind))),
+                        )
+                        .child(div().max_w_48().truncate().child(label))
+                        .when(!words.is_empty(), |d| {
+                            d.child(
+                                div()
+                                    .max_w_48()
+                                    .truncate()
+                                    .text_color(k.text(TextStep::T500))
+                                    .child(words),
+                            )
+                        }),
+                )
+        };
+        let go = |song: String, slide: usize| {
+            let model = self.model.clone();
+            move |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut App| {
+                let song = song.clone();
+                model.update(cx, |m, cx| {
+                    m.set_slide_query(String::new(), cx);
+                    m.push_slide(song, slide, cx)
+                })
+            }
+        };
+        let next: AnyElement = match up.next {
+            Some(n) => button(ids::NEXT.into(), Some("→"), n.kind, n.label, n.words)
+                .on_click(go(n.step.song, n.step.slide))
+                .into_any_element(),
+            None => div()
+                .text_size(text::XS.size)
+                .text_color(k.text(TextStep::T500))
+                .child("End of song")
+                .into_any_element(),
+        };
+        let again = up.again.map(|c| {
+            button(
+                ids::AGAIN.into(),
+                c.key.as_deref(),
+                c.kind,
+                c.label,
+                String::new(),
+            )
+            .disabled(up.slide == c.slide)
+            .on_click(go(up.song.clone(), c.slide))
+        });
+        let others: Vec<_> = up
+            .others
+            .into_iter()
+            .enumerate()
+            .map(|(i, c)| {
+                button(
+                    ids::choice(i).into(),
+                    c.key.as_deref(),
+                    c.kind,
+                    c.label,
+                    String::new(),
+                )
+                .on_click(go(up.song.clone(), c.slide))
+            })
+            .collect();
+        Some(
+            h_flex()
+                .id(ids::UP_NEXT)
+                .test_support()
+                .role(Role::Group)
+                .aria_label("Up next")
+                .flex_none()
+                .flex_wrap()
+                .gap_2()
+                .px_4()
+                .py_2()
+                .border_t_1()
+                .border_color(k.panel_border)
+                .bg(k.surface)
+                .child(
+                    div()
+                        .flex_none()
+                        .text_size(text::XS.size)
+                        .text_color(k.text(TextStep::T500))
+                        .child("Up next"),
+                )
+                .child(next)
+                .children(again)
+                .children(others)
+                .into_any_element(),
+        )
     }
 }
 

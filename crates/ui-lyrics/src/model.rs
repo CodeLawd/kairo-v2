@@ -27,6 +27,7 @@ use crate::backend::{
     FeedSink, KairoExport, Listening, LyricsAnswer, LyricsBackend, LyricsCall, LyricsFeed,
     OnlineSource,
 };
+use crate::flow::{self, Choice, Flow};
 use crate::rows::{
     self, FTS_AFTER_MS, Filter, LANDED_MS, ListScope, MIN_FTS_QUERY, MIN_ONLINE_QUERY, Sort,
 };
@@ -211,6 +212,33 @@ pub(crate) fn clean_error(error: &str) -> String {
     }
 }
 
+/// Starts the section on screen again, unless a section has this key.
+pub const AGAIN_KEY: &str = "R";
+
+/// The slide Next shows.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NextSlide {
+    pub step: crate::grid::Step,
+    /// Its section, or the song's title when another song begins.
+    pub label: String,
+    pub kind: kairo_domain::lyrics::LyricsSectionType,
+    /// Its first line.
+    pub words: String,
+}
+
+/// The one-key choices while a lyric is on screen.
+#[derive(Clone, Debug, PartialEq)]
+pub struct UpNext {
+    /// The song and slide on screen.
+    pub song: String,
+    pub slide: usize,
+    /// `None` at the end of the last song.
+    pub next: Option<NextSlide>,
+    /// Only for a section of more than one slide: one slide just stays up.
+    pub again: Option<Choice>,
+    pub others: Vec<Choice>,
+}
+
 pub struct Lyrics {
     backend: Arc<dyn LyricsBackend>,
     songs: Vec<LyricsSong>,
@@ -261,6 +289,8 @@ pub struct Lyrics {
     live: Option<(String, usize)>,
     /// The lyric slide `live` replaced; `None` when no lyric was on screen.
     previous: Option<(String, usize)>,
+    /// What has been sung of the live song.
+    flow: Flow,
     /// The program still shows a lyric. `live` outlasts it, so Next carries on
     /// from the same slide once something else has been up.
     on_screen: bool,
@@ -348,6 +378,7 @@ impl Lyrics {
             screens: snapshot.screens,
             live: None,
             previous: None,
+            flow: Flow::default(),
             on_screen: true,
             pushing: None,
             push_seq: 0,
@@ -1805,6 +1836,11 @@ impl Lyrics {
     /// Puts slide `index` of `song_id` on screen. Another song becomes the
     /// selected one. Errors show where the page shows send errors.
     pub fn push_slide(&mut self, song_id: String, index: usize, cx: &mut Context<Self>) {
+        self.push(song_id, index, false, cx)
+    }
+
+    /// `back`: Previous, rather than a part sung again.
+    fn push(&mut self, song_id: String, index: usize, back: bool, cx: &mut Context<Self>) {
         if self.song(&song_id).is_none() {
             return;
         }
@@ -1817,11 +1853,22 @@ impl Lyrics {
         let seq = self.push_seq;
         self.pushing = Some(index);
         self.error = None;
+        let mut flow = self.flow.clone();
+        if let Some(song) = self.song(&song_id) {
+            if back {
+                flow.went_back(song, index);
+            } else {
+                let from = self.live.as_ref().filter(|(id, _)| *id == song_id);
+                flow.went(song, index, from.map(|(_, slide)| *slide));
+            }
+        }
+        let next = self.after(&flow, &song_id, index);
         let call = ask(
             &self.backend,
             LyricsCall::PushSlide {
                 song_id: song_id.clone(),
                 index,
+                next: next.map(|n| (n.song, n.slide)),
             },
         );
         cx.spawn(async move |this, cx| {
@@ -1844,6 +1891,7 @@ impl Lyrics {
                             this.previous = replaced;
                         }
                         this.live = now;
+                        this.flow = flow;
                     }
                     Err(e) => this.error = Some(clean_error(&e)),
                 }
@@ -1875,7 +1923,7 @@ impl Lyrics {
     pub fn go_back(&mut self, cx: &mut Context<Self>) -> bool {
         match self.back() {
             None => return false,
-            Some(Back::Slide(song, index)) => self.push_slide(song, index, cx),
+            Some(Back::Slide(song, index)) => self.push(song, index, true, cx),
             Some(Back::Clear) => {
                 self.error = None;
                 let answer = answer_to(|reply| self.backend.clear_slide(reply));
@@ -1959,26 +2007,65 @@ impl Lyrics {
         true
     }
 
+    /// The playlist's songs with their slide counts, for stepping.
+    fn playlist_counts(&self) -> Vec<(String, usize)> {
+        self.playlist_songs()
+            .iter()
+            .map(|s| (s.id.clone(), crate::grid::slide_count(s)))
+            .collect()
+    }
+
+    /// What Next shows after slide `slide` of `song`: the next part by what
+    /// has been sung, else the playlist's next song.
+    fn after(&self, flow: &Flow, song: &str, slide: usize) -> Option<crate::grid::Step> {
+        let held = self.song(song)?;
+        if let Some(slide) = flow.next(held, slide) {
+            return Some(crate::grid::Step {
+                song: song.to_owned(),
+                slide,
+            });
+        }
+        let last = crate::grid::slide_count(held).checked_sub(1)?;
+        crate::grid::step(
+            Some((song, last)),
+            song,
+            &self.playlist_counts(),
+            |_| last + 1,
+            true,
+        )
+    }
+
     /// ← → ↑ ↓: step from what is live, across playlist songs.
     pub fn arrow(&mut self, forward: bool, cx: &mut Context<Self>) -> Option<crate::grid::Step> {
         if self.busy || self.pushing.is_some() || self.quick_edit.is_some() {
             return None;
         }
         let selected = self.selected.clone()?;
-        let playlist: Vec<(String, usize)> = self
-            .playlist_songs()
-            .iter()
-            .map(|s| (s.id.clone(), crate::grid::slide_count(s)))
-            .collect();
         let live = self.live.clone().filter(|(id, _)| self.song(id).is_some());
-        let step = crate::grid::step(
-            live.as_ref().map(|(s, i)| (s.as_str(), *i)),
-            &selected,
-            &playlist,
-            |id| self.song(id).map_or(0, crate::grid::slide_count),
-            forward,
-        )?;
-        self.push_slide(step.song.clone(), step.slide, cx);
+        let step = match &live {
+            Some((id, slide)) if forward => self.after(&self.flow, id, *slide),
+            Some((id, slide)) => {
+                self.song(id)
+                    .and_then(|s| self.flow.back(s, *slide))
+                    .map(|slide| crate::grid::Step {
+                        song: id.clone(),
+                        slide,
+                    })
+            }
+            None => None,
+        };
+        let step = match step {
+            Some(step) => step,
+            None if forward && live.is_some() => return None,
+            None => crate::grid::step(
+                live.as_ref().map(|(s, i)| (s.as_str(), *i)),
+                &selected,
+                &self.playlist_counts(),
+                |id| self.song(id).map_or(0, crate::grid::slide_count),
+                forward,
+            )?,
+        };
+        self.push(step.song.clone(), step.slide, !forward, cx);
         Some(step)
     }
 
@@ -1992,14 +2079,25 @@ impl Lyrics {
         cx.notify();
     }
 
-    /// A letter or digit: that section's first slide goes live.
+    /// A letter or digit: that section goes live from its first slide. While
+    /// the song is on screen every part has a key, and [`AGAIN_KEY`] repeats.
     pub fn hotkey(&mut self, key: &str, cx: &mut Context<Self>) -> Option<usize> {
         if self.hotkeys_off || self.busy || self.pushing.is_some() || self.quick_edit.is_some() {
             return None;
         }
         let key = hotkey_from_event(key)?;
         let song = self.selected_song()?;
-        let section = section_for_hotkey(&song.sections, &key)?;
+        let live = self.live_slide_of(&song.id);
+        let keys = flow::keys(song);
+        let section = section_for_hotkey(&song.sections, &key)
+            .or_else(|| live.and_then(|_| keys.iter().find(|(k, _)| *k == key).map(|(_, s)| *s)));
+        let here = live.and_then(|slide| flow::section_of(song, slide));
+        let section = match (section, here) {
+            (Some(section), Some(here)) => flow::nearest(song, section, here),
+            (Some(section), None) => section,
+            (None, Some(here)) if key == AGAIN_KEY => here,
+            (None, _) => return None,
+        };
         let first = *crate::grid::section_starts(song).get(section)?;
         if first >= crate::grid::slide_count(song) {
             return None;
@@ -2007,6 +2105,67 @@ impl Lyrics {
         let id = song.id.clone();
         self.push_slide(id, first, cx);
         Some(first)
+    }
+
+    /// What the operator can do next, while a lyric is on screen.
+    pub fn up_next(&self) -> Option<UpNext> {
+        let (id, slide) = self.live()?;
+        let song = self.song(id)?;
+        let here = flow::section_of(song, slide)?;
+        // Keys act on the open song: another one's choices are clicked.
+        let keyed = self.hotkeys_on() && self.selected.as_deref() == Some(id);
+        let next = self.after(&self.flow, id, slide).and_then(|step| {
+            let to = self.song(&step.song)?;
+            let section = to.sections.get(flow::section_of(to, step.slide)?)?;
+            let first = self.slide_words(to, step.slide);
+            Some(NextSlide {
+                label: if step.song == id {
+                    section.label.clone()
+                } else {
+                    to.title.clone()
+                },
+                kind: section.kind,
+                words: first,
+                step,
+            })
+        });
+        let starts = crate::grid::section_starts(song);
+        let end = starts
+            .get(here + 1)
+            .copied()
+            .unwrap_or_else(|| crate::grid::slide_count(song));
+        let taken = flow::keys(song).iter().any(|(k, _)| k == AGAIN_KEY)
+            || section_for_hotkey(&song.sections, AGAIN_KEY).is_some();
+        let again = (end - starts[here] > 1).then(|| Choice {
+            key: (keyed && !taken).then(|| AGAIN_KEY.to_owned()),
+            label: format!("{} again", song.sections[here].label),
+            kind: song.sections[here].kind,
+            slide: starts[here],
+        });
+        let mut others = self.flow.others(song, slide);
+        if !keyed {
+            others.iter_mut().for_each(|c| c.key = None);
+        }
+        Some(UpNext {
+            song: id.to_owned(),
+            slide,
+            next,
+            again,
+            others,
+        })
+    }
+
+    /// The first line of a slide.
+    fn slide_words(&self, song: &LyricsSong, slide: usize) -> String {
+        crate::grid::song_grid(song, &self.gloss)
+            .into_iter()
+            .find_map(|g| match g {
+                crate::grid::GridItem::Card(c) if c.index == slide => {
+                    c.lines.first().map(|l| l.text.clone())
+                }
+                _ => None,
+            })
+            .unwrap_or_default()
     }
 
     /// Saves new sections for the open song, one write at a time.
