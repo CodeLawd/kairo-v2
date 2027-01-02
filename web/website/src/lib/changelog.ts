@@ -30,6 +30,27 @@ export type ChangelogEntry = {
 
 export const changelog: ChangelogEntry[] = [
   {
+    version: '2.4.4',
+    date: '2027-01-02',
+    title: 'A clearer signal',
+    notes: [
+      'Every page has been refined, and solid red now means one thing: this is live. The verse or slide your next key press sends is marked “Next”.',
+      'Verses say “Sending…” until your screens take them, and “Not sent” if they did not.',
+      'Pressing Delete on a song in Lyrics no longer clears what is on screen. Clear and Next are no longer missed when you press them quickly.',
+      'Deleting a playlist, deck, prop or timer now asks first.',
+      'Start capture works from the moment Kairo opens. If it is ever unavailable, the menu says why.',
+      'Kairo uses far less of your computer while a service is paused on the Operator page, and every page fits better in a small window.',
+      'More can be done from the keyboard: Tab reaches Bible verses, and Favorite and Remove on songs.',
+      'The Focus search shortcut is now ⌘K (Ctrl+K on Windows and Linux). ⌘F still finds a song from any page.',
+      '“Take down” and “Take off” are now called “Clear” everywhere.',
+    ],
+    highlights: [
+      { icon: 'operator', title: 'Red means live', body: 'Know what is on screen, and what goes next, at a glance.' },
+      { icon: 'screens', title: 'Sent, or not sent', body: 'Each verse tells you when your screens have it.' },
+      { icon: 'speed', title: 'Lighter on your computer', body: 'The Operator page rests when your service does.' },
+    ],
+  },
+  {
     version: '2.4.3',
     date: '2027-01-02',
     title: 'Know what comes next',
