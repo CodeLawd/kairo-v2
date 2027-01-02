@@ -75,13 +75,18 @@ jobs:
         run: node --test packaging/bridge/check-electron-bridge.test.mjs
 
   workspace:
-    name: Workspace (${{ matrix.os }})
+    name: Workspace (${{ matrix.os }}, ${{ matrix.task }})
     if: inputs.mode != 'bridge-only'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [macos-15, windows-2022, ubuntu-24.04]
+        task: [lint, unit-tests, integration-a-o, integration-p-z]
+        # Few macOS jobs run at once, so there unit-tests lints as well.
+        exclude:
+          - os: macos-15
+            task: lint
 
     steps:
       - name: Checkout
@@ -98,15 +103,6 @@ jobs:
           packaging/ci/trim-runner-cache.sh "$dir" 40
           echo "CARGO_TARGET_DIR=$dir" >> "$GITHUB_ENV"
           echo "HOMEBREW_NO_AUTO_UPDATE=1" >> "$GITHUB_ENV"
-
-      - name: Free disk space
-        if: runner.os == 'Linux'
-        run: |
-          sudo rm -rf /usr/share/dotnet &
-          sudo rm -rf /usr/local/lib/android &
-          sudo rm -rf /opt/ghc &
-          sudo rm -rf /opt/hostedtoolcache/CodeQL &
-          wait
 
       - name: Install GPUI system dependencies
         if: runner.os == 'Linux'
@@ -199,36 +195,62 @@ jobs:
           fi
 
       - name: Check formatting
+        if: matrix.task == 'lint' || (runner.os == 'macOS' && matrix.task == 'unit-tests')
         run: cargo fmt --all -- --check
 
       - name: Cache Rust build
+        id: rust-cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           shared-key: ci-workspace-${{ matrix.os }}
           cache-on-failure: true
           # Other branches and tags cannot read what this one saves, and it would
-          # push main's caches out of the storage limit.
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          # push main's caches out of the storage limit. The tasks share one
+          # cache, which integration-a-o fills for all of them below.
+          save-if: ${{ github.ref == 'refs/heads/main' && matrix.task == 'integration-a-o' }}
 
       - name: Lint workspace
+        if: matrix.task == 'lint' || (runner.os == 'macOS' && matrix.task == 'unit-tests')
         # The soak driver uses POSIX signals and process inspection.
         run: cargo clippy --locked --workspace ${{ runner.os == 'Windows' && '--exclude soak' || '' }} --all-targets -- -D warnings
 
       - name: Test workspace
+        if: matrix.task != 'lint'
         # Compositor goldens run on lavapipe (Linux) and WARP (Windows) and
         # must not skip there. Hosted macOS runners may have no GPU; the
         # self-hosted Mac has one, and its own timing.
         shell: bash
         env:
+          # Panics still name their file and line. Set here, not for the whole
+          # workflow, because the cache key covers every CARGO_ variable.
+          CARGO_PROFILE_DEV_DEBUG: "0"
+          CARGO_PROFILE_TEST_DEBUG: "0"
           KAIRO_REQUIRE_GPU: ${{ (runner.os != 'macOS' || runner.environment == 'self-hosted') && '1' || '' }}
           KAIRO_PERF_HOSTED: ${{ (runner.os != 'Linux' && runner.environment == 'github-hosted') && '1' || '0' }}
         run: |
-          exclude=()
-          if [ "${{ runner.os }}" = "Windows" ]; then
-            exclude=(--exclude soak)
+          # Every task selects the whole workspace, so dependencies keep the
+          # features they are cached with; splitting by package rebuilt up to 75.
+          # Integration tests split by file name: a to o, and everything else.
+          packages=(--workspace)
+          if [ "${{ runner.os }}" = "Windows" ]; then packages+=(--exclude soak); fi
+          case "${{ matrix.task }}" in
+            unit-tests) targets=(--lib --bins) ;;
+            integration-a-o) targets=(--test '[a-o]*') ;;
+            integration-p-z) targets=(--test '[!a-o]*') ;;
+          esac
+          cargo nextest run --locked "${packages[@]}" "${targets[@]}" --no-fail-fast
+          if [ "${{ matrix.task }}" = unit-tests ]; then
+            cargo test --doc --locked "${packages[@]}"
           fi
-          cargo nextest run --locked --workspace "${exclude[@]}" --no-fail-fast
-          cargo test --doc --locked --workspace "${exclude[@]}"
+
+      - name: Build the other tasks' dependencies for the cache
+        # Only when this run saves a new cache, and after the test results are in.
+        if: >-
+          !cancelled() && github.ref == 'refs/heads/main' && matrix.task == 'integration-a-o'
+          && steps.rust-cache.outputs.cache-hit != 'true'
+        run: |
+          cargo clippy --locked --workspace ${{ runner.os == 'Windows' && '--exclude soak' || '' }} --all-targets
+          cargo test --no-run --locked --workspace ${{ runner.os == 'Windows' && '--exclude soak' || '' }}
 
   performance:
     # Prompt 107: budgets from 06-testing-performance-strategy.md, asserted as

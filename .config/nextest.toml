@@ -1,0 +1,4 @@
+# It times disk reads against a fixed budget, so other tests must not share the disk.
+[[profile.default.overrides]]
+filter = 'package(kairo-store) and test(=rescanning_five_thousand_songs_off_the_ui_thread)'
+threads-required = "num-test-threads"
