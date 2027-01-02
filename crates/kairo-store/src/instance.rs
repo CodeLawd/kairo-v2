@@ -172,10 +172,25 @@ pub fn acquire(user_data: &Path, launch: &Forwarded) -> io::Result<Instance> {
 
 fn listen(name: String, tx: Sender<Forwarded>) -> io::Result<Listening> {
     // We hold the lock, so an existing socket file is stale.
-    let listener = ListenerOptions::new()
-        .name(to_name(&name)?)
-        .try_overwrite(true)
-        .create_sync()?;
+    // A Windows pipe of the instance that just left can outlive its lock for a
+    // moment, and refuses access until it is gone.
+    let deadline = Instant::now() + CONNECT_TIMEOUT;
+    let listener = loop {
+        match ListenerOptions::new()
+            .name(to_name(&name)?)
+            .try_overwrite(true)
+            .create_sync()
+        {
+            Err(error)
+                if cfg!(windows)
+                    && error.kind() == io::ErrorKind::PermissionDenied
+                    && Instant::now() < deadline =>
+            {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            created => break created?,
+        }
+    };
     let stop = Arc::new(AtomicBool::new(false));
     let stopped = stop.clone();
     let thread = std::thread::Builder::new()

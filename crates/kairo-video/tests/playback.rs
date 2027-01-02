@@ -301,6 +301,8 @@ fn seek_lands_on_the_target_frame_and_pause_holds_it() {
     r.videos.sync("a", vec![background(1, 13, params(&path))]);
     r.capture.wait_for(13, 3, Duration::from_secs(4));
     r.videos.control(13, Control::Pause(true));
+    // A frame already on its way when the pause lands is not a seek's.
+    std::thread::sleep(Duration::from_millis(150));
     for (target, frame) in [(2.0, 60), (1.51, 45), (0.0, 0), (2.999, 89)] {
         let before = r.capture.of(13).len();
         r.videos.control(13, Control::Seek(target));

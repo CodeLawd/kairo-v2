@@ -41,13 +41,19 @@ fn slide(path: &Path, cue: Option<f64>, rate: f64, text: &str) -> SlideContent {
     }
 }
 
+/// Longer than a hosted Windows runner stalls while WARP draws. Hang detection
+/// has its own tests, in `supervision.rs`.
+const STALL: Duration = Duration::from_secs(20);
+
 /// Asks the engine, again if a busy runner misses the query timeout (the
 /// engine opening its window under WARP on hosted Windows).
 async fn ask(engine: &EngineHandle, query: impl Fn() -> Query) -> Option<Reply> {
-    for _ in 0..5 {
+    let deadline = Instant::now() + STALL;
+    while Instant::now() < deadline {
         if let Some(reply) = engine.query(query()).await {
             return Some(reply);
         }
+        tokio::time::sleep(Duration::from_millis(20)).await;
     }
     None
 }
@@ -105,6 +111,7 @@ async fn background_video_transport_and_ended() {
     let short = clip(dir.path(), 1.0);
     let mut options = EngineOptions::new(ENGINE);
     options.grace = Duration::from_secs(2);
+    options.heartbeat_timeout = STALL;
     let engine = EngineHandle::spawn(options);
     let mut status = engine.watch_status();
     loop {
