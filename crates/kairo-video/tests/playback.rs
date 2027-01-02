@@ -338,13 +338,22 @@ fn rate_changes_the_clock() {
     let last = if hosted() { 19 } else { 39 };
     r.capture.wait_for(14, last + 1, Duration::from_secs(4));
     let frames = r.capture.of(14);
-    let span = frames[last].0.duration_since(frames[0].0).as_secs_f64();
-    let shown = f64::from(frames[last].1 - frames[0].1);
+    // The median over pairs of frames at least ten apart, so one shown late
+    // does not stand for them all.
+    let mut speeds: Vec<f64> = (0..=last)
+        .flat_map(|i| (i + 10..=last).map(move |j| (i, j)))
+        .map(|(i, j)| {
+            let span = frames[j].0.duration_since(frames[i].0).as_secs_f64();
+            f64::from(frames[j].1 - frames[i].1) / span
+        })
+        .collect();
+    speeds.sort_by(f64::total_cmp);
+    let speed = speeds[speeds.len() / 2];
     let tolerance = if hosted() { 15.0 } else { 4.0 };
     // 2× of 30 fps: 60 source frames a second.
     assert!(
-        (shown / span - 60.0).abs() < tolerance,
-        "{shown} frames in {span:.3} s"
+        (speed - 60.0).abs() < tolerance,
+        "{speed:.1} source frames a second"
     );
     r.videos.shutdown();
 }
