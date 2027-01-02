@@ -96,6 +96,9 @@ jobs:
           workspaces: ". -> ../../_temp/package/target"
           shared-key: package-macos-${{ matrix.arch }}
           cache-on-failure: true
+          # Storage limits evict the small FFmpeg cache above first. build-ffmpeg.sh
+          # checks its stamp, so an out-of-date copy here is rebuilt.
+          cache-directories: ${{ runner.temp }}/package/ffmpeg-${{ matrix.arch }}
 
       - name: Warm FFmpeg and release dependencies
         run: |
@@ -165,6 +168,9 @@ jobs:
           workspaces: ". -> ../../_temp/package/target"
           shared-key: package-linux-x64
           cache-on-failure: true
+          # Storage limits evict the small FFmpeg cache above first. build-ffmpeg.sh
+          # checks its stamp, so an out-of-date copy here is rebuilt.
+          cache-directories: ${{ runner.temp }}/package/ffmpeg-x64
 
       - name: Warm FFmpeg and release dependencies
         run: |
@@ -220,6 +226,9 @@ jobs:
           workspaces: ". -> ../../_temp/package/target"
           shared-key: package-windows-x64-vsenv
           cache-on-failure: true
+          # Storage limits evict the small FFmpeg cache above first. build-ffmpeg.sh
+          # checks its stamp, so an out-of-date copy here is rebuilt.
+          cache-directories: ${{ runner.temp }}/package/ffmpeg-x64
 
       - name: Warm FFmpeg (LGPL, from source)
         shell: C:\msys64\usr\bin\bash.exe --login -eo pipefail {0}

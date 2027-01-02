@@ -117,6 +117,9 @@ jobs:
           workspaces: ". -> ../../_temp/package/target"
           shared-key: package-macos-${{ matrix.arch }}
           cache-on-failure: true
+          # Storage limits evict the small FFmpeg cache above first. build-ffmpeg.sh
+          # checks its stamp, so an out-of-date copy here is rebuilt.
+          cache-directories: ${{ runner.temp }}/package/ffmpeg-${{ matrix.arch }}
           # Other branches and tags cannot read what this one saves, and it would
           # push main's caches out of the storage limit.
           save-if: ${{ github.ref == 'refs/heads/main' }}
