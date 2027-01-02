@@ -11,6 +11,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use tokio::sync::broadcast::Receiver;
 
+mod common;
+
 const ENGINE: &str = env!("CARGO_BIN_EXE_kairo-engine");
 const DECK: &str = "deck";
 
@@ -156,6 +158,9 @@ fn preload(engine: &EngineHandle, path: &str) {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn page_turns_answer_and_never_end_on_a_stale_page() {
+    if common::screen_locked() {
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     let colors = ["red", "green", "blue", "yellow", "white", "purple"];
     let pages: Vec<String> = colors

@@ -36,6 +36,9 @@ fn slide(color: &str) -> Command {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_preview_follows_the_view_and_survives_an_engine_crash() {
+    if common::screen_locked() {
+        return;
+    }
     let mut options = EngineOptions::new(ENGINE);
     options.grace = Duration::from_secs(2);
     let engine = EngineHandle::spawn(options);

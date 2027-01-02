@@ -179,7 +179,9 @@ async fn engine_client_follows_program_surface_rules() {
     );
     assert_eq!(shown.theme, theme, "the theme survives the trip");
 
-    verify_scripture_frames(&engine).await;
+    if !common::screen_locked() {
+        verify_scripture_frames(&engine).await;
+    }
 
     let page = |n: f64| DocumentSlide {
         id: "deck".into(),

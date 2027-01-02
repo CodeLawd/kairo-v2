@@ -15,6 +15,8 @@ use std::io::{BufRead, BufReader};
 use std::process::{Child, Command as Process, Stdio};
 use std::time::{Duration, Instant};
 
+mod common;
+
 const ENGINE: &str = env!("CARGO_BIN_EXE_kairo-engine");
 
 fn options() -> EngineOptions {
@@ -252,6 +254,9 @@ async fn killing_the_engine_during_a_command_storm_replays_state() {
     if display.is_some() {
         let screen = expected.iter().find(|s| s.spec.output == "screen").unwrap();
         assert!(screen.last_render.is_some(), "the slide survived the crash");
+        if common::screen_locked() {
+            return;
+        }
         // The relaunched engine shows it: a frame for the newest command.
         let sent = engine.command(Command::SetLayer {
             output: "screen".into(),
