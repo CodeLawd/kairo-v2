@@ -85,6 +85,11 @@ async fn the_manager_drives_the_real_engine_through_a_crash() {
     let display = engine.displays()[0].clone();
     // Kairo's controls are on this display: the screen opens as a rehearsal window.
     engine.report_control_display(Some(display.native_id));
+    // Heard back from the engine: news of it later would be a change.
+    until("the control display", || {
+        engine.displays()[0].hosts_main_window
+    })
+    .await;
     let (width, height) = display.logical_size();
     let screen = OverlayOutput {
         enabled: true,
