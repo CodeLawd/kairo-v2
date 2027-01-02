@@ -41,6 +41,7 @@ async fn the_preview_follows_the_view_and_survives_an_engine_crash() {
     }
     let mut options = EngineOptions::new(ENGINE);
     options.grace = Duration::from_secs(2);
+    options.heartbeat_timeout = common::STALL;
     let engine = EngineHandle::spawn(options);
     let mut status = engine.watch_status();
     loop {

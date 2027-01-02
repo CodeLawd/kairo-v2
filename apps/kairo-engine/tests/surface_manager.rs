@@ -61,6 +61,7 @@ fn seq(engine: &EngineHandle) -> u64 {
 async fn the_manager_drives_the_real_engine_through_a_crash() {
     let mut options = EngineOptions::new(ENGINE);
     options.grace = Duration::from_secs(2);
+    options.heartbeat_timeout = common::STALL;
     let engine = EngineHandle::spawn(options);
     let mut status = engine.watch_status();
     loop {

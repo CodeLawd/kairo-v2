@@ -30,6 +30,7 @@ fn display_surface(output: &str, binding: DisplayBinding) -> Command {
 async fn engine_client_follows_program_surface_rules() {
     let mut options = EngineOptions::new(ENGINE);
     options.grace = Duration::from_secs(2);
+    options.heartbeat_timeout = common::STALL;
     let engine = EngineHandle::spawn(options);
     let mut status = engine.watch_status();
     loop {
@@ -264,6 +265,7 @@ async fn engine_client_follows_program_surface_rules() {
 async fn a_card_output_without_its_card_still_composes() {
     let mut options = EngineOptions::new(ENGINE);
     options.grace = Duration::from_secs(2);
+    options.heartbeat_timeout = common::STALL;
     let engine = EngineHandle::spawn(options);
     let mut status = engine.watch_status();
     loop {

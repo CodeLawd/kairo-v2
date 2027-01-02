@@ -50,6 +50,7 @@ fn document(path: &str) -> SlideContent {
 async fn start() -> Option<EngineHandle> {
     let mut options = EngineOptions::new(ENGINE);
     options.grace = Duration::from_secs(2);
+    options.heartbeat_timeout = common::STALL;
     let engine = EngineHandle::spawn(options);
     let mut status = engine.watch_status();
     loop {

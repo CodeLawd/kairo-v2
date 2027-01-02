@@ -9,6 +9,9 @@ use kairo_engine_proto::*;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+mod common;
+use common::STALL;
+
 const ENGINE: &str = env!("CARGO_BIN_EXE_kairo-engine");
 
 fn clip(dir: &Path, seconds: f64) -> PathBuf {
@@ -40,10 +43,6 @@ fn slide(path: &Path, cue: Option<f64>, rate: f64, text: &str) -> SlideContent {
         column: None,
     }
 }
-
-/// Longer than a hosted Windows runner stalls while WARP draws. Hang detection
-/// has its own tests, in `supervision.rs`.
-const STALL: Duration = Duration::from_secs(20);
 
 /// Asks the engine, again if a busy runner misses the query timeout (the
 /// engine opening its window under WARP on hosted Windows).

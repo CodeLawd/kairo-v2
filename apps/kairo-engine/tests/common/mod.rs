@@ -3,6 +3,10 @@
 
 use std::time::{Duration, Instant};
 
+/// Longer than a hosted Windows runner stalls while WARP draws. Hang detection
+/// (a relaunch loses a test's place) has its own tests, in `supervision.rs`.
+pub const STALL: Duration = Duration::from_secs(20);
+
 /// Waits up to 15 s for `done`, failing with `what` if it never holds.
 pub async fn until(what: &str, mut done: impl FnMut() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(15);
