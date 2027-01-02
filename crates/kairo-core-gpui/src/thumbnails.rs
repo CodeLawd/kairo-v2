@@ -22,6 +22,7 @@ use image::{Frame, RgbaImage};
 use kairo_domain::overlay::{OverlayElement, OverlayTheme};
 use kairo_engine_proto::preview::box_pixel;
 use kairo_scene::{ColoredLine, RasterPool, SlideScene, TextRaster};
+use std::cell::RefCell;
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, VecDeque};
 use std::hash::{Hash, Hasher};
@@ -45,6 +46,28 @@ pub struct ThumbnailRequest {
     colored: Vec<ColoredLine>,
 }
 
+/// The theme's own key. Every card on a page shares one theme, so the last one
+/// is kept: writing a theme out for each card was most of the cost of a grid.
+fn theme_key(theme: &Arc<OverlayTheme>) -> u64 {
+    thread_local! {
+        static LAST: RefCell<Option<(Arc<OverlayTheme>, u64)>> = const { RefCell::new(None) };
+    }
+    LAST.with_borrow_mut(|last| {
+        if let Some((held, key)) = last
+            && Arc::ptr_eq(held, theme)
+        {
+            return *key;
+        }
+        let mut h = DefaultHasher::new();
+        serde_json::to_string(theme.as_ref())
+            .unwrap_or_default()
+            .hash(&mut h);
+        let key = h.finish();
+        *last = Some((theme.clone(), key));
+        key
+    })
+}
+
 impl ThumbnailRequest {
     pub fn new(
         theme: Arc<OverlayTheme>,
@@ -55,9 +78,7 @@ impl ThumbnailRequest {
         let reference = reference.into();
         let text = text.into();
         let mut h = DefaultHasher::new();
-        serde_json::to_string(theme.as_ref())
-            .unwrap_or_default()
-            .hash(&mut h);
+        theme_key(&theme).hash(&mut h);
         reference.hash(&mut h);
         text.hash(&mut h);
         for line in &colored {

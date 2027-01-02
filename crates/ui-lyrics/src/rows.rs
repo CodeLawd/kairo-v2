@@ -337,7 +337,7 @@ pub fn review_notice(review: Option<&LyricsReview>) -> Option<ReviewNotice> {
         LyricsReview::Unverified { reason } => {
             let detail = match reason {
                 UnverifiedReason::MissingKey => {
-                    "Activate this computer in Account → Licence & Devices to review online lyrics."
+                    "Activate this computer in Account → Licence and devices to review online lyrics."
                 }
                 UnverifiedReason::TooLarge => "This source was too large to review safely.",
                 _ => "DeepSeek could not complete the review.",

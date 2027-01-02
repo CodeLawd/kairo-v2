@@ -18,6 +18,7 @@ use gpui_kit::component::color_picker::{ColorPicker, ColorPickerEvent, ColorPick
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::component::switch::Switch;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Disableable, Icon, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
@@ -35,8 +36,9 @@ use kairo_domain::audience::{
 use kairo_domain::program::{
     ProgramQuestionStyle, QuestionAlign, QuestionLayout, QuestionPosition, QuestionSide,
 };
+use kairo_ui_kit::components::status;
 use kairo_ui_kit::components::{SegmentOption, SegmentedControl};
-use kairo_ui_kit::tokens::{TextStep, radius, text};
+use kairo_ui_kit::tokens::{Step, TextStep, radius, text};
 use kairo_ui_kit::{KairoIcon, KairoThemeExt};
 
 use crate::backend::{
@@ -1144,34 +1146,22 @@ impl AudiencePage {
             h_flex()
                 .id(ids::ON_SCREEN)
                 .test_support()
-                .aria_label(SharedString::from(format!("On screen: {what}")))
+                .aria_label(SharedString::from(format!("Live: {what}")))
                 .flex_none()
                 .gap_2p5()
                 .px_4()
                 .py_2()
-                .bg(k.tints.live)
+                .bg(k.live_tint())
                 .border_b_1()
-                .border_color(k.surface_line)
+                .border_color(k.ink(0.085))
                 .text_size(text::XS.size)
-                .child(
-                    Icon::new(KairoIcon::MonitorPlay)
-                        .size_4()
-                        .text_color(k.live),
-                )
-                .child(
-                    div()
-                        .flex_none()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(k.live)
-                        .child("On screen"),
-                )
+                .child(status::live_badge(cx))
                 .child(div().flex_1().min_w_0().truncate().child(what))
                 .child(
                     Button::new(ids::HIDE_ALL)
-                        .cursor_pointer()
                         .small()
                         .icon(Icon::new(KairoIcon::X))
-                        .label("Hide")
+                        .label("Clear")
                         .disabled(self.busy)
                         .on_click(cx.listener(|t, _, _, cx| t.hide_all(cx))),
                 )
@@ -1762,11 +1752,10 @@ fn alert(id: &'static str, t: &str, cx: &App) -> AnyElement {
 fn beta(cx: &App) -> AnyElement {
     div()
         .ml_1p5()
-        .rounded_full()
-        .border_1()
-        .border_color(cx.kairo().surface_border)
+        .rounded(radius::sm())
+        .bg(cx.kairo().ink(0.085))
         .px_1p5()
-        .text_size(text::MICRO.size)
+        .text_size(text::LABEL.size)
         .text_color(cx.kairo().text(TextStep::T400))
         .child("Beta")
         .into_any_element()
@@ -1799,7 +1788,7 @@ fn steps(rows: &[(&'static str, i8)], cx: &App) -> AnyElement {
             h_flex()
                 .gap_2()
                 .text_color(if *s < 0 {
-                    k.text(TextStep::T600)
+                    k.text(TextStep::T500)
                 } else {
                     k.text(TextStep::T300)
                 })
@@ -1919,12 +1908,11 @@ impl AudiencePage {
             .gap_2()
             .pt_3()
             .border_t_1()
-            .border_color(k.surface_line)
+            .border_color(k.ink(0.085))
             .child(
                 heading("Integrations", cx).when(has_slido && !self.adding_slido, |d| {
                     d.child(
                         Button::new("engage-add-slido")
-                            .cursor_pointer()
                             .ghost()
                             .xsmall()
                             .icon(Icon::new(KairoIcon::Plus))
@@ -1946,20 +1934,17 @@ impl AudiencePage {
                     .gap_2p5()
                     .px_2()
                     .py_1p5()
-                    .rounded(radius::md())
-                    .cursor_pointer()
-                    .hover(|s| s.bg(k.surface_menu_hover))
+                    .rounded(radius::sm())
+                    .hover(|s| s.bg(k.ink(0.05)))
+                    .active(|s| s.bg(k.ink(0.1)))
+                    .tab_index(0)
+                    .focus_visible(|s| s.border_1().border_color(k.focus_ring()))
                     .on_click(cx.listener(|t, _, _, cx| t.set_adding_slido(true, cx)))
                     .child(
-                        div()
-                            .size_6()
+                        Icon::new(KairoIcon::MessageSquare)
+                            .size_4()
                             .flex_none()
-                            .rounded(radius::sm())
-                            .bg(k.surface_tertiary)
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(Icon::new(KairoIcon::MessageSquare).size_3()),
+                            .text_color(k.text(TextStep::T400)),
                     )
                     .child(
                         v_flex()
@@ -1967,6 +1952,7 @@ impl AudiencePage {
                             .min_w_0()
                             .child(
                                 h_flex()
+                                    .flex_wrap()
                                     .text_size(text::XS.size)
                                     .font_weight(FontWeight::MEDIUM)
                                     .child("Connect Slido event")
@@ -1990,18 +1976,25 @@ impl AudiencePage {
                     .id(ids::SAMPLE)
                     .test_support()
                     .justify_between()
-                    .rounded(radius::lg())
-                    .bg(k.surface_tertiary)
-                    .p_3()
-                    .cursor_pointer()
-                    .when(selected, |d| {
-                        d.border_1().border_color(k.white.opacity(0.15))
+                    .rounded(radius::sm())
+                    .px_3()
+                    .py_1p5()
+                    .role(Role::Button)
+                    .aria_label("Sample questions")
+                    .aria_selected(selected)
+                    .tab_index(0)
+                    .focus_visible(|s| s.border_1().border_color(k.focus_ring()))
+                    .map(|d| {
+                        if selected {
+                            d.bg(k.row_selected())
+                        } else {
+                            d.hover(|s| s.bg(k.ink(0.05))).active(|s| s.bg(k.ink(0.1)))
+                        }
                     })
                     .on_click(cx.listener(|t, _, _, cx| t.select_source("sample", cx)))
-                    .child(div().text_size(text::SM.size).child("Sample questions"))
+                    .child(div().text_size(text::XS.size).child("Sample questions"))
                     .child(
                         Button::new(ids::SAMPLE_REMOVE)
-                            .cursor_pointer()
                             .ghost()
                             .xsmall()
                             .icon(Icon::new(KairoIcon::X))
@@ -2025,15 +2018,14 @@ impl AudiencePage {
             .overflow_y_scroll()
             .gap_5()
             .p_3()
-            .bg(k.surface_secondary)
+            .bg(k.sidebar_list)
             .border_r_1()
-            .border_color(k.surface_line)
+            .border_color(k.panel_border)
             .child(engagements)
             .child(integrations)
             .when(running == 0 && self.state.sample_available, |d| {
                 d.child(
                     Button::new(ids::LOAD_SAMPLE)
-                        .cursor_pointer()
                         .ghost()
                         .small()
                         .icon(Icon::new(KairoIcon::Plus))
@@ -2068,7 +2060,6 @@ impl AudiencePage {
                     .gap_0p5()
                     .child(
                         Button::new(ids::RELOAD)
-                            .cursor_pointer()
                             .ghost()
                             .xsmall()
                             .icon(Icon::new(KairoIcon::RefreshCw))
@@ -2079,7 +2070,6 @@ impl AudiencePage {
                     )
                     .child(
                         Button::new(ids::NEW_ENGAGEMENT)
-                            .cursor_pointer()
                             .ghost()
                             .xsmall()
                             .icon(Icon::new(KairoIcon::Plus))
@@ -2092,23 +2082,11 @@ impl AudiencePage {
         if !current_in_list && let Some(c) = active_card.take() {
             col = col.child(c);
         }
-        let new_button = |id: &'static str, cx: &mut Context<Self>| {
-            Button::new(id)
-                .cursor_pointer()
-                .outline()
-                .small()
-                .w_full()
-                .mt_2p5()
-                .icon(Icon::new(KairoIcon::Plus))
-                .label("New engagement")
-                .on_click(cx.listener(|t, _, w, cx| t.open_new(w, cx)))
-        };
         if !signed_in {
             col = col.child(
-                card(ids::SIGNED_OUT, cx)
+                v_flex().id(ids::SIGNED_OUT).test_support().px_1()
                     .child(div().text_size(text::XS.size).font_weight(FontWeight::MEDIUM).child("Host live Q&A and polls"))
-                    .child(small("People join with a code to ask questions, vote, and answer polls. Sign in to Kairo to see your saved engagements.", cx).mt_1())
-                    .child(new_button("engage-new-signed-out", cx)),
+                    .child(small("People join with a code to ask questions, vote, and answer polls. Sign in to Kairo to see your saved engagements.", cx).mt_1()),
             );
         }
         if signed_in && self.items.is_none() && error.is_none() {
@@ -2144,10 +2122,9 @@ impl AudiencePage {
         }
         if signed_in && self.items.is_some() && !has {
             col = col.child(
-                card(ids::FIRST, cx)
+                v_flex().id(ids::FIRST).test_support().px_1()
                     .child(div().text_size(text::XS.size).font_weight(FontWeight::MEDIUM).child("Start your first engagement"))
-                    .child(small("People join with a code or QR to ask questions, upvote, and answer live polls.", cx).mt_1())
-                    .child(new_button("engage-new-first", cx)),
+                    .child(small("People join with a code or QR to ask questions, upvote, and answer live polls.", cx).mt_1()),
             );
         }
         let items = self.items.clone().unwrap_or_default();
@@ -2170,7 +2147,6 @@ impl AudiencePage {
                             .gap_2()
                             .child(
                                 Button::new(SharedString::from(ids::delete_cancel(&a)))
-                                    .cursor_pointer()
                                     .small()
                                     .flex_1()
                                     .label("Cancel")
@@ -2178,7 +2154,6 @@ impl AudiencePage {
                             )
                             .child(
                                 Button::new(SharedString::from(ids::delete_confirm(&b)))
-                                    .cursor_pointer()
                                     .danger()
                                     .small()
                                     .flex_1()
@@ -2196,11 +2171,10 @@ impl AudiencePage {
                 let del_code = code.clone();
                 let disabled = self.busy || (is_current && selected);
                 h_flex()
-                    .group("engage-item")
-                    .rounded(radius::md())
-                    .when(is_current && selected, |d| d.bg(k.row_fill(false)))
+                    .rounded(radius::sm())
+                    .when(is_current && selected, |d| d.bg(k.row_selected()))
                     .when(!(is_current && selected), |d| {
-                        d.hover(|s| s.bg(k.surface_menu_hover))
+                        d.hover(|s| s.bg(k.ink(0.05)))
                     })
                     .child(
                         h_flex()
@@ -2208,6 +2182,10 @@ impl AudiencePage {
                             .test_support()
                             .role(Role::Button)
                             .aria_label(item.name.clone())
+                            .aria_selected(is_current && selected)
+                            .rounded(radius::sm())
+                            .tab_index(0)
+                            .focus_visible(|s| s.border_1().border_color(k.focus_ring()))
                             .flex_1()
                             .min_w_0()
                             .items_start()
@@ -2215,7 +2193,7 @@ impl AudiencePage {
                             .px_2()
                             .py_1p5()
                             .when(!disabled, |d| {
-                                d.cursor_pointer().on_click(
+                                d.on_click(
                                     cx.listener(move |t, _, _, cx| {
                                         t.open_engagement(&open_code, cx)
                                     }),
@@ -2246,7 +2224,7 @@ impl AudiencePage {
                                     .child(
                                         div()
                                             .truncate()
-                                            .text_size(text::SM.size)
+                                            .text_size(text::XS.size)
                                             .child(item.name.clone()),
                                     )
                                     .child(
@@ -2272,22 +2250,17 @@ impl AudiencePage {
                     )
                     .when(!is_current, |d| {
                         d.child(
-                            div()
-                                .mr_1()
-                                .invisible()
-                                .group_hover("engage-item", |s| s.visible())
-                                .child(
-                                    Button::new(SharedString::from(ids::delete(&item.code)))
-                                        .cursor_pointer()
-                                        .ghost()
-                                        .xsmall()
-                                        .icon(Icon::new(KairoIcon::Trash2))
-                                        .accessibility_label(format!("Delete {}", item.name))
-                                        .tooltip("Delete engagement")
-                                        .on_click(cx.listener(move |t, _, _, cx| {
-                                            t.ask_delete(Some(del_code.clone()), cx)
-                                        })),
-                                ),
+                            div().mr_1().child(
+                                Button::new(SharedString::from(ids::delete(&item.code)))
+                                    .ghost()
+                                    .xsmall()
+                                    .icon(Icon::new(KairoIcon::Trash2))
+                                    .accessibility_label(format!("Delete {}", item.name))
+                                    .tooltip("Delete engagement")
+                                    .on_click(cx.listener(move |t, _, _, cx| {
+                                        t.ask_delete(Some(del_code.clone()), cx)
+                                    })),
+                            ),
                         )
                     })
                     .into_any_element()
@@ -2344,7 +2317,6 @@ impl AudiencePage {
                 .gap_1p5()
                 .child(
                     Button::new(ids::REOPEN)
-                        .cursor_pointer()
                         .primary()
                         .small()
                         .flex_1()
@@ -2355,7 +2327,6 @@ impl AudiencePage {
                 )
                 .child(
                     Button::new(ids::SETTINGS)
-                        .cursor_pointer()
                         .small()
                         .icon(Icon::new(KairoIcon::Settings))
                         .accessibility_label("Settings and collaboration")
@@ -2379,7 +2350,6 @@ impl AudiencePage {
                         .gap_2()
                         .child(
                             Button::new(ids::END_KEEP)
-                                .cursor_pointer()
                                 .small()
                                 .flex_1()
                                 .label("Keep going")
@@ -2387,7 +2357,6 @@ impl AudiencePage {
                         )
                         .child(
                             Button::new(ids::END_CONFIRM)
-                                .cursor_pointer()
                                 .danger()
                                 .small()
                                 .flex_1()
@@ -2403,7 +2372,6 @@ impl AudiencePage {
                 .gap_1p5()
                 .child(
                     Button::new(ids::SHOW_CODE)
-                        .cursor_pointer()
                         .small()
                         .flex_1()
                         .when(!self.code_shown, |b| b.primary())
@@ -2412,13 +2380,12 @@ impl AudiencePage {
                         } else {
                             KairoIcon::MonitorPlay
                         }))
-                        .label(if join_on { "Hide code" } else { "Show code" })
+                        .label(if join_on { "Clear code" } else { "Show code" })
                         .disabled(self.busy)
                         .on_click(cx.listener(|t, _, _, cx| t.toggle_join(cx))),
                 )
                 .child(
                     Button::new(ids::AUDIENCE_PAGE)
-                        .cursor_pointer()
                         .small()
                         .icon(Icon::new(KairoIcon::ExternalLink))
                         .accessibility_label("Open the audience page")
@@ -2427,7 +2394,6 @@ impl AudiencePage {
                 )
                 .child(
                     Button::new(ids::SETTINGS)
-                        .cursor_pointer()
                         .small()
                         .icon(Icon::new(KairoIcon::Settings))
                         .accessibility_label("Settings and collaboration")
@@ -2438,7 +2404,6 @@ impl AudiencePage {
                 )
                 .child(
                     Button::new(ids::END)
-                        .cursor_pointer()
                         .small()
                         .icon(Icon::new(KairoIcon::LogOut))
                         .accessibility_label("End engagement")
@@ -2449,12 +2414,14 @@ impl AudiencePage {
                 .into_any_element()
         };
         card(ids::KAIRO_CARD, cx)
-            .when(show_selection && !selected, |d| {
-                d.opacity(0.8).cursor_pointer()
+            .when(show_selection, |d| {
+                d.role(Role::Button)
+                    .aria_label(session.title.clone())
+                    .aria_selected(selected)
+                    .tab_index(0)
+                    .focus_visible(|s| s.border_1().border_color(k.focus_ring()))
             })
-            .when(show_selection && selected, |d| {
-                d.border_1().border_color(k.white.opacity(0.15))
-            })
+            .when(show_selection && selected, |d| d.bg(k.row_selected()))
             .on_click(cx.listener(|t, _, _, cx| t.select_source("kairo", cx)))
             .child(
                 h_flex()
@@ -2513,9 +2480,6 @@ impl AudiencePage {
                 h_flex()
                     .mt_3()
                     .gap_3()
-                    .rounded(radius::lg())
-                    .bg(k.surface_secondary)
-                    .p_2p5()
                     .child(
                         div()
                             .id(ids::QR)
@@ -2527,7 +2491,11 @@ impl AudiencePage {
                             .rounded(radius::sm())
                             .bg(k.white)
                             .p_1()
-                            .cursor_pointer()
+                            .tab_index(0)
+                            .focus_visible(|s| s.border_2().border_color(k.control_accent))
+                            .tooltip(|window, cx| {
+                                Tooltip::new("Download QR code").build(window, cx)
+                            })
                             .on_click(cx.listener(|t, _, _, cx| t.download_qr(cx)))
                             .children(qr.map(|i| img(i).size_full())),
                     )
@@ -2537,9 +2505,9 @@ impl AudiencePage {
                             .min_w_0()
                             .child(
                                 div()
-                                    .text_size(px(22.))
+                                    .text_size(text::XL.size)
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .font_family("Menlo")
+                                    .font_family(text::MONO_FAMILY)
                                     .child(session.code.clone()),
                             )
                             .child(
@@ -2551,9 +2519,18 @@ impl AudiencePage {
                                         .aria_label("Copy the join link")
                                         .min_w_0()
                                         .truncate()
-                                        .cursor_pointer()
                                         .text_size(text::LABEL.size)
-                                        .text_color(k.text(TextStep::T500))
+                                        .text_color(k.text(TextStep::T400))
+                                        .rounded(radius::sm())
+                                        .hover(|s| s.bg(k.ink(0.05)))
+                                        .active(|s| s.bg(k.ink(0.1)))
+                                        .tab_index(0)
+                                        .focus_visible(|s| {
+                                            s.border_1().border_color(k.focus_ring())
+                                        })
+                                        .tooltip(|window, cx| {
+                                            Tooltip::new("Copy the join link").build(window, cx)
+                                        })
                                         .on_click(cx.listener(move |t, _, _, cx| {
                                             t.copy("join", url.clone(), cx)
                                         }))
@@ -2572,7 +2549,6 @@ impl AudiencePage {
     }
 
     fn render_connect(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let k = *cx.kairo();
         let connecting = self.busy
             || self.state.sources.iter().any(|s| {
                 model::is_slido(s)
@@ -2588,16 +2564,7 @@ impl AudiencePage {
                     .child(
                         h_flex()
                             .gap_2p5()
-                            .child(
-                                div()
-                                    .size_7()
-                                    .rounded(radius::md())
-                                    .bg(k.surface_elevated)
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .child(Icon::new(KairoIcon::MessageSquare).size_4()),
-                            )
+                            .child(Icon::new(KairoIcon::MessageSquare).size_4())
                             .child(
                                 h_flex()
                                     .text_size(text::SM.size)
@@ -2608,7 +2575,6 @@ impl AudiencePage {
                     )
                     .child(
                         Button::new(ids::SLIDO_CANCEL)
-                            .cursor_pointer()
                             .ghost()
                             .xsmall()
                             .icon(Icon::new(KairoIcon::X))
@@ -2647,7 +2613,6 @@ impl AudiencePage {
                 steps(&[("Finding the event", 0), ("Reading questions", -1)], cx)
             } else {
                 Button::new(ids::SLIDO_SUBMIT)
-                    .cursor_pointer()
                     .primary()
                     .small()
                     .w_full()
@@ -2690,7 +2655,6 @@ impl AudiencePage {
         let link = model::slido_link(source);
         let main: AnyElement = if sign_in || moderator {
             Button::new(SharedString::from(ids::slido_window(&id)))
-                .cursor_pointer()
                 .small()
                 .flex_1()
                 .when(sign_in, |b| b.primary())
@@ -2705,7 +2669,6 @@ impl AudiencePage {
                 .into_any_element()
         } else {
             Button::new(SharedString::from(ids::slido_copy(&id)))
-                .cursor_pointer()
                 .small()
                 .flex_1()
                 .icon(Icon::new(if copied {
@@ -2724,28 +2687,30 @@ impl AudiencePage {
         let state = source.state;
         card(ids::slido(&id), cx)
             .p_2p5()
-            .when(show_selection && !selected, |d| {
-                d.opacity(0.8).cursor_pointer()
+            .when(show_selection, |d| {
+                d.role(Role::Button)
+                    .aria_label(
+                        source
+                            .event_name
+                            .clone()
+                            .unwrap_or_else(|| "Slido event".into()),
+                    )
+                    .aria_selected(selected)
+                    .tab_index(0)
+                    .focus_visible(|s| s.border_1().border_color(k.focus_ring()))
             })
-            .when(show_selection && selected, |d| {
-                d.border_1().border_color(k.white.opacity(0.15))
-            })
+            .when(show_selection && selected, |d| d.bg(k.row_selected()))
             .on_click(cx.listener(move |t, _, _, cx| t.select_source(&i3, cx)))
             .child(
                 h_flex()
                     .items_start()
                     .gap_2()
                     .child(
-                        div()
+                        Icon::new(KairoIcon::MessageSquare)
+                            .size_4()
                             .mt_0p5()
-                            .size_5()
                             .flex_none()
-                            .rounded(radius::sm())
-                            .bg(k.surface_secondary)
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(Icon::new(KairoIcon::MessageSquare).size_3()),
+                            .text_color(k.text(TextStep::T400)),
                     )
                     .child(
                         v_flex()
@@ -2797,7 +2762,7 @@ impl AudiencePage {
                                     })
                                     .child(
                                         div()
-                                            .font_family("Menlo")
+                                            .font_family(text::MONO_FAMILY)
                                             .text_color(k.text(TextStep::T300))
                                             .child(model::slido_code(source)),
                                     )
@@ -2816,7 +2781,6 @@ impl AudiencePage {
                     .child(main)
                     .child(
                         Button::new(SharedString::from(ids::slido_settings(&id)))
-                            .cursor_pointer()
                             .small()
                             .icon(Icon::new(KairoIcon::Settings))
                             .toggled(open)
@@ -2828,7 +2792,6 @@ impl AudiencePage {
                     )
                     .child(
                         Button::new(SharedString::from(ids::slido_disconnect(&id)))
-                            .cursor_pointer()
                             .small()
                             .icon(Icon::new(KairoIcon::LogOut))
                             .accessibility_label("Disconnect Slido")
@@ -2841,8 +2804,8 @@ impl AudiencePage {
                 d.child(
                     v_flex()
                         .mt_2p5()
-                        .rounded(radius::lg())
-                        .bg(k.surface_secondary)
+                        .border_t_1()
+                        .border_color(k.ink(0.085))
                         .child(switch_row(
                             ids::slido_skip(&id),
                             "Skip approval",
@@ -2938,7 +2901,7 @@ impl AudiencePage {
                 .children((0..3).map(|_| {
                     div()
                         .h_32()
-                        .rounded(radius::xl())
+                        .rounded(radius::lg())
                         .bg(k.surface_secondary)
                         .opacity(0.6)
                 }))
@@ -2988,9 +2951,10 @@ impl AudiencePage {
             Some(tabs.into_any_element()),
             Some(
                 h_flex()
+                    .min_w_0()
                     .gap_2()
                     .child(
-                        div().id(ids::SEARCH).test_support().w_56().child(
+                        div().id(ids::SEARCH).test_support().w_56().min_w_0().child(
                             Input::new(&self.search)
                                 .kairo_size()
                                 .small()
@@ -3022,7 +2986,6 @@ impl AudiencePage {
                     f: QuestionAction,
                     cx: &mut Context<Self>| {
             Button::new(SharedString::from(ids::action(&id, what)))
-                .cursor_pointer()
                 .ghost()
                 .small()
                 .icon(Icon::new(icon))
@@ -3054,8 +3017,7 @@ impl AudiencePage {
                 actions = if review {
                     actions.child(
                         Button::new(SharedString::from(ids::action(&id, "approve")))
-                            .cursor_pointer()
-                            .primary()
+                            .outline()
                             .small()
                             .label("Approve")
                             .disabled(busy)
@@ -3066,7 +3028,6 @@ impl AudiencePage {
                 } else if live {
                     actions.child(
                         Button::new(SharedString::from(ids::action(&id, "clear")))
-                            .cursor_pointer()
                             .small()
                             .icon(Icon::new(KairoIcon::X))
                             .label("Clear")
@@ -3076,8 +3037,7 @@ impl AudiencePage {
                 } else {
                     actions.child(
                         Button::new(SharedString::from(ids::action(&id, "show")))
-                            .cursor_pointer()
-                            .primary()
+                            .outline()
                             .small()
                             .icon(Icon::new(KairoIcon::MonitorPlay))
                             .label("Show")
@@ -3098,7 +3058,6 @@ impl AudiencePage {
             AudienceQuestionState::Hidden => {
                 actions = actions.child(
                     Button::new(SharedString::from(ids::action(&id, "restore")))
-                        .cursor_pointer()
                         .small()
                         .icon(Icon::new(KairoIcon::Eye))
                         .label("Restore")
@@ -3116,14 +3075,18 @@ impl AudiencePage {
                 v_flex()
                     .id(SharedString::from(ids::question(&q.id)))
                     .test_support()
-                    .rounded(radius::xl())
-                    .p_4()
-                    .bg(if live {
-                        k.tints.live
-                    } else {
-                        k.surface_secondary
+                    .rounded(radius::lg())
+                    .px_4()
+                    .py_3()
+                    .border_2()
+                    .map(|d| {
+                        if live {
+                            d.bg(k.live_tint()).border_color(k.live_edge)
+                        } else {
+                            d.bg(k.surface_secondary)
+                                .border_color(gpui_kit::transparent_black())
+                        }
                     })
-                    .when(live, |d| d.border_1().border_color(k.live.opacity(0.6)))
                     .child(
                         h_flex()
                             .gap_3()
@@ -3161,41 +3124,27 @@ impl AudiencePage {
                                             .text_size(text::LABEL.size)
                                             .text_color(k.text(TextStep::T500))
                                             .child(model::age(q.created_at, now))
-                                            .when(live, |d| {
-                                                d.child("·").child(
-                                                    h_flex()
-                                                        .gap_1()
-                                                        .font_weight(FontWeight::SEMIBOLD)
-                                                        .text_color(k.live)
-                                                        .child(
-                                                            div()
-                                                                .size_1p5()
-                                                                .rounded_full()
-                                                                .bg(k.live),
-                                                        )
-                                                        .child("On screens"),
-                                                )
-                                            }),
+                                            .when(live, |d| d.child(status::live_badge(cx))),
                                     ),
                             )
                             .child(
                                 h_flex()
-                                    .h_8()
+                                    .id(SharedString::from(ids::action(&q.id, "votes")))
+                                    .role(Role::Label)
+                                    .aria_label(model::count(q.votes as usize, "vote", "votes"))
                                     .flex_none()
-                                    .gap_1p5()
-                                    .px_3()
-                                    .rounded_full()
-                                    .bg(k.surface_tertiary)
+                                    .gap_1()
                                     .text_size(text::SM.size)
+                                    .text_color(k.text(TextStep::T300))
                                     .child(kairo_domain::js::number_to_string(q.votes))
                                     .child(Icon::new(KairoIcon::ArrowUp).size_3()),
                             ),
                     )
                     .child(
                         div()
-                            .mt_3()
+                            .mt_2()
                             .text_size(text::BASE.size)
-                            .line_height(relative(1.6))
+                            .line_height(text::BASE.line_height)
                             .child(q.text.clone()),
                     )
                     .child(
@@ -3244,7 +3193,7 @@ impl AudiencePage {
                     .text_size(text::LABEL.size)
                     .children(q.sent_by.clone().map(|s| {
                         div()
-                            .text_color(k.accent[4])
+                            .text_color(k.accent(Step::S300))
                             .child(format!("Sent to you by {s}"))
                     }))
                     .children(q.edited_by.clone().map(|e| {
@@ -3257,10 +3206,9 @@ impl AudiencePage {
         for r in replies {
             col = col.child(
                 v_flex()
-                    .rounded(radius::md())
-                    .bg(k.surface_tertiary)
+                    .border_l_2()
+                    .border_color(k.ink(0.085))
                     .px_2p5()
-                    .py_2()
                     .child(div().text_size(text::SM.size).child(r.text.clone()))
                     .child(
                         div()
@@ -3284,9 +3232,6 @@ impl AudiencePage {
                 let empty = value(&self.reply_text, cx).trim().is_empty();
                 col = col.child(
                     v_flex()
-                        .rounded(radius::md())
-                        .bg(k.surface_tertiary)
-                        .p_2()
                         .child(
                             div()
                                 .id(SharedString::from(ids::action(&id, "reply-text")))
@@ -3331,7 +3276,6 @@ impl AudiencePage {
                                         &id,
                                         "reply-cancel",
                                     )))
-                                    .cursor_pointer()
                                     .ghost()
                                     .xsmall()
                                     .label("Cancel")
@@ -3339,7 +3283,6 @@ impl AudiencePage {
                                 )
                                 .child(
                                     Button::new(SharedString::from(ids::action(&id, "reply-send")))
-                                        .cursor_pointer()
                                         .primary()
                                         .xsmall()
                                         .label("Reply")
@@ -3354,9 +3297,6 @@ impl AudiencePage {
                 let disabled = busy || typed.is_empty() || typed == q.text;
                 col = col.child(
                     v_flex()
-                        .rounded(radius::md())
-                        .bg(k.surface_tertiary)
-                        .p_2()
                         .child(
                             div()
                                 .id(SharedString::from(ids::action(&id, "edit-text")))
@@ -3378,7 +3318,6 @@ impl AudiencePage {
                                         &id,
                                         "edit-cancel",
                                     )))
-                                    .cursor_pointer()
                                     .ghost()
                                     .xsmall()
                                     .label("Cancel")
@@ -3386,7 +3325,6 @@ impl AudiencePage {
                                 )
                                 .child(
                                     Button::new(SharedString::from(ids::action(&id, "edit-save")))
-                                        .cursor_pointer()
                                         .primary()
                                         .xsmall()
                                         .label("Save")
@@ -3403,7 +3341,6 @@ impl AudiencePage {
                         .gap_3()
                         .child(
                             Button::new(SharedString::from(ids::action(&id, "reply")))
-                                .cursor_pointer()
                                 .ghost()
                                 .xsmall()
                                 .label("Reply")
@@ -3415,7 +3352,6 @@ impl AudiencePage {
                         .when(q.state == AudienceQuestionState::Review, |d| {
                             d.child(
                                 Button::new(SharedString::from(ids::action(&id, "fix")))
-                                    .cursor_pointer()
                                     .ghost()
                                     .xsmall()
                                     .label("Fix typo")
@@ -3475,7 +3411,6 @@ impl AudiencePage {
                 .into_any_element()
         });
         let new_poll = Button::new(ids::NEW_POLL)
-            .cursor_pointer()
             .primary()
             .small()
             .icon(Icon::new(KairoIcon::Plus))
@@ -3521,11 +3456,15 @@ impl AudiencePage {
             .test_support()
             .rounded(radius::lg())
             .px_4()
-            .py_3p5()
-            .bg(if live {
-                k.tints.live
-            } else {
-                k.surface_secondary
+            .py_3()
+            .border_2()
+            .map(|d| {
+                if live {
+                    d.bg(k.live_tint()).border_color(k.live_edge)
+                } else {
+                    d.bg(k.surface_secondary)
+                        .border_color(gpui_kit::transparent_black())
+                }
             })
             .child(
                 h_flex()
@@ -3547,17 +3486,7 @@ impl AudiencePage {
                                     .gap_1p5()
                                     .text_size(text::LABEL.size)
                                     .text_color(k.text(TextStep::T500))
-                                    .when(live, |d| {
-                                        d.child(
-                                            h_flex()
-                                                .gap_1()
-                                                .font_weight(FontWeight::SEMIBOLD)
-                                                .text_color(k.live)
-                                                .child(div().size_1p5().rounded_full().bg(k.live))
-                                                .child("On screens"),
-                                        )
-                                        .child("·")
-                                    })
+                                    .when(live, |d| d.child(status::live_badge(cx)))
                                     .child(
                                         div()
                                             .text_color(if state == EngagementStatus::Open {
@@ -3577,7 +3506,6 @@ impl AudiencePage {
                     .when(state == EngagementStatus::Draft, |d| {
                         d.child(
                             Button::new(SharedString::from(ids::poll_action(&id, "edit")))
-                                .cursor_pointer()
                                 .ghost()
                                 .xsmall()
                                 .label("Edit")
@@ -3602,10 +3530,13 @@ impl AudiencePage {
                                     .child(
                                         div()
                                             .min_w_0()
-                                            .text_color(if n > 0.0 && n == most {
-                                                k.white
-                                            } else {
-                                                k.text(TextStep::T300)
+                                            .map(|d| {
+                                                if n > 0.0 && n == most {
+                                                    d.text_color(k.text_primary)
+                                                        .font_weight(FontWeight::SEMIBOLD)
+                                                } else {
+                                                    d.text_color(k.text(TextStep::T300))
+                                                }
                                             })
                                             .child(o.text.clone()),
                                     )
@@ -3623,14 +3554,14 @@ impl AudiencePage {
                                 div()
                                     .mt_1()
                                     .h_1p5()
-                                    .rounded_full()
+                                    .rounded(px(2.))
                                     .overflow_hidden()
-                                    .bg(k.surface_elevated)
+                                    .bg(k.ink(0.1))
                                     .child(
                                         div()
                                             .h_full()
-                                            .rounded_full()
-                                            .bg(k.accent[5])
+                                            .rounded(px(2.))
+                                            .bg(k.accent(Step::S500))
                                             .w(relative((pct / 100.0) as f32)),
                                     ),
                             )
@@ -3643,7 +3574,6 @@ impl AudiencePage {
                     .gap_2()
                     .child(if state == EngagementStatus::Open {
                         Button::new(SharedString::from(ids::poll_action(&id, "close")))
-                            .cursor_pointer()
                             .small()
                             .label("Close voting")
                             .disabled(busy)
@@ -3652,8 +3582,7 @@ impl AudiencePage {
                             }))
                     } else {
                         Button::new(SharedString::from(ids::poll_action(&id, "open")))
-                            .cursor_pointer()
-                            .primary()
+                            .outline()
                             .small()
                             .label(if state == EngagementStatus::Draft {
                                 "Open voting"
@@ -3667,18 +3596,13 @@ impl AudiencePage {
                     })
                     .child(
                         Button::new(SharedString::from(ids::poll_action(&id, "screen")))
-                            .cursor_pointer()
                             .small()
                             .icon(Icon::new(if live {
                                 KairoIcon::X
                             } else {
                                 KairoIcon::MonitorPlay
                             }))
-                            .label(if live {
-                                "Clear from screen"
-                            } else {
-                                "Show on screen"
-                            })
+                            .label(if live { "Clear" } else { "Show" })
                             .disabled(busy)
                             .on_click(
                                 cx.listener(move |t, _, _, cx| t.toggle_poll_screen(&i2, cx)),
@@ -3753,7 +3677,6 @@ impl AudiencePage {
                     .child(
                         div().modal_header(title.to_owned(), cx).child(
                             Button::new(ids::DIALOG_CLOSE)
-                                .cursor_pointer()
                                 .ghost()
                                 .small()
                                 .icon(Icon::new(KairoIcon::X))
@@ -3889,7 +3812,6 @@ impl AudiencePage {
             .gap_2()
             .child(
                 Button::new(ids::NEW_SAVE)
-                    .cursor_pointer()
                     .label(if pending == Some("save") {
                         "Saving…"
                     } else {
@@ -3900,7 +3822,6 @@ impl AudiencePage {
             )
             .child(
                 Button::new(ids::NEW_START)
-                    .cursor_pointer()
                     .primary()
                     .label(if pending == Some("start") {
                         "Starting…"
@@ -3948,7 +3869,6 @@ impl AudiencePage {
                     )
                     .child(
                         Button::new(SharedString::from(ids::poll_remove(i)))
-                            .cursor_pointer()
                             .ghost()
                             .small()
                             .icon(Icon::new(KairoIcon::Trash2))
@@ -3988,7 +3908,6 @@ impl AudiencePage {
             .when(count < model::MAX_POLL_OPTIONS, |d| {
                 d.child(
                     Button::new(ids::POLL_ADD)
-                        .cursor_pointer()
                         .ghost()
                         .small()
                         .mt_2()
@@ -4023,14 +3942,12 @@ impl AudiencePage {
             .gap_2()
             .child(
                 Button::new("engage-poll-cancel")
-                    .cursor_pointer()
                     .label("Cancel")
                     .disabled(saving)
                     .on_click(cx.listener(|t, _, _, cx| t.close_dialog(cx))),
             )
             .child(
                 Button::new(ids::POLL_SAVE)
-                    .cursor_pointer()
                     .primary()
                     .label(if saving { "Saving…" } else { "Save poll" })
                     .disabled(saving || !ready)
@@ -4136,7 +4053,7 @@ impl AudiencePage {
             .gap_2()
             .child(
                 div()
-                    .font_family("Menlo")
+                    .font_family(text::MONO_FAMILY)
                     .text_size(text::LABEL.size)
                     .child(value_now.to_uppercase()),
             )
@@ -4308,22 +4225,19 @@ impl AudiencePage {
                                 h_flex()
                                     .mt_2p5()
                                     .gap_4()
-                                    .rounded(radius::xl())
-                                    .bg(k.surface_secondary)
-                                    .p_3p5()
-                                    .child(div().size_20().flex_none().rounded(radius::md()).bg(k.white).p_1p5().children(qr.map(|i| img(i).size_full())))
+                                    .child(div().size_20().flex_none().rounded(radius::sm()).bg(k.white).p_1p5().children(qr.map(|i| img(i).size_full())))
                                     .child(
                                         v_flex()
                                             .flex_1()
                                             .min_w_0()
-                                            .child(div().font_family("Menlo").text_size(text::XL.size).font_weight(FontWeight::SEMIBOLD).child(session.code.clone()))
+                                            .child(div().font_family(text::MONO_FAMILY).text_size(text::XL.size).font_weight(FontWeight::SEMIBOLD).child(session.code.clone()))
                                             .child(div().mt_0p5().truncate().text_size(text::XS.size).text_color(k.text(TextStep::T400)).child(session.url.clone()))
                                             .child(
                                                 h_flex()
                                                     .mt_3()
                                                     .gap_2()
-                                                    .child(Button::new(ids::SET_QR).cursor_pointer().small().icon(Icon::new(KairoIcon::Download)).label("Download QR code").on_click(cx.listener(|t, _, _, cx| t.download_qr(cx))))
-                                                    .child(Button::new(ids::SET_COPY).cursor_pointer().small().icon(Icon::new(if copied { KairoIcon::Check } else { KairoIcon::Copy })).label(if copied { "Copied" } else { "Copy link" }).on_click(cx.listener(move |t, _, _, cx| t.copy("settings", url.clone(), cx)))),
+                                                    .child(Button::new(ids::SET_QR).small().icon(Icon::new(KairoIcon::Download)).label("Download QR code").on_click(cx.listener(|t, _, _, cx| t.download_qr(cx))))
+                                                    .child(Button::new(ids::SET_COPY).small().icon(Icon::new(if copied { KairoIcon::Check } else { KairoIcon::Copy })).label(if copied { "Copied" } else { "Copy link" }).on_click(cx.listener(move |t, _, _, cx| t.copy("settings", url.clone(), cx)))),
                                             ),
                                     ),
                             ),
@@ -4376,15 +4290,22 @@ impl AudiencePage {
                                     .w(px(96.))
                                     .items_center()
                                     .gap_1p5()
-                                    .rounded(radius::md())
+                                    .rounded(radius::base())
                                     .p_2()
-                                    .cursor_pointer()
-                                    .bg(if active {
-                                        k.white.opacity(0.1)
-                                    } else {
-                                        k.surface_secondary
+                                    .aria_selected(active)
+                                    .border_1()
+                                    .border_color(gpui_kit::transparent_black())
+                                    .map(|d| {
+                                        if active {
+                                            d.bg(k.row_selected())
+                                                .border_color(k.accent(Step::S500))
+                                        } else {
+                                            d.hover(|s| s.bg(k.ink(0.05)))
+                                                .active(|s| s.bg(k.ink(0.1)))
+                                        }
                                     })
-                                    .when(active, |d| d.border_1().border_color(k.accent[5]))
+                                    .tab_index(0)
+                                    .focus_visible(|s| s.border_color(k.focus_ring()))
                                     .on_click(cx.listener(move |t, _, _, cx| {
                                         t.colors.clear();
                                         t.patch_style(
@@ -4508,8 +4429,7 @@ impl AudiencePage {
                                     .size_8()
                                     .flex_none()
                                     .rounded_full()
-                                    .bg(k.accent[5].opacity(0.2))
-                                    .text_color(k.accent[3])
+                                    .bg(k.surface_tertiary)
                                     .flex()
                                     .items_center()
                                     .justify_center()
@@ -4552,7 +4472,7 @@ impl AudiencePage {
                                                     .rounded(radius::sm())
                                                     .bg(k.surface_tertiary)
                                                     .px_1p5()
-                                                    .text_size(text::MICRO.size)
+                                                    .text_size(text::LABEL.size)
                                                     .child("Guest"),
                                             ),
                                     )
@@ -4568,14 +4488,13 @@ impl AudiencePage {
                                                 } else if accepted {
                                                     "Collaborator".into()
                                                 } else {
-                                                    "pending invitation".into()
+                                                    "Invited".into()
                                                 },
                                             ),
                                     ),
                             )
                             .child(
                                 Button::new(SharedString::from(ids::moderator_menu(&m.id)))
-                                    .cursor_pointer()
                                     .ghost()
                                     .small()
                                     .icon(Icon::new(KairoIcon::MoreVertical))
@@ -4597,7 +4516,6 @@ impl AudiencePage {
                                         .p_1()
                                         .child(
                                             Button::new(SharedString::from(ids::revoke(&m.id)))
-                                                .cursor_pointer()
                                                 .ghost()
                                                 .small()
                                                 .label("Revoke access")
@@ -4619,10 +4537,10 @@ impl AudiencePage {
                             .gap_2p5()
                             .child(div().size_8().flex_none().rounded_full().bg(k.surface_secondary).flex().items_center().justify_center().child(Icon::new(KairoIcon::CircleUser).size_4()))
                             .child(div().id(ids::INVITE_EMAIL).test_support().flex_1().child(Input::new(&self.invite_email).kairo_size().disabled(busy || inviting).aria_label("Collaborator email")))
-                            .child(Button::new(ids::INVITE).cursor_pointer().primary().label(if inviting { "Inviting…" } else { "Invite" }).disabled(busy || inviting || empty).on_click(cx.listener(|t, _, _, cx| t.invite(cx)))),
+                            .child(Button::new(ids::INVITE).primary().label(if inviting { "Inviting…" } else { "Invite" }).disabled(busy || inviting || empty).on_click(cx.listener(|t, _, _, cx| t.invite(cx)))),
                     )
                     .children(error.map(|e| alert(ids::SET_ERROR, &e, cx)))
-                    .child(v_flex().pt_3().border_t_1().border_color(k.white.opacity(0.1)).child(if rows.is_empty() {
+                    .child(v_flex().pt_3().border_t_1().border_color(k.ink(0.085)).child(if rows.is_empty() {
                         div().id(ids::NO_COLLABORATORS).test_support().py_6().text_center().text_size(text::XS.size).text_color(k.text(TextStep::T500)).child("No collaborators invited yet.").into_any_element()
                     } else {
                         v_flex().children(rows).into_any_element()
@@ -4635,7 +4553,6 @@ impl AudiencePage {
                 .gap_2()
                 .child(
                     Button::new(ids::SET_RESET)
-                        .cursor_pointer()
                         .small()
                         .label("Reset")
                         .disabled(self.saving_style)
@@ -4643,7 +4560,6 @@ impl AudiencePage {
                 )
                 .child(
                     Button::new(ids::SET_SAVE)
-                        .cursor_pointer()
                         .primary()
                         .small()
                         .label(if self.saving_style {
@@ -4657,7 +4573,6 @@ impl AudiencePage {
                 .into_any_element()
         } else {
             Button::new(ids::SET_DONE)
-                .cursor_pointer()
                 .primary()
                 .small()
                 .label("Done")
@@ -4667,35 +4582,37 @@ impl AudiencePage {
         let n = moderators.len();
         let title = match section {
             SettingsSection::General => "General",
-            SettingsSection::Screens => "On Screens",
+            SettingsSection::Screens => "On screens",
             SettingsSection::Collaboration => "Collaboration",
         };
-        let mut nav = |id: &'static str,
-                       label: &'static str,
-                       icon: KairoIcon,
-                       s: SettingsSection,
-                       badge: Option<usize>,
-                       cx: &mut Context<Self>| {
+        let nav = |id: &'static str,
+                   label: &'static str,
+                   icon: KairoIcon,
+                   s: SettingsSection,
+                   badge: Option<usize>,
+                   cx: &mut Context<Self>| {
             h_flex()
                 .id(id)
                 .test_support()
                 .role(Role::Button)
                 .aria_label(label)
+                .aria_selected(section == s)
+                .tab_index(0)
+                .focus_visible(|s| s.border_1().border_color(k.focus_ring()))
                 .justify_between()
                 .gap_2p5()
                 .px_2p5()
                 .h_7()
-                .rounded(radius::md())
-                .cursor_pointer()
+                .rounded(radius::sm())
                 .text_size(text::XS.size)
                 .font_weight(FontWeight::MEDIUM)
-                .bg(kairo_ui_kit::motion::selection(
-                    ("engage-selection", id),
-                    section == s,
-                    window,
-                    cx,
-                ))
-                .when(section != s, |d| d.hover(|style| style.bg(k.ink(0.05))))
+                .map(|d| {
+                    if section == s {
+                        d.bg(k.row_selected())
+                    } else {
+                        d.hover(|s| s.bg(k.ink(0.05))).active(|s| s.bg(k.ink(0.1)))
+                    }
+                })
                 .on_click(cx.listener(move |t, _, _, cx| t.set_section(s, cx)))
                 .child(
                     h_flex()
@@ -4705,10 +4622,8 @@ impl AudiencePage {
                 )
                 .children(badge.filter(|n| *n > 0).map(|n| {
                     div()
-                        .rounded_full()
-                        .bg(k.white.opacity(0.1))
-                        .px_1p5()
-                        .text_size(text::MICRO.size)
+                        .text_size(text::LABEL.size)
+                        .text_color(k.text(TextStep::T500))
                         .child(n.to_string())
                 }))
         };
@@ -4752,7 +4667,7 @@ impl AudiencePage {
             ))
             .child(nav(
                 ids::SET_SCREENS,
-                "On Screens",
+                "On screens",
                 KairoIcon::MonitorPlay,
                 SettingsSection::Screens,
                 None,
@@ -4776,7 +4691,6 @@ impl AudiencePage {
                     .modal_header(modal_path("Settings", title, cx), cx)
                     .child(
                         Button::new(ids::DIALOG_CLOSE)
-                            .cursor_pointer()
                             .ghost()
                             .small()
                             .icon(Icon::new(KairoIcon::X))
@@ -4901,20 +4815,25 @@ impl Render for AudiencePage {
                     .min_w_0()
                     .h_full()
                     .children(error.map(|e| {
-                        div()
+                        h_flex()
                             .id(ids::ERROR)
                             .test_support()
                             .role(Role::Alert)
-                            .mx_4()
-                            .mt_3()
                             .flex_none()
-                            .rounded(radius::md())
-                            .bg(k.tints.red)
-                            .px_3()
-                            .py_2()
+                            .items_start()
+                            .gap_2()
+                            .px_4()
+                            .pt_2()
                             .text_size(text::XS.size)
-                            .text_color(k.danger_text)
-                            .child(e)
+                            .text_color(k.text(TextStep::T200))
+                            .child(
+                                Icon::new(KairoIcon::AlertTriangle)
+                                    .size_3p5()
+                                    .mt_0p5()
+                                    .flex_none()
+                                    .text_color(k.warning),
+                            )
+                            .child(div().flex_1().min_w_0().child(e))
                     }))
                     // One toolbar: what to look at leads, how to order it or
                     // what to add trails.
@@ -4927,9 +4846,9 @@ impl Render for AudiencePage {
                             .gap_x_4()
                             .gap_y_2()
                             .px_4()
-                            .py_3()
+                            .py_2()
                             .border_b_1()
-                            .border_color(k.surface_line)
+                            .border_color(k.ink(0.085))
                             .child(tabs)
                             .children(lead)
                             .child(div().flex_1())
@@ -4965,7 +4884,6 @@ type Pane = (Option<AnyElement>, Option<AnyElement>, AnyElement);
 /// Starts an engagement from an empty pane.
 fn new_engagement(id: &'static str, cx: &mut Context<AudiencePage>) -> Button {
     Button::new(id)
-        .cursor_pointer()
         .primary()
         .small()
         .icon(Icon::new(KairoIcon::Plus))

@@ -176,7 +176,6 @@ fn row(
         )
         .child(
             Button::new(SharedString::from(id))
-                .cursor_pointer()
                 .outline()
                 .small()
                 .label(kind.label())
@@ -302,7 +301,6 @@ pub(super) fn render(
                     )
                     .child(
                         Button::new(ids::TRANSITION_SCREENS)
-                            .cursor_pointer()
                             .outline()
                             .small()
                             .label("Add screen…")

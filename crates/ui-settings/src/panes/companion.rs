@@ -165,7 +165,7 @@ impl SettingsWindow {
                 Some(
                     "Opens pairing for 2 minutes. Then add Kairo in Companion (or your remote app) and pick this computer.",
                 ),
-                widgets::button(ids::PAIR, "Pair a device", false, {
+                widgets::button(ids::PAIR, "Pair", false, {
                     let entity = entity.clone();
                     move |_, _, cx| entity.update(cx, |this, cx| this.companion_pairing(true, cx))
                 }),
@@ -218,7 +218,6 @@ impl SettingsWindow {
                             }))
                             .child(
                                 Button::new(ids::ALLOW)
-                                    .cursor_pointer()
                                     .primary()
                                     .small()
                                     .label("Allow")
@@ -292,12 +291,7 @@ impl SettingsWindow {
                 )
             })
             .child(widgets::group(None, None, control, cx))
-            .child(widgets::group(
-                Some("Paired devices"),
-                Some("Revoke a device to stop it controlling Kairo at once."),
-                clients,
-                cx,
-            ))
+            .child(widgets::group(Some("Paired devices"), None, clients, cx))
             .into_any_element()
     }
 }

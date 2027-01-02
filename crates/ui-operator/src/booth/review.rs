@@ -510,8 +510,7 @@ pub(super) fn panel(
                     .px_2()
                     .py_1()
                     .rounded_md()
-                    .cursor_pointer()
-                    .when(on, |s| s.bg(k.accent(Step::S500)).text_color(k.on_accent))
+                    .when(on, |s| s.bg(k.control_accent).text_color(k.on_accent))
                     .when(!on, |s| s.hover(|s| s.bg(k.surface_line)))
                     .on_click(move |_, _, cx| pick.update(cx, |b, cx| b.select_review(i, cx)))
                     .child(
@@ -525,7 +524,7 @@ pub(super) fn panel(
                     .child(
                         div()
                             .flex_shrink_0()
-                            .text_size(text::MICRO.size)
+                            .text_size(text::LABEL.size)
                             .child(c.translation.clone()),
                     )
                     .into_any_element()
@@ -595,7 +594,6 @@ pub(super) fn panel(
                 .text_ellipsis()
                 .text_size(text::SM.size)
                 .line_height(text::SM.line_height)
-                .cursor_pointer()
                 .on_click(move |_, _, cx| {
                     activate.update(cx, |b, cx| {
                         b.reviews.armed = true;
@@ -629,7 +627,7 @@ pub(super) fn panel(
                             )
                             .child(
                                 div()
-                                    .text_size(text::MICRO.size)
+                                    .text_size(text::LABEL.size)
                                     .text_color(k.accent(Step::S300))
                                     .child(h.translation.clone()),
                             )
@@ -745,7 +743,7 @@ pub(super) fn panel(
                 div()
                     .id("review-keys")
                     .test_support()
-                    .text_size(text::MICRO.size)
+                    .text_size(text::LABEL.size)
                     .text_color(k.text(TextStep::T600))
                     .child(if r.choices.len() > 1 {
                         "↑↓ Choose · Return Present · E Edit · Esc Dismiss"

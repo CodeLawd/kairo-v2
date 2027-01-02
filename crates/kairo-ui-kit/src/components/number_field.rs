@@ -288,7 +288,6 @@ impl Render for NumberField {
         let stepper =
             |cx: &mut Context<Self>, direction: i8, id: ElementId, enabled: bool, label: String| {
                 Button::new(id)
-                    .cursor_pointer()
                     .custom(
                         ButtonCustomVariant::new(cx)
                             .foreground(k.text(TextStep::T500))
@@ -393,6 +392,8 @@ impl Render for NumberField {
                                 .id(self.child_id("input"))
                                 .appearance(false)
                                 .small()
+                                // The box has its own inset; a second one cuts the digits.
+                                .px_0()
                                 .aria_label(self.label.clone()),
                         ),
                     )

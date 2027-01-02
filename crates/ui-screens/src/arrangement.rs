@@ -8,7 +8,7 @@ use kairo_domain::overlay::OverlayOutputKind;
 use kairo_ui_kit::tokens::radius;
 use kairo_ui_kit::{
     KairoThemeExt,
-    tokens::{TextStep, text},
+    tokens::{Step, TextStep, text},
 };
 
 /// OS display bounds scaled uniformly into the arrangement band. Negative
@@ -140,14 +140,16 @@ impl ScreensWindow {
                     .rounded(px(4.))
                     .bg(k.surface_display.opacity(0.85))
                     .border_1()
-                    .border_color(if selected { k.ink(0.42) } else { k.ink(0.18) })
-                    .shadow_sm()
+                    .border_color(if selected {
+                        k.accent(Step::S300)
+                    } else {
+                        k.ink(0.18)
+                    })
                     .child(
                         Button::new(SharedString::from(format!(
                             "screens-display-{}",
                             display.id
                         )))
-                        .cursor_pointer()
                         .ghost()
                         .size_full()
                         .small()

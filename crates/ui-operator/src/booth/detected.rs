@@ -12,6 +12,7 @@ use std::hash::{Hash, Hasher};
 
 use super::BoothEvent;
 use gpui_kit::base::TestSupportExt;
+use gpui_kit::component::WindowExt;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
@@ -32,9 +33,10 @@ use kairo_domain::settings::{ContextSpeech, ScriptureAutomation};
 use kairo_domain::status::{AutoPresentDelaySec, DetectorFallbackKind};
 use kairo_ui_kit::coach::coach_anchor;
 use kairo_ui_kit::components::segmented::{SegmentOption, SegmentedControl};
+use kairo_ui_kit::components::status;
 use kairo_ui_kit::motion::{self, DETECT_CARD_IN, DETECT_STATE_IN};
-use kairo_ui_kit::tokens::{Hue, Step, TextStep, radius, text};
-use kairo_ui_kit::{KairoIcon, KairoThemeExt};
+use kairo_ui_kit::tokens::{Step, TextStep, radius, text};
+use kairo_ui_kit::{KairoIcon, KairoThemeExt, KeyHeld};
 
 use super::text::{
     DetectionState, detected_chip_label, detection_source, detection_state, quote_match,
@@ -81,6 +83,10 @@ pub mod ids {
     pub fn queue(group: &str) -> String {
         format!("detected-queue-{group}")
     }
+    /// Sends a card that did not reach the screens again.
+    pub fn retry(group: &str) -> String {
+        format!("detected-retry-{group}")
+    }
     pub fn dismiss(group: &str) -> String {
         format!("detected-dismiss-{group}")
     }
@@ -110,10 +116,9 @@ impl DetectedPanel {
     pub fn new(booth: Entity<Booth>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let home = window.window_handle();
         let keys = booth.clone();
-        // The operator's shortcuts fire anywhere in the window, as Electron's
-        // `window.addEventListener('keydown')` did. Text fields, dialogs and
-        // menus stand them down, and a key an action already used is left alone
-        // (`defaultPrevented`).
+        // The operator's shortcuts work wherever the focus is on the Operator
+        // page (`Booth::set_keys_on`). Text fields, dialogs and menus stand
+        // them down, and a key an action already used is left alone.
         let shortcuts = cx.observe_keystrokes(move |_, event, window, cx| {
             if window.window_handle() != home
                 || !window.is_window_active()
@@ -123,16 +128,18 @@ impl DetectedPanel {
             }
             let stack = &event.context_stack;
             let typing = stack.iter().any(|c| c.contains("Input"));
-            let modal = stack.iter().any(|c| {
-                c.contains("MovableDialog") || c.contains("PopupMenu") || c.contains("Popover")
-            });
+            let modal = window.has_active_dialog(cx)
+                || window.has_active_sheet(cx)
+                || stack.iter().any(|c| {
+                    c.contains("MovableDialog") || c.contains("PopupMenu") || c.contains("Popover")
+                });
             let m = event.keystroke.modifiers;
             let modifiers = KeyModifiers {
                 meta: m.platform,
                 ctrl: m.control,
                 alt: m.alt,
                 shift: m.shift,
-                repeat: false,
+                repeat: cx.try_global::<KeyHeld>().is_some_and(|held| held.0),
             };
             let key = event.keystroke.key.clone();
             keys.update(cx, |b, cx| {
@@ -260,7 +267,13 @@ impl DetectedPanel {
                     .min_w_0()
                     .gap_1p5()
                     .items_center()
-                    .child(div().flex_shrink_0().size(px(6.)).rounded_full().bg(k.live))
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .size(px(6.))
+                            .rounded_full()
+                            .bg(k.live_edge),
+                    )
                     .child(step(live_number, live_text, TextStep::T300)),
             )
             .child(
@@ -311,7 +324,6 @@ impl DetectedPanel {
             actions
                 .child(
                     Button::new(ids::STAY)
-                        .cursor_pointer()
                         .small()
                         .ghost()
                         .icon(Icon::new(KairoIcon::Stop).size_3())
@@ -335,7 +347,6 @@ impl DetectedPanel {
             actions
                 .child(
                     Button::new(ids::FOLLOW_READING)
-                        .cursor_pointer()
                         .small()
                         .primary()
                         .icon(Icon::new(KairoIcon::Play).size_3())
@@ -394,7 +405,6 @@ impl DetectedPanel {
                 )
                 .child(
                     Button::new(ids::DISCARD)
-                        .cursor_pointer()
                         .ghost()
                         .small()
                         .label("Discard")
@@ -458,7 +468,7 @@ impl DetectedPanel {
                 notice(
                     ids::FALLBACK,
                     gpui_kit::Role::Status,
-                    (KairoIcon::AlertTriangle, k.hue(Hue::Amber)),
+                    (KairoIcon::AlertTriangle, k.warning),
                     title,
                     body,
                     None,
@@ -479,15 +489,14 @@ impl DetectedPanel {
         let auto = booth.auto_mode;
         let any = !booth.suggestions.is_empty();
         h_flex()
-            .min_h_9()
+            .min_h(kairo_ui_kit::tokens::metrics::panel_header_height())
             .flex_wrap()
             .flex_shrink_0()
             .items_center()
             .justify_between()
             .gap_x_2()
-            .gap_y_1()
-            .py_1()
-            .px_4()
+            .pl_3p5()
+            .pr_2()
             .child(
                 h_flex()
                     .flex_shrink_0()
@@ -495,7 +504,7 @@ impl DetectedPanel {
                     .gap_2()
                     .child(
                         div()
-                            .text_size(text::SM.size)
+                            .text_size(text::XS.size)
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(k.text_primary)
                             .child("Detected"),
@@ -503,8 +512,8 @@ impl DetectedPanel {
                     .when(groups > 0, |this| {
                         this.child(
                             div()
-                                .text_size(text::MICRO.size)
-                                .text_color(k.text(TextStep::T600))
+                                .text_size(text::LABEL.size)
+                                .text_color(k.text(TextStep::T500))
                                 .child(groups.to_string()),
                         )
                     }),
@@ -528,7 +537,7 @@ impl DetectedPanel {
                                 "Show likely verses after a countdown · Ctrl+A".to_owned(),
                             ))
                             .child(coach_anchor("automation"))
-                            .child(if compact { "Auto" } else { "Automation mode" })
+                            .child(if compact { "Auto" } else { "Automation" })
                             .child(
                                 Switch::new(ids::AUTOMATION)
                                     .checked(auto)
@@ -542,11 +551,11 @@ impl DetectedPanel {
                     .when(any, |this| {
                         this.child(
                             Button::new(ids::CLEAR)
-                                .cursor_pointer()
                                 .ghost()
                                 .xsmall()
-                                .label("Clear")
-                                .text_color(k.text(TextStep::T600))
+                                .label("Clear list")
+                                .tooltip("Empty this list. The screens keep what they show.")
+                                .text_color(k.text(TextStep::T500))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.booth.update(cx, |b, cx| b.clear_detections(cx))
                                 })),
@@ -629,7 +638,18 @@ impl DetectedPanel {
         let source = detection_source(&shown);
         let gid = group.id.clone();
         let fresh = self.painted.insert(group.id.clone());
-        let fg = |c| if group_live { k.white } else { c };
+        let picked_card = group
+            .suggestions
+            .iter()
+            .any(|s| Some(&s.id) == selected.as_ref());
+        let next = booth
+            .next_up()
+            .filter(|(id, _)| group.suggestions.iter().any(|s| &s.id == id))
+            .map(|(_, command)| booth.key_for(command));
+        let sending = group
+            .suggestions
+            .iter()
+            .find_map(|s| booth.sending(&s.id).cloned());
 
         let translation_button = {
             let booth = self.booth.downgrade();
@@ -637,13 +657,12 @@ impl DetectedPanel {
             let gid = group.id.clone();
             let current = shown.translation.clone();
             Button::new(SharedString::from(ids::translation(&group.id)))
-                .cursor_pointer()
                 .ghost()
                 .xsmall()
                 .when(retranslating, |b| b.loading(true))
                 .label(shown.translation.clone())
                 .dropdown_caret(true)
-                .text_color(fg(k.text(TextStep::T400)))
+                .text_color(k.text(TextStep::T400))
                 .disabled(retranslating)
                 .accessibility_label(format!(
                     "{} in {}. Change translation",
@@ -677,27 +696,25 @@ impl DetectedPanel {
             Some(
                 h_flex()
                     .items_center()
-                    .gap_1()
-                    .text_size(text::MICRO.size)
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(k.white)
-                    .child(div().size(px(6.)).rounded_full().bg(k.white))
-                    .child(if passage {
-                        format!("Live · {}", live.reference)
-                    } else {
-                        "On screen".to_owned()
+                    .gap_2()
+                    .child(status::live_badge(cx))
+                    .when(passage, |this| {
+                        this.child(
+                            div()
+                                .text_size(text::LABEL.size)
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(k.live_text)
+                                .child(live.reference.clone()),
+                        )
                     })
                     .into_any_element(),
             )
         } else if state == Some(DetectionState::Reading) {
             Some(
                 div()
-                    .rounded_full()
-                    .px_1p5()
-                    .text_size(text::MICRO.size)
+                    .text_size(text::LABEL.size)
                     .font_weight(FontWeight::SEMIBOLD)
-                    .bg(k.accent(Step::S500))
-                    .text_color(k.on_accent)
+                    .text_color(k.accent(Step::S300))
                     .child("Reading")
                     .into_any_element(),
             )
@@ -705,7 +722,7 @@ impl DetectedPanel {
             source.map(|s| {
                 div()
                     .truncate()
-                    .text_size(text::MICRO.size)
+                    .text_size(text::LABEL.size)
                     .text_color(k.text(TextStep::T500))
                     .child(s)
                     .into_any_element()
@@ -721,14 +738,45 @@ impl DetectedPanel {
             )
         });
 
+        // What pressing Space does, and how the last send went.
+        let next_marks: Option<AnyElement> = match &sending {
+            Some(super::Sending::Waiting(_)) => Some(status::sending(cx).into_any_element()),
+            Some(super::Sending::Failed(id)) => {
+                let id = id.clone();
+                Some(
+                    h_flex()
+                        .gap_1()
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .child(status::not_sent(cx))
+                        .child(
+                            Button::new(SharedString::from(ids::retry(&gid)))
+                                .outline()
+                                .xsmall()
+                                .label("Retry")
+                                .accessibility_label(format!("Send {} again", shown.reference))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    let id = id.clone();
+                                    this.booth.update(cx, |b, cx| b.approve(&id, cx))
+                                })),
+                        )
+                        .into_any_element(),
+                )
+            }
+            None => next.map(|key| {
+                h_flex()
+                    .gap_2()
+                    .child(status::next_tag(cx))
+                    .children(key.map(|key| status::key_cap(key, cx)))
+                    .into_any_element()
+            }),
+        };
+
         let loading = |dir: &str| adjacent.as_deref() == Some(&format!("{gid}:{dir}"));
-        let hover_actions = h_flex()
-            .flex_shrink_0()
-            .items_center()
-            .gap_1()
+        // Rare, so only under the pointer; queue and dismiss are always there.
+        let neighbours = h_flex()
+            .gap_0p5()
             .opacity(0.)
             .group_hover("detected-row", |s| s.opacity(1.))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child({
                 let gid = gid.clone();
                 row_action_button(
@@ -766,7 +814,13 @@ impl DetectedPanel {
                     this.booth
                         .update(cx, |b, cx| b.load_adjacent(&gid, Direction::Next, cx))
                 }))
-            })
+            });
+        let actions = h_flex()
+            .flex_shrink_0()
+            .items_center()
+            .gap_0p5()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(neighbours)
             .child({
                 let entry = shown.clone();
                 row_action_button(
@@ -828,16 +882,15 @@ impl DetectedPanel {
                         .items_center()
                         .justify_center()
                         .rounded_md()
-                        .cursor_pointer()
                         .text_size(text::LABEL.size)
                         .font_weight(FontWeight::MEDIUM)
                         .map(|s| {
                             if live {
-                                s.bg(k.white).text_color(k.live)
+                                s.bg(k.live).text_color(k.white)
                             } else if picked {
-                                s.bg(k.accent(Step::S500)).text_color(k.on_accent)
+                                s.bg(k.control_accent).text_color(k.on_accent)
                             } else {
-                                s.text_color(fg(k.text(TextStep::T400)))
+                                s.text_color(k.text(TextStep::T400))
                                     .hover(|s| s.bg(k.surface_border).text_color(k.text_primary))
                             }
                         })
@@ -875,7 +928,7 @@ impl DetectedPanel {
                     weight,
                     ..gpui_kit::font(text::FAMILY)
                 };
-                let base = k.text(TextStep::T400);
+                let base = k.text(TextStep::T300);
                 let mut runs = Vec::new();
                 let mut at = 0;
                 let mut push = |len: usize, said: bool| {
@@ -910,18 +963,26 @@ impl DetectedPanel {
                 "Present {} {}",
                 shown.reference, shown.translation
             ))
-            .cursor_pointer()
             .relative()
             .w_full()
             .min_w_0()
-            .rounded_lg()
-            .px_4()
+            .rounded(radius::base())
+            // The frame is always there, so going live moves nothing.
+            .border_2()
+            .border_color(if group_live {
+                k.live_edge
+            } else {
+                gpui_kit::transparent_black()
+            })
+            .px_3()
             .py_2()
             .map(|s| {
                 if group_live {
-                    s.bg(k.live.opacity(0.7)).text_color(k.white)
+                    s.bg(k.live_tint())
+                } else if picked_card {
+                    s.bg(k.row_selected())
                 } else {
-                    s.bg(k.surface_tertiary).hover(|s| s.bg(k.surface_elevated))
+                    s.hover(|s| s.bg(k.ink(0.05)))
                 }
             })
             .when(!passage, |s| {
@@ -946,7 +1007,7 @@ impl DetectedPanel {
                             .truncate()
                             .text_size(text::BASE.size)
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(fg(k.text_primary))
+                            .text_color(k.text_primary)
                             // A passage is named whole ("Malachi 2:7-16");
                             // its chips show the verse.
                             .child(
@@ -969,7 +1030,7 @@ impl DetectedPanel {
                                 .id("requested-translation")
                                 .flex_shrink_0()
                                 .text_size(text::LABEL.size)
-                                .text_color(fg(k.text(TextStep::T500)))
+                                .text_color(k.text(TextStep::T500))
                                 .tooltip(super::widgets::tip(format!(
                                     "The preacher asked for {asked}, which isn't available here. Download it or add an API.Bible key in Settings → Scripture."
                                 )))
@@ -978,25 +1039,27 @@ impl DetectedPanel {
                     })
                     .children(state_chip)
                     .child(div().flex_1())
-                    .child(hover_actions),
+                    .children(next_marks)
+                    .child(actions),
             )
             .children(chips)
             .child(
                 div()
                     .id(SharedString::from(ids::verse_text(&shown.id)))
                     .test_support()
-                    .mt_1()
+                    .mt_0p5()
                     .w_full()
-                    .text_size(text::BASE.size)
-                    .line_height(text::BASE.line_height)
+                    .text_size(text::SM.size)
+                    .line_height(text::SM.line_height)
                     .line_clamp(3)
-                    .text_color(fg(k.text(TextStep::T400)))
-                    .group_hover("detected-row", move |s| {
-                        s.text_color(fg(k.text(TextStep::T200)))
-                    })
+                    .text_color(k.text(if group_live {
+                        TextStep::T200
+                    } else {
+                        TextStep::T300
+                    }))
                     .child(verse_body),
             );
-        Some(if fresh {
+        let card = if fresh {
             motion::animate(
                 card,
                 SharedString::from(format!("card-in-{gid}")),
@@ -1005,7 +1068,16 @@ impl DetectedPanel {
             )
         } else {
             card.into_any_element()
-        })
+        };
+        Some(
+            div()
+                .px_0p5()
+                .py_0p5()
+                .border_b_1()
+                .border_color(k.ink(0.085))
+                .child(card)
+                .into_any_element(),
+        )
     }
 }
 
@@ -1085,7 +1157,7 @@ impl Render for DetectedPanel {
                             div()
                                 .min_w_0()
                                 .truncate()
-                                .text_size(text::BASE.size)
+                                .text_size(text::SM.size)
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(k.text_primary)
                                 .child(label),
@@ -1106,9 +1178,7 @@ impl Render for DetectedPanel {
                     .min_h_0()
                     .flex_1()
                     .overflow_y_scroll()
-                    .px_4()
-                    .py_3()
-                    .child(v_flex().w_full().min_w_0().gap_1p5().children(rows))
+                    .child(v_flex().w_full().min_w_0().children(rows))
                     .when(empty, |this| {
                         this.child(
                             EmptyState::new(

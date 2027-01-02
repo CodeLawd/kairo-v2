@@ -452,7 +452,6 @@ impl SettingsWindow {
             let entity = entity.clone();
             let saved = sc.default_translation.clone();
             Button::new(ids::TRANSLATION)
-                .cursor_pointer()
                 .small()
                 .outline()
                 .w(px(168.))
@@ -497,7 +496,7 @@ impl SettingsWindow {
                 Some(if self.translations_loading {
                     "Checking available Bibles…"
                 } else {
-                    "Used for new searches and auto-detection. Add more in Bible library below."
+                    "Used for new searches and auto-detection."
                 }),
                 picker,
                 cx,
@@ -508,9 +507,7 @@ impl SettingsWindow {
         let library = self.render_library(window, cx);
         let library_group = widgets::group(
             Some("Bible library"),
-            Some(
-                "Download Bibles for offline use. Translations marked Online are available through your internet connection.",
-            ),
+            Some("Downloaded Bibles work offline. Those marked Online need the internet."),
             vec![library],
             cx,
         );
@@ -656,7 +653,7 @@ impl SettingsWindow {
         let timing_group = widgets::group(
             Some("Verse timing"),
             Some(
-                "How long each detected verse took to appear in Kairo this session, excluding the safety delay. Open a verse to see which step was slow.",
+                "How long each detected verse took to appear this session, without the safety delay. Open a verse to see its steps.",
             ),
             vec![timing],
             cx,
@@ -684,12 +681,12 @@ impl SettingsWindow {
         let header = h_flex()
             .gap_3()
             .items_center()
-            .px_4()
+            .px(px(14.))
             .py_3()
             .child(
                 div()
                     .flex_1()
-                    .text_size(text::SM.size)
+                    .text_size(text::XS.size)
                     .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                     .text_color(k.text_primary)
                     .child("English"),
@@ -722,9 +719,11 @@ impl SettingsWindow {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded(radius::md())
+                    .rounded(radius::base())
+                    .border_1()
+                    .border_color(gpui_kit::transparent_black())
+                    .focus_visible(|s| s.border_color(k.focus_ring()))
                     .text_color(k.text(TextStep::T400))
-                    .cursor_pointer()
                     .hover(|s| s.bg(k.surface_tertiary))
                     .child(Icon::new(if expanded {
                         KairoIcon::ChevronUp
@@ -783,10 +782,10 @@ impl SettingsWindow {
                         .id(ids::BULK_ERROR)
                         .test_support()
                         .role(Role::Alert)
-                        .px_4()
+                        .px(px(14.))
                         .pb_2()
                         .text_size(text::XS.size)
-                        .text_color(k.hue(kairo_ui_kit::Hue::Amber))
+                        .text_color(k.warning)
                         .child(error),
                 )
             })
@@ -809,7 +808,7 @@ impl SettingsWindow {
         v_flex()
             .id(SharedString::from(ids::pack(id)))
             .test_support()
-            .px_4()
+            .px(px(14.))
             .py_2()
             .child(
                 h_flex()
@@ -821,7 +820,7 @@ impl SettingsWindow {
                             .flex_1()
                             .child(
                                 h_flex()
-                                    .text_size(text::SM.size)
+                                    .text_size(text::XS.size)
                                     .text_color(k.text_primary)
                                     .child(
                                         div()
@@ -847,7 +846,7 @@ impl SettingsWindow {
                                         .gap_1()
                                         .text_size(text::XS.size)
                                         .text_color(if warn {
-                                            k.hue(kairo_ui_kit::Hue::Amber)
+                                            k.warning
                                         } else {
                                             k.text(TextStep::T400)
                                         })
@@ -915,7 +914,6 @@ impl SettingsWindow {
             let downloadable = pack.downloadable;
             Some(
                 Button::new(SharedString::from(ids::pack_action(&pack.id)))
-                    .cursor_pointer()
                     .ghost()
                     .small()
                     .icon(Icon::new(KairoIcon::CheckCircle))
@@ -947,7 +945,6 @@ impl SettingsWindow {
             };
             Some(
                 Button::new(SharedString::from(ids::pack_action(&pack.id)))
-                    .cursor_pointer()
                     .ghost()
                     .small()
                     .icon(Icon::new(KairoIcon::Download))
@@ -1002,7 +999,7 @@ impl SettingsWindow {
                                 div()
                                     .h_full()
                                     .rounded_full()
-                                    .bg(k.accent(Step::S400))
+                                    .bg(k.accent(Step::S300))
                                     .w(relative(percent as f32 / 100.0)),
                             )
                         }),
@@ -1039,7 +1036,7 @@ impl SettingsWindow {
                     div()
                         .mt_0p5()
                         .font_family(text::MONO_FAMILY)
-                        .text_size(px(18.))
+                        .text_size(text::BASE.size)
                         .font_weight(gpui_kit::FontWeight::MEDIUM)
                         .text_color(k.text_primary)
                         .child(value),
@@ -1048,8 +1045,8 @@ impl SettingsWindow {
                     div()
                         .mt_0p5()
                         .truncate()
-                        .text_size(text::MICRO.size)
-                        .text_color(k.text(TextStep::T600))
+                        .text_size(text::LABEL.size)
+                        .text_color(k.text(TextStep::T500))
                         .child(hint),
                 )
         };
@@ -1142,7 +1139,6 @@ impl SettingsWindow {
                     )
                     .child(
                         Button::new(ids::TRACE_REFRESH)
-                            .cursor_pointer()
                             .ghost()
                             .xsmall()
                             .icon(Icon::new(KairoIcon::RefreshCw))
@@ -1193,8 +1189,11 @@ impl SettingsWindow {
                     .items_center()
                     .px(px(14.))
                     .py_2()
-                    .cursor_pointer()
-                    .hover(|s| s.bg(k.surface_secondary))
+                    .hover(|s| s.bg(k.ink(0.05)))
+                    .active(|s| s.bg(k.ink(0.1)))
+                    .border_1()
+                    .border_color(gpui_kit::transparent_black())
+                    .focus_visible(|s| s.border_color(k.focus_ring()))
                     .child(
                         Icon::new(if open {
                             KairoIcon::ChevronDown
@@ -1257,16 +1256,16 @@ impl SettingsWindow {
                         .children(steps.iter().map(|(label, value, deliberate)| {
                             let slow = slowest.as_deref() == Some(*label);
                             let color = if slow {
-                                k.hue(kairo_ui_kit::Hue::Amber)
+                                k.warning
                             } else {
                                 k.text(TextStep::T400)
                             };
                             let bar = if *deliberate {
                                 k.surface_border
                             } else if slow {
-                                k.hue(kairo_ui_kit::Hue::Amber)
+                                k.warning
                             } else {
-                                k.accent(Step::S500)
+                                k.accent(Step::S300)
                             };
                             h_flex()
                                 .gap(px(10.))

@@ -16,7 +16,7 @@ use kairo_ui_kit::components::PopoverTriggerExt;
 use kairo_ui_kit::{
     KairoIcon, KairoThemeExt,
     components::{NumberField, NumberFieldChanged, NumberModel, PrefGroup, pref_group},
-    tokens::{TextStep, radius, text},
+    tokens::{Step, TextStep, radius, text},
 };
 use serde_json::{Value, json};
 
@@ -28,13 +28,17 @@ pub(crate) fn muted(text_: impl Into<SharedString>, cx: &App) -> AnyElement {
         .into_any_element()
 }
 pub(crate) fn toggle(
+    cx: &App,
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     on: bool,
     disabled: bool,
     change: impl Fn(bool, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
+    let k = cx.kairo();
     Switch::new(id)
+        // As `pref_group::toggle`, which cannot be disabled.
+        .when(k.appearance.is_dark(), |s| s.color(k.accent(Step::S300)))
         .checked(on)
         .disabled(disabled)
         .accessibility_label(label)
@@ -102,7 +106,6 @@ fn choices(
     let value = value.to_owned();
     // A value at the end of its row: the choice, then a caret.
     Button::new(id)
-        .cursor_pointer()
         .ghost()
         .small()
         .max_w(px(320.))
@@ -186,6 +189,7 @@ impl ScreensWindow {
         let id = o.id.clone();
         let e = cx.entity();
         toggle(
+            cx,
             SharedString::from(format!("screens-{key}")),
             label,
             on,
@@ -385,9 +389,7 @@ impl ScreensWindow {
                 }
                 self.source(o, &mut rows, &mut notes, window, cx);
                 if o.kind == OverlayOutputKind::Screen {
-                    notes.push(
-                        "To show the Prompter here, open Prompter and choose this screen. Its usual content returns when you take the Prompter off.".into(),
-                    );
+                    notes.push("To show the Prompter here, choose this screen in Prompter.".into());
                 }
                 body = body.child(rows_and_notes(rows, notes, cx));
             }
@@ -401,7 +403,6 @@ impl ScreensWindow {
                         ))
                         .child(
                             Button::new("screens-choose-display")
-                                .cursor_pointer()
                                 .small()
                                 .label("Choose one")
                                 .on_click(cx.listener(|t, _, _, cx| {
@@ -482,6 +483,7 @@ impl ScreensWindow {
                 let sound = row(
                     "Send program sound with every NDI feed",
                     toggle(
+                        cx,
                         "screens-ndi-audio",
                         "Send program sound with every NDI feed",
                         s.settings.presentation.audio.ndi && s.ndi_audio,
@@ -538,7 +540,6 @@ impl ScreensWindow {
             fit_hint(o),
             h_flex().items_center().gap_1().child(fit).child(
                 Button::new("screens-frame")
-                    .cursor_pointer()
                     .ghost()
                     .small()
                     .icon(KairoIcon::MonitorPlay)
@@ -664,6 +665,7 @@ impl ScreensWindow {
                 group.push(row(
                     label,
                     toggle(
+                        cx,
                         SharedString::from(format!("screens-look-{}", key.as_str())),
                         label,
                         on,
@@ -749,7 +751,7 @@ impl ScreensWindow {
                         kairo_domain::program::StageDisplayMode::Teleprompter => "teleprompter",
                     },
                     vec![
-                        Choice::new("confidenceMonitor", "Confidence Monitor"),
+                        Choice::new("confidenceMonitor", "Confidence monitor"),
                         Choice::new("teleprompter", "Teleprompter"),
                     ],
                     move |mode| Edit::Stage {
@@ -771,6 +773,7 @@ impl ScreensWindow {
                 rows.push(row(
                     label,
                     toggle(
+                        cx,
                         SharedString::from(format!("screens-stage-{key}")),
                         label,
                         on,
@@ -891,9 +894,9 @@ impl ScreensWindow {
         if let Some(driver) = &driver {
             body = body.child(
                 div()
-                    .text_size(px(12.))
+                    .text_size(text::LABEL.size)
                     .text_color(if driver_explains {
-                        k.warning_text
+                        k.warning
                     } else {
                         k.text(TextStep::T400)
                     })
@@ -902,7 +905,6 @@ impl ScreensWindow {
             if driver_explains {
                 body = body.child(
                     Button::new("screens-driver-download")
-                        .cursor_pointer()
                         .small()
                         .label("Open download page")
                         .on_click(|_, _, cx| {
@@ -988,7 +990,7 @@ impl ScreensWindow {
                     },
                 ))
                 .child(
-                    Button::new("screens-refresh").cursor_pointer()
+                    Button::new("screens-refresh")
                         .small()
                         .icon(KairoIcon::RefreshCw)
                         .accessibility_label("Look for video cards again")
@@ -1105,8 +1107,8 @@ impl ScreensWindow {
                     .test_support()
                     .role(Role::Status)
                     .aria_label(problem.clone())
-                    .text_size(px(13.))
-                    .text_color(k.warning_text)
+                    .text_size(text::XS.size)
+                    .text_color(k.warning)
                     .child(problem),
             );
         }
@@ -1131,9 +1133,15 @@ impl ScreensWindow {
                 .test_support()
                 .role(Role::Button)
                 .aria_label(SharedString::from(format!("Signal: {summary}")))
+                .aria_expanded(open)
+                .tab_index(0)
+                .rounded(radius::sm())
+                .border_1()
+                .border_color(gpui_kit::transparent_black())
+                .focus_visible(move |s| s.border_color(k.focus_ring()))
+                .hover(move |s| s.bg(k.ink(0.05)))
                 .gap_3()
                 .items_center()
-                .cursor_pointer()
                 .on_click(cx.listener(|t, _, _, cx| {
                     t.signal_open = !t.signal_open;
                     cx.notify();
@@ -1142,7 +1150,7 @@ impl ScreensWindow {
                     h_flex()
                         .gap_1()
                         .items_center()
-                        .text_size(px(13.))
+                        .text_size(text::XS.size)
                         .text_color(k.text(TextStep::T300))
                         .child(
                             gpui_kit::component::Icon::new(if open {
@@ -1156,9 +1164,9 @@ impl ScreensWindow {
                 )
                 .child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(text::LABEL.size)
                         .text_color(if missed > 0. {
-                            k.warning_text
+                            k.warning
                         } else {
                             k.text(TextStep::T300)
                         })
@@ -1206,7 +1214,7 @@ impl ScreensWindow {
                 .rounded(radius::xl())
                 .bg(k.surface_secondary)
                 .p_3()
-                .text_size(px(12.));
+                .text_size(text::LABEL.size);
             for pair in cells.chunks(3) {
                 let mut line = h_flex().gap_4();
                 for (label, value) in pair {
@@ -1247,7 +1255,6 @@ impl ScreensWindow {
                 head = head.child(
                     looks_cell().child(
                         Button::new(SharedString::from(format!("looks-column-{}", o.id)))
-                            .cursor_pointer()
                             .small()
                             .ghost()
                             .w_full()
@@ -1287,6 +1294,7 @@ impl ScreensWindow {
                         let e = cx.entity();
                         let cell = if model::look_applies(o, key.as_str()) {
                             toggle(
+                                cx,
                                 SharedString::from(format!("looks-{}-{}", o.id, key.as_str())),
                                 format!("{} on {}", output_show_label(key), o.name),
                                 on,
@@ -1334,21 +1342,18 @@ impl ScreensWindow {
         );
         let heading = |label: &'static str| div().px_0p5().child(muted(label, cx));
         let mut transition_rows = vec![row("Transition", transition_choice, cx)];
-        let mut body = v_flex()
-            .gap_5()
-            .child(muted("Which layers each screen shows, how slides change, and a check that everything is ready to go live.", cx))
-            .child(
-                v_flex().gap_2().child(heading("Looks")).child(
-                    div()
-                        .id("screens-looks-scroll")
-                        .test_support()
-                        .overflow_x_scroll()
-                        .bg(k.surface_secondary)
-                        .rounded(radius::xl())
-                        .p_3()
-                        .child(grid),
-                ),
-            );
+        let mut body = v_flex().gap_5().child(
+            v_flex().gap_2().child(heading("Looks")).child(
+                div()
+                    .id("screens-looks-scroll")
+                    .test_support()
+                    .overflow_x_scroll()
+                    .bg(k.surface_secondary)
+                    .rounded(radius::xl())
+                    .p_3()
+                    .child(grid),
+            ),
+        );
         if transition.kind != TransitionKind::Cut {
             let length = self.number(
                 "screens-fade-length",
@@ -1414,6 +1419,8 @@ impl ScreensWindow {
         let count = steps.iter().filter(|s| !s.1).count();
         let summary = if count == 0 {
             "Everything is ready.".to_owned()
+        } else if count == 1 {
+            "1 thing to fix.".to_owned()
         } else {
             format!("{count} things to fix.")
         };
@@ -1423,14 +1430,12 @@ impl ScreensWindow {
                 pref_group::row(
                     &label,
                     (!ready).then_some(hint),
-                    div()
-                        .text_color(if ready {
-                            k.success_text
-                        } else {
-                            k.warning_text
-                        })
-                        .text_size(text::LABEL.size)
-                        .child(if ready { "Ready" } else { "To fix" }),
+                    if ready {
+                        muted("Ready", cx)
+                    } else {
+                        kairo_ui_kit::components::status::warning_label("To fix", cx)
+                            .into_any_element()
+                    },
                     cx,
                 )
             })
@@ -1443,7 +1448,6 @@ impl ScreensWindow {
         ));
         body = body.child(
             Button::new("screens-setup-test")
-                .cursor_pointer()
                 .small()
                 .label("Send test verse")
                 .disabled(self.busy)

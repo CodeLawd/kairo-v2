@@ -114,18 +114,6 @@ pub fn status(t: f32, status: &str, prompt: &str, k: &KairoColors) -> impl IntoE
         })
 }
 
-/// The output size badge.
-pub fn badge(label: &str, k: &KairoColors) -> impl IntoElement {
-    div()
-        .px_2()
-        .py_0p5()
-        .rounded_full()
-        .bg(k.surface.opacity(0.75))
-        .text_size(px(10.))
-        .text_color(k.text(TextStep::T500))
-        .child(label.to_owned())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -53,7 +53,6 @@ pub fn playlist_picker(
         )
         .child(
             Button::new(id)
-                .cursor_pointer()
                 .small()
                 .max_w(px(220.))
                 .label(label.clone())

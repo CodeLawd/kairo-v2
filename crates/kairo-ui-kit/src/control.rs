@@ -1,6 +1,6 @@
 //! Control sizes from Electron's `index.css`: `.btn-primary`/`.btn-secondary`
 //! (`px-3.5 py-1.5 text-sm`, 32 px tall) and `.input` (`px-3 py-2 text-sm`,
-//! 36 px tall). gpui-kit's own small sizes are tighter, so shared controls
+//! 36 px tall there, 32 here). gpui-kit's own small sizes are tighter, so shared controls
 //! take these instead.
 
 use gpui_kit::component::Sizable;
@@ -32,7 +32,7 @@ impl ControlSize for Button {
 impl ControlSize for Input {
     fn kairo_size(self) -> Self {
         // A floor, not a height, so multi-line fields still grow.
-        self.px(px(12.)).min_h(px(36.))
+        self.px(px(12.)).min_h(px(32.))
     }
     fn compact_size(self) -> Self {
         self.px(px(8.)).min_h(px(28.))

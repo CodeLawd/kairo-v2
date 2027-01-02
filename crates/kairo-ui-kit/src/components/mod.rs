@@ -28,6 +28,7 @@ pub mod empty_state;
 pub mod heading;
 pub mod library_section;
 pub mod marquee;
+pub mod status;
 pub use drag::DragPill;
 pub use empty_state::EmptyState;
 pub use heading::section_heading;

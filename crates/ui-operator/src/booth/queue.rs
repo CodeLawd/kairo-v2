@@ -22,7 +22,8 @@ use kairo_domain::scripture::query::{
     get_book_completion, get_book_completions, resolve_submitted_scripture_query,
     should_live_suggest_scripture_query,
 };
-use kairo_ui_kit::tokens::{Step, TextStep, text};
+use kairo_ui_kit::components::status;
+use kairo_ui_kit::tokens::{Step, TextStep, radius, text};
 use kairo_ui_kit::{KairoIcon, KairoThemeExt};
 
 use super::text::{display_plan_title, queue_chip_label, verse_reference};
@@ -363,7 +364,7 @@ impl Render for QueueSearch {
                     .bg(k.surface_elevated)
                     .px_2p5()
                     .py_1p5()
-                    .text_size(text::MICRO.size)
+                    .text_size(text::LABEL.size)
                     .child(
                         h_flex()
                             .gap_1()
@@ -410,7 +411,7 @@ impl Render for QueueSearch {
                             div()
                                 .px_2p5()
                                 .py_1p5()
-                                .text_size(text::MICRO.size)
+                                .text_size(text::LABEL.size)
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(k.text(TextStep::T500))
                                 .child("Choose a Bible book"),
@@ -423,8 +424,7 @@ impl Render for QueueSearch {
                                 .justify_between()
                                 .px_2p5()
                                 .py_2()
-                                .cursor_pointer()
-                                .text_size(text::MICRO.size)
+                                .text_size(text::LABEL.size)
                                 .hover(|s| s.bg(k.surface_tertiary))
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     let submitted = resolve_submitted_scripture_query(&value);
@@ -458,7 +458,7 @@ impl Render for QueueSearch {
                         .px_2p5()
                         .py_1p5()
                         .bg(k.surface_elevated)
-                        .text_size(text::MICRO.size)
+                        .text_size(text::LABEL.size)
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(k.text(TextStep::T500))
                         .child("Scripture matches")
@@ -472,7 +472,7 @@ impl Render for QueueSearch {
                 div()
                     .px_2p5()
                     .py_3()
-                    .text_size(text::MICRO.size)
+                    .text_size(text::LABEL.size)
                     .text_color(k.text(TextStep::T500))
                     .child(copy.to_owned())
             };
@@ -504,7 +504,6 @@ impl Render for QueueSearch {
                         .gap_2()
                         .px_2p5()
                         .py_1p5()
-                        .cursor_pointer()
                         .when(selected, |s| s.bg(k.row_fill(focused)))
                         .when(!selected, |s| s.hover(|s| s.bg(k.surface_tertiary)))
                         .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
@@ -520,7 +519,7 @@ impl Render for QueueSearch {
                             v_flex()
                                 .w(px(96.))
                                 .flex_shrink_0()
-                                .text_size(text::MICRO.size)
+                                .text_size(text::LABEL.size)
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(ink(k.accent(Step::S300)))
                                 .child(result.reference.clone())
@@ -535,7 +534,7 @@ impl Render for QueueSearch {
                         .child(
                             div()
                                 .line_clamp(2)
-                                .text_size(text::MICRO.size)
+                                .text_size(text::LABEL.size)
                                 .text_color(ink(k.text(TextStep::T400)))
                                 .child(
                                     result
@@ -557,7 +556,7 @@ impl Render for QueueSearch {
                     .id(ids::ERROR)
                     .test_support()
                     .px_0p5()
-                    .text_size(text::MICRO.size)
+                    .text_size(text::LABEL.size)
                     .text_color(k.danger_text_soft)
                     .child(error.clone()),
             );
@@ -615,8 +614,8 @@ impl QueuePanel {
                     .child(eyebrow("Sermon", cx))
                     .child(
                         div()
-                            .text_size(text::MICRO.size)
-                            .text_color(k.text(TextStep::T600))
+                            .text_size(text::LABEL.size)
+                            .text_color(k.text(TextStep::T500))
                             .child(plan.items.len().to_string()),
                     ),
             )
@@ -639,8 +638,8 @@ impl QueuePanel {
                             .px_2()
                             .py_3()
                             .text_center()
-                            .text_size(text::MICRO.size)
-                            .text_color(k.text(TextStep::T600))
+                            .text_size(text::LABEL.size)
+                            .text_color(k.text(TextStep::T500))
                             .child("No passages in this sermon."),
                     )
                     .into_any_element(),
@@ -664,12 +663,11 @@ impl QueuePanel {
                     .w_full()
                     .items_start()
                     .gap_2()
-                    .rounded_md()
-                    .px_2p5()
-                    .py_1p5()
-                    .when(!is_busy, |s| s.cursor_pointer())
-                    .when(live, |s| s.bg(k.tints.live))
-                    .when(!live, |s| s.hover(|s| s.bg(k.surface)))
+                    .rounded(radius::sm())
+                    .px_1()
+                    .py_1()
+                    .when(live, |s| s.bg(k.live_tint()))
+                    .when(!live, |s| s.hover(|s| s.bg(k.ink(0.05))))
                     .when(!is_busy, |s| {
                         s.on_click(cx.listener(move |this, _, _, cx| {
                             let pick = pick.clone();
@@ -680,8 +678,8 @@ impl QueuePanel {
                         div()
                             .w_4()
                             .flex_shrink_0()
-                            .text_size(text::MICRO.size)
-                            .text_color(k.text(TextStep::T600))
+                            .text_size(text::LABEL.size)
+                            .text_color(k.text(TextStep::T500))
                             .child(format!("{:02}", index + 1)),
                     )
                     .child(
@@ -695,23 +693,14 @@ impl QueuePanel {
                                     .child(
                                         div()
                                             .truncate()
-                                            .text_size(text::LABEL.size)
+                                            .text_size(text::XS.size)
                                             .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(if live {
-                                                k.live
-                                            } else {
-                                                k.text(TextStep::T300)
-                                            })
+                                            .text_color(k.text(TextStep::T200))
                                             .child(item.reference.clone()),
                                     )
+                                    .when(live, |this| this.child(status::live_badge(cx)))
                                     .when(is_next && !live, |this| {
-                                        this.child(
-                                            div()
-                                                .flex_shrink_0()
-                                                .text_size(text::MICRO.size)
-                                                .text_color(k.text(TextStep::T400))
-                                                .child("Up next"),
-                                        )
+                                        this.child(status::next_tag(cx))
                                     }),
                             )
                             .when_some(
@@ -721,7 +710,7 @@ impl QueuePanel {
                                         div()
                                             .mt_0p5()
                                             .line_clamp(2)
-                                            .text_size(text::MICRO.size)
+                                            .text_size(text::LABEL.size)
                                             .text_color(k.text(TextStep::T500))
                                             .child(v.text.clone()),
                                     )
@@ -743,7 +732,7 @@ impl QueuePanel {
                                     .child(
                                         Icon::new(KairoIcon::Check)
                                             .size(px(12.))
-                                            .text_color(k.accent(Step::S500)),
+                                            .text_color(k.accent(Step::S300)),
                                     ),
                             )
                         } else {
@@ -763,21 +752,27 @@ impl QueuePanel {
         let busy = booth.queue_busy.clone();
         let picks = booth.queue_picks.clone();
         let header = h_flex()
-            .items_baseline()
-            .justify_between()
-            .gap_3()
+            .h(kairo_ui_kit::tokens::metrics::section_header_height())
+            .items_center()
+            .gap_2()
             .px_1()
-            .pb_1p5()
-            .pt_1()
             .child(eyebrow("Queue", cx))
             .when(!queue.is_empty(), |this| {
                 this.child(
+                    div()
+                        .flex_1()
+                        .text_size(text::LABEL.size)
+                        .text_color(k.text(TextStep::T500))
+                        .child(queue.len().to_string()),
+                )
+            })
+            .when(!queue.is_empty(), |this| {
+                this.child(
                     Button::new(ids::CLEAR_ALL)
-                        .cursor_pointer()
                         .ghost()
                         .xsmall()
                         .label("Clear all")
-                        .text_color(k.text(TextStep::T600))
+                        .text_color(k.text(TextStep::T500))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.booth.update(cx, |b, cx| b.clear_queue(cx))
                         })),
@@ -815,15 +810,16 @@ impl QueuePanel {
             let is_busy = busy.as_deref() == Some(entry.id.as_str());
             let heading = h_flex()
                 .min_w_0()
-                .text_size(text::LABEL.size)
+                .text_size(text::XS.size)
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(if live { k.live } else { k.text(TextStep::T200) })
+                .text_color(k.text(TextStep::T200))
+                .when(live, |this| this.child(status::live_badge(cx).mr_1p5()))
                 .child(div().truncate().child(entry.reference.clone()))
                 .child(
                     div()
                         .ml_1p5()
                         .font_weight(FontWeight::NORMAL)
-                        .text_color(k.text(TextStep::T600))
+                        .text_color(k.text(TextStep::T500))
                         .child(entry.translation.clone()),
                 )
                 .when(passage, |this| {
@@ -831,15 +827,16 @@ impl QueuePanel {
                         div()
                             .ml_1p5()
                             .font_weight(FontWeight::NORMAL)
-                            .text_color(k.text(TextStep::T600))
+                            .text_color(k.text(TextStep::T500))
                             .child(format!("· {} verses", entry.verses.len())),
                     )
                 });
             let body = div()
                 .mt_0p5()
                 .line_clamp(2)
-                .text_size(text::MICRO.size)
-                .text_color(k.text(TextStep::T500))
+                .text_size(text::LABEL.size)
+                .line_height(text::LABEL.line_height)
+                .text_color(k.text(TextStep::T400))
                 .child(shown);
             let present_id = entry.id.clone();
             let present = div()
@@ -851,12 +848,11 @@ impl QueuePanel {
                 // Busy: a press from assistive technology does nothing, as the pointer does.
                 .when(is_busy, |s| s.on_click(|_, _, _| {}))
                 .when(!is_busy, |s| {
-                    s.cursor_pointer()
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            let id = present_id.clone();
-                            this.booth
-                                .update(cx, |b, cx| b.present_queued(&id, picked, cx))
-                        }))
+                    s.on_click(cx.listener(move |this, _, _, cx| {
+                        let id = present_id.clone();
+                        this.booth
+                            .update(cx, |b, cx| b.present_queued(&id, picked, cx))
+                    }))
                 });
             let content = if passage {
                 let first = entry.verses.first().cloned();
@@ -886,13 +882,13 @@ impl QueuePanel {
                             .items_center()
                             .justify_center()
                             .rounded_sm()
-                            .text_size(text::MICRO.size)
+                            .text_size(text::LABEL.size)
                             .font_weight(FontWeight::MEDIUM)
                             .map(|s| {
                                 if chip_live {
                                     s.bg(k.live).text_color(k.white)
                                 } else if index == picked {
-                                    s.bg(k.accent(Step::S500)).text_color(k.on_accent)
+                                    s.bg(k.control_accent).text_color(k.on_accent)
                                 } else {
                                     s.text_color(k.text(TextStep::T400)).hover(|s| {
                                         s.bg(k.surface_tertiary).text_color(k.text_primary)
@@ -900,12 +896,11 @@ impl QueuePanel {
                                 }
                             })
                             .when(!is_busy, |s| {
-                                s.cursor_pointer()
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        let id = id.clone();
-                                        this.booth
-                                            .update(cx, |b, cx| b.present_queued(&id, index, cx))
-                                    }))
+                                s.on_click(cx.listener(move |this, _, _, cx| {
+                                    let id = id.clone();
+                                    this.booth
+                                        .update(cx, |b, cx| b.present_queued(&id, index, cx))
+                                }))
                             })
                             .child(queue_chip_label(verse, first.as_ref()))
                     }));
@@ -925,46 +920,32 @@ impl QueuePanel {
             h_flex()
                 .id(SharedString::from(ids::row(&entry.id)))
                 .test_support()
-                .group("queue-row")
                 .items_start()
                 .gap_2()
-                .rounded_md()
-                .px_2p5()
-                .py_1p5()
-                .when(live, |s| s.bg(k.tints.live))
-                .when(!live, |s| s.hover(|s| s.bg(k.surface_secondary)))
+                .rounded(radius::sm())
+                .px_1()
+                .py_1()
+                .when(live, |s| s.bg(k.live_tint()))
+                .when(!live, |s| s.hover(|s| s.bg(k.ink(0.05))))
                 .child(content)
                 .child(
-                    div()
-                        .mt_0p5()
-                        .opacity(0.)
-                        .group_hover("queue-row", |s| s.opacity(1.))
-                        .child(
-                            icon_button(
-                                SharedString::from(ids::remove(&entry.id)),
-                                KairoIcon::X,
-                                format!("Remove {} from the queue", entry.reference),
-                                cx,
-                            )
-                            .on_click(cx.listener(
-                                move |this, _, _, cx| {
-                                    let id = remove_id.clone();
-                                    this.booth.update(cx, |b, cx| b.remove_from_queue(&id, cx))
-                                },
-                            )),
-                        ),
+                    div().child(
+                        icon_button(
+                            SharedString::from(ids::remove(&entry.id)),
+                            KairoIcon::X,
+                            format!("Remove {} from the queue", entry.reference),
+                            cx,
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            let id = remove_id.clone();
+                            this.booth.update(cx, |b, cx| b.remove_from_queue(&id, cx))
+                        })),
+                    ),
                 )
         });
         v_flex()
             .child(header)
-            .child(
-                v_flex()
-                    .gap_0p5()
-                    .rounded_lg()
-                    .bg(k.surface)
-                    .p_1()
-                    .children(rows),
-            )
+            .child(v_flex().children(rows))
             .into_any_element()
     }
 }
@@ -981,9 +962,8 @@ impl Render for QueuePanel {
             .child(
                 div()
                     .flex_shrink_0()
-                    .px_4()
-                    .pb_2p5()
-                    .pt_3()
+                    .px_3()
+                    .py_2()
                     .child(self.search.clone()),
             )
             .child(

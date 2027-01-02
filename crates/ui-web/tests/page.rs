@@ -30,6 +30,9 @@ struct State {
     pointers: Vec<Option<(f64, f64)>>,
     saved: Vec<WebSettings>,
     refuse: bool,
+    /// Keeps replies, as screens that have not answered yet.
+    hold: bool,
+    held: Vec<Reply>,
 }
 
 struct Core(Mutex<State>);
@@ -50,6 +53,10 @@ impl WebBackend for Core {
             return;
         }
         s.set.push(url.clone());
+        if s.hold {
+            s.held.push(reply);
+            return;
+        }
         let sink = s.sink.clone();
         drop(s);
         if let Some(sink) = sink {
@@ -578,4 +585,29 @@ fn the_footer_wraps_in_a_narrow_window(cx: &mut TestAppContext) {
         }
     })
     .unwrap();
+}
+
+#[gpui_kit::test]
+fn a_page_says_sending_until_the_screens_answer(cx: &mut TestAppContext) {
+    let core = Core::new(None);
+    core.0.lock().unwrap().hold = true;
+    let o = open(cx, core.clone());
+    let sending =
+        |cx: &mut TestAppContext| cx.read(|cx| o.page.read(cx).sending().map(str::to_owned));
+    type_address(cx, &o, "example.com");
+    click(cx, &o, ids::SHOW);
+    assert_eq!(sending(cx).as_deref(), Some("https://example.com/"));
+    assert!(!cx.read(|cx| o.page.read(cx).is_live()));
+    // A second page replaces it; the first one's late answer changes nothing.
+    type_address(cx, &o, "kairo.example");
+    click(cx, &o, ids::SHOW);
+    let first = core.0.lock().unwrap().held.remove(0);
+    first(Ok(()));
+    draw(cx, &o);
+    assert_eq!(sending(cx).as_deref(), Some("https://kairo.example/"));
+    let second = core.0.lock().unwrap().held.remove(0);
+    second(Err("No.".into()));
+    draw(cx, &o);
+    assert_eq!(sending(cx), None);
+    assert!(exists(cx, &o, ids::ERROR));
 }

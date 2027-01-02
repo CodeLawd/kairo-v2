@@ -8,7 +8,7 @@ use kairo_domain::program::format_clock;
 use kairo_domain::scripture::{PlanMatch, ScriptureSuggestion, ScriptureVerse, SuggestionSource};
 
 /// `TRIGGER_PHRASES`: words that usually lead into a reading.
-pub const TRIGGER_PHRASES: [&str; 9] = [
+pub const TRIGGER_PHRASES: [&str; 7] = [
     "turn your bibles to",
     "turn to",
     "let's read",
@@ -16,9 +16,128 @@ pub const TRIGGER_PHRASES: [&str; 9] = [
     "the bible says",
     "it is written",
     "as it says in",
-    "chapter",
-    "verse",
 ];
+
+const NUMBER_WORDS: [&str; 28] = [
+    "one",
+    "two",
+    "three",
+    "four",
+    "five",
+    "six",
+    "seven",
+    "eight",
+    "nine",
+    "ten",
+    "eleven",
+    "twelve",
+    "thirteen",
+    "fourteen",
+    "fifteen",
+    "sixteen",
+    "seventeen",
+    "eighteen",
+    "nineteen",
+    "twenty",
+    "thirty",
+    "forty",
+    "fifty",
+    "sixty",
+    "seventy",
+    "eighty",
+    "ninety",
+    "hundred",
+];
+
+/// Character ranges of the references said in `lower`: "first john chapter
+/// three verses one to four", "romans 5:8", "verse nine". The whole of it is
+/// marked, so the eye finds the reference and not the word "chapter".
+fn spoken_references(lower: &[char]) -> Vec<std::ops::Range<usize>> {
+    let mut words: Vec<(std::ops::Range<usize>, String, bool)> = Vec::new();
+    let mut at = 0;
+    while at < lower.len() {
+        if lower[at].is_whitespace() {
+            at += 1;
+            continue;
+        }
+        let end = (at..lower.len())
+            .find(|&i| lower[i].is_whitespace())
+            .unwrap_or(lower.len());
+        let trimmed = (at..end)
+            .rev()
+            .find(|&i| lower[i].is_alphanumeric())
+            .map_or(at, |i| i + 1);
+        let word = lower[at..trimmed].iter().collect();
+        words.push((at..trimmed, word, trimmed < end));
+        at = end;
+    }
+    let number = |i: usize| {
+        words.get(i).is_some_and(|(_, w, _)| {
+            w.starts_with(|c: char| c.is_ascii_digit())
+                || w.split('-').all(|part| NUMBER_WORDS.contains(&part))
+        })
+    };
+    // The book's name, with "first" or "2" before it.
+    let book = |i: usize| {
+        let Some(name) = i.checked_sub(1).filter(|&b| {
+            let (_, word, stop) = &words[b];
+            !stop
+                && ![
+                    "the", "this", "that", "a", "next", "in", "and", "of", "to", "from", "at",
+                ]
+                .contains(&word.as_str())
+                && word.chars().all(char::is_alphabetic)
+        }) else {
+            return i;
+        };
+        match name.checked_sub(1) {
+            Some(n)
+                if ["first", "second", "third", "1", "2", "3"].contains(&words[n].1.as_str()) =>
+            {
+                n
+            }
+            _ => name,
+        }
+    };
+    let mut out: Vec<std::ops::Range<usize>> = Vec::new();
+    let mut i = 0;
+    while i < words.len() {
+        let word = words[i].1.as_str();
+        let start = match word {
+            "chapter" | "chapters" if number(i + 1) => book(i),
+            // "Isaiah forty verse thirty one" names the chapter by number alone.
+            "verse" | "verses" if number(i + 1) => {
+                let mut chapter = i;
+                while chapter > 0 && number(chapter - 1) && !words[chapter - 1].2 {
+                    chapter -= 1;
+                }
+                if chapter < i { book(chapter) } else { i }
+            }
+            _ if word.contains(':') && number(i) => book(i),
+            _ => {
+                i += 1;
+                continue;
+            }
+        };
+        let mut last = i;
+        while !words[last].2 {
+            let next = last + 1;
+            let joins = words.get(next).is_some_and(|(_, w, stop)| {
+                !stop && ["verse", "verses", "and", "to", "through"].contains(&w.as_str())
+            });
+            if number(next) {
+                last = next;
+            } else if joins && number(next + 1) {
+                last = next + 1;
+            } else {
+                break;
+            }
+        }
+        out.push(words[start].0.start..words[last].0.end);
+        i = last + 1;
+    }
+    out
+}
 
 /// The transcript keeps its last 50 segments.
 pub const MAX_SEGMENTS: usize = 50;
@@ -74,6 +193,9 @@ pub fn build_runs(text: &str, highlights: &[Highlight]) -> Vec<TextRun> {
             }
             pos = at + needle.len();
         }
+    }
+    for range in spoken_references(&lower) {
+        styles[range].fill(Some(Style::Trigger));
     }
     for highlight in highlights {
         let needle: Vec<char> = highlight.trigger_text.to_lowercase().chars().collect();
@@ -505,6 +627,33 @@ mod tests {
         );
         assert_eq!(runs[3], TextRun::Plain(" the world".into()));
         assert!(build_runs("", &[]).is_empty());
+    }
+
+    #[test]
+    fn a_spoken_reference_is_marked_whole() {
+        let marked = |text: &str| -> Vec<String> {
+            build_runs(text, &[])
+                .into_iter()
+                .filter_map(|run| match run {
+                    TextRun::Trigger(t) => Some(t),
+                    _ => None,
+                })
+                .collect()
+        };
+        assert_eq!(
+            marked("This morning it is John chapter three verse sixteen."),
+            ["John chapter three verse sixteen"]
+        );
+        assert_eq!(
+            marked("In First John chapter 4, verses eight and nine. And two more"),
+            ["First John chapter 4", "verses eight and nine"]
+        );
+        assert_eq!(marked("See Romans 5:8 for that"), ["Romans 5:8"]);
+        assert_eq!(
+            marked("And Isaiah forty verse thirty one says"),
+            ["Isaiah forty verse thirty one"]
+        );
+        assert_eq!(marked("The next chapter of our lives, a verse"), [""; 0]);
     }
 
     #[test]

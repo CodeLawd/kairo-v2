@@ -502,7 +502,7 @@ impl TransferHost {
             .when(some, |footer| {
                 let chooser = chooser.clone();
                 footer.child(
-                    primary_button(ids::PROPRESENTER, label, cx)
+                    primary_button(ids::PROPRESENTER, label)
                         .loading(busy)
                         .disabled(busy || nothing)
                         .on_click(move |_, _, cx| chooser.update(cx, |c, cx| c.run(cx))),
@@ -543,8 +543,14 @@ impl TransferHost {
             .flex_shrink_0()
             .items_center()
             .justify_center()
-            .rounded_md()
-            .cursor_pointer()
+            .rounded(radius::base())
+            .tab_index(0)
+            .border_1()
+            .border_color(gpui_kit::transparent_black())
+            .focus_visible(move |s| s.border_color(k.focus_ring()))
+            .tooltip(|window, cx| {
+                gpui_kit::component::tooltip::Tooltip::new("Close").build(window, cx)
+            })
             .text_color(k.text(TextStep::T400))
             .hover(move |s| s.bg(k.surface_tertiary).text_color(k.text_primary))
             .on_click(cx.listener(move |this, _, _, cx| on(this, cx)))
@@ -668,12 +674,8 @@ impl TransferHost {
             if state.all_already_here() {
                 body = body.child(
                     div()
-                        .rounded(radius::xl())
-                        .bg(k.tints.teal)
-                        .px_3p5()
-                        .py_2p5()
-                        .text_size(text::LABEL.size)
-                        .text_color(k.accent(Step::S200))
+                        .text_size(text::XS.size)
+                        .text_color(k.text_primary)
                         .child(state.already_here_text()),
                 );
             }
@@ -795,7 +797,6 @@ impl TransferHost {
                         ))
                         .checked(choice == SongImportChoice::Add)
                         .disabled(busy)
-                        .cursor_pointer()
                         .on_click({
                             let id = id.clone();
                             let entity = entity.clone();
@@ -858,12 +859,7 @@ impl TransferHost {
                     } else {
                         div()
                             .flex_shrink_0()
-                            .rounded_full()
-                            .bg(k.tints.teal)
-                            .px_1p5()
-                            .py_0p5()
-                            .text_size(px(10.))
-                            .font_weight(FontWeight::MEDIUM)
+                            .text_size(text::LABEL.size)
                             .text_color(k.accent(Step::S300))
                             .child("New")
                             .into_any_element()
@@ -882,13 +878,18 @@ impl TransferHost {
             body = body.child(
                 v_flex()
                     .text_size(text::XS.size)
-                    .text_color(k.warning_text)
+                    .text_color(k.warning)
                     .child(
                         div()
                             .id("transfer-skipped")
                             .test_support()
                             .role(Role::Button)
-                            .cursor_pointer()
+                            .aria_expanded(open)
+                            .tab_index(0)
+                            .rounded(radius::sm())
+                            .border_1()
+                            .border_color(gpui_kit::transparent_black())
+                            .focus_visible(move |s| s.border_color(k.focus_ring()))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 if let Some(r) = &mut this.review {
                                     r.skipped_open = !r.skipped_open;
@@ -941,7 +942,7 @@ impl TransferHost {
                     .on_click(cx.listener(|this, _, _, cx| this.close_review(cx))),
             )
             .child(
-                primary_button(ids::IMPORT, state.import_label(), cx)
+                primary_button(ids::IMPORT, state.import_label())
                     .loading(busy)
                     .disabled(busy || state.nothing_to_do())
                     .on_click(cx.listener(|this, _, _, cx| this.run_import(cx))),
@@ -987,7 +988,7 @@ impl TransferHost {
                 div()
                     .text_size(text::LABEL.size)
                     .text_color(k.text(TextStep::T500))
-                    .child("Saves a .kairo file any Kairo can import, lyrics included."),
+                    .child("Saves a .kairo file that any Kairo can import."),
             )
             .child(
                 Input::new(&picker.query).kairo_size().small().prefix(
@@ -1005,9 +1006,15 @@ impl TransferHost {
                             .id(ids::EXPORT_SELECT)
                             .test_support()
                             .role(Role::Button)
-                            .cursor_pointer()
-                            .text_color(k.accent(Step::S400))
-                            .hover(move |s| s.text_color(k.accent(Step::S300)))
+                            .tab_index(0)
+                            .px_1()
+                            .rounded(radius::sm())
+                            .border_1()
+                            .border_color(gpui_kit::transparent_black())
+                            .focus_visible(move |s| s.border_color(k.focus_ring()))
+                            .text_color(k.accent(Step::S300))
+                            .hover(move |s| s.bg(k.ink(0.05)))
+                            .active(move |s| s.bg(k.ink(0.1)))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 if let Some(p) = &mut this.picker {
                                     p.state.toggle_all_visible();
@@ -1043,11 +1050,11 @@ impl TransferHost {
                             index as u64,
                         ))
                         .gap_2p5()
-                        .rounded_md()
+                        .rounded(radius::sm())
                         .px_3()
                         .py_1p5()
-                        .cursor_pointer()
-                        .hover(move |s| s.bg(k.surface_tertiary))
+                        .hover(move |s| s.bg(k.ink(0.05)))
+                        .active(move |s| s.bg(k.ink(0.1)))
                         .on_click({
                             let id = id.clone();
                             let entity = entity.clone();
@@ -1120,7 +1127,7 @@ impl TransferHost {
                             .on_click(cx.listener(|this, _, _, cx| this.close_picker(cx))),
                     )
                     .child(
-                        primary_button(ids::EXPORT, state.export_label(), cx)
+                        primary_button(ids::EXPORT, state.export_label())
                             .icon(Icon::new(KairoIcon::Upload).size_3p5())
                             .loading(busy)
                             .disabled(busy || state.count() == 0)
@@ -1169,18 +1176,16 @@ impl TransferHost {
                         .px_3p5()
                         .py_2p5()
                         .text_size(text::SM.size)
-                        .text_color(if notice.ok {
-                            k.text_primary
-                        } else {
-                            k.danger_text_soft
-                        })
+                        .text_color(k.text_primary)
                         .occlude()
                         .child(if notice.ok {
                             Icon::new(KairoIcon::CheckCircle)
                                 .size_3p5()
-                                .text_color(k.accent(Step::S400))
+                                .text_color(k.success_text)
                         } else {
-                            Icon::new(KairoIcon::AlertTriangle).size_3p5()
+                            Icon::new(KairoIcon::AlertTriangle)
+                                .size_3p5()
+                                .text_color(k.warning)
                         })
                         .child(div().min_w_0().flex_1().child(notice.text.clone()))
                         .child(
@@ -1189,7 +1194,20 @@ impl TransferHost {
                                 .test_support()
                                 .role(Role::Button)
                                 .aria_label("Dismiss")
-                                .cursor_pointer()
+                                .size_6()
+                                .flex()
+                                .flex_none()
+                                .items_center()
+                                .justify_center()
+                                .rounded(radius::base())
+                                .tab_index(0)
+                                .border_1()
+                                .border_color(gpui_kit::transparent_black())
+                                .focus_visible(move |s| s.border_color(k.focus_ring()))
+                                .tooltip(|window, cx| {
+                                    gpui_kit::component::tooltip::Tooltip::new("Dismiss")
+                                        .build(window, cx)
+                                })
                                 .text_color(k.text(TextStep::T500))
                                 .hover(move |s| s.text_color(k.text_primary))
                                 .on_click(cx.listener(|this, _, _, cx| this.notify(None, cx)))
@@ -1201,29 +1219,14 @@ impl TransferHost {
     }
 }
 
-/// The teal primary button (`btn-primary`).
-fn primary_button(id: &'static str, label: impl Into<SharedString>, cx: &App) -> Button {
-    let k = cx.kairo();
-    Button::new(id)
-        .cursor_pointer()
-        .custom(
-            ButtonCustomVariant::new(cx)
-                .color(k.accent(Step::S500))
-                .foreground(k.on_accent)
-                .hover(k.accent(Step::S600))
-                .active(k.accent(Step::S600)),
-        )
-        // Solid fill: the custom variant paints its colour at 20%.
-        .bg(k.accent(Step::S500))
-        .small()
-        .label(label.into())
+fn primary_button(id: &'static str, label: impl Into<SharedString>) -> Button {
+    Button::new(id).primary().small().label(label.into())
 }
 
 /// The neutral secondary button (`btn-secondary`).
 fn secondary_button(id: &'static str, label: impl Into<SharedString>, cx: &App) -> Button {
     let k = cx.kairo();
     Button::new(id)
-        .cursor_pointer()
         .custom(
             ButtonCustomVariant::new(cx)
                 .color(k.surface_tertiary)

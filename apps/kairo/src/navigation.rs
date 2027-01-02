@@ -102,9 +102,11 @@ impl Targets {
                 let Some(lyrics) = self.lyrics.upgrade() else {
                     return closed();
                 };
-                // `arrow` also says no while a push is in flight.
+                // While a slide is being sent, `arrow` keeps the step for later.
+                let waiting = lyrics.read(cx).pushing().is_some();
                 match lyrics.update(cx, |m, cx| m.arrow(forward, cx)) {
                     Some(_) => Outcome::applied(),
+                    None if waiting => Outcome::applied(),
                     None => Outcome::at_end(),
                 }
             }

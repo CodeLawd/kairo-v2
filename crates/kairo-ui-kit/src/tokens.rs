@@ -1,9 +1,9 @@
 //! Kairo's design tokens.
 //!
-//! Every value comes from `../kairo-presenter/src/renderer/src/index.css`
-//! (`:root` for dark, `[data-theme='light']` for light) and the scales in
-//! `tailwind.config.js`. This is the only module in the workspace that holds
-//! raw colour values; everything else reads them through [`KairoColors`].
+//! The "Clear signal" palette (`DESIGN.md`): neutral surfaces, one blue for
+//! what is picked, and red only for what is live. This is the only module in
+//! the workspace that holds raw colour values; everything else reads them
+//! through [`KairoColors`].
 
 use gpui_kit::{Hsla, Rgba, px, rems};
 use gpui_kit::{Pixels, Rems};
@@ -173,20 +173,10 @@ pub struct KairoColors {
     pub surface_display: Hsla,
     /// `--surface-canvas`: the editor's pasteboard.
     pub surface_canvas: Hsla,
-    /// `--sidebar-sources`.
-    pub sidebar_sources: Hsla,
     /// `--sidebar-list`.
     pub sidebar_list: Hsla,
-    /// `--sidebar-band`.
-    pub sidebar_band: Hsla,
-    /// `--sidebar-pick-sources`.
-    pub sidebar_pick_sources: Hsla,
-    /// `--sidebar-pick-sources-line`.
-    pub sidebar_pick_sources_line: Hsla,
     /// `--sidebar-pick-list`.
     pub sidebar_pick_list: Hsla,
-    /// `--sidebar-pick-list-line`.
-    pub sidebar_pick_list_line: Hsla,
     /// `--sidebar-field`.
     pub sidebar_field: Hsla,
     /// `--control-accent`: what is picked and the primary action.
@@ -195,8 +185,14 @@ pub struct KairoColors {
     pub accent: [Hsla; 11],
     /// `--on-accent`: text on a solid accent fill.
     pub on_accent: Hsla,
-    /// `--live`: only what is live on screen.
+    /// Only what is live on screen: the fill of a Live badge, under white text.
     pub live: Hsla,
+    /// The frame around what is live, and live dots and bars.
+    pub live_edge: Hsla,
+    /// Live words on an ordinary surface.
+    pub live_text: Hsla,
+    /// A fault the operator can act on: not sent, no display, weak signal.
+    pub warning: Hsla,
     /// `--hue-*`, in [`Hue::ALL`] order.
     pub hues: [Hsla; 10],
     /// `--tint-*`.
@@ -316,49 +312,47 @@ impl KairoColors {
 
     /// `:root`.
     pub fn dark() -> Self {
-        let surface_border = rgb(62, 67, 77);
+        let surface_border = rgb(61, 66, 76);
         Self {
             appearance: Appearance::Dark,
             solid_chrome: false,
             surface: rgb(24, 27, 32),
             surface_secondary: rgb(35, 38, 45),
-            surface_tertiary: rgb(49, 53, 62),
-            surface_elevated: rgb(64, 69, 80),
-            surface_rail: rgb(15, 17, 21),
-            surface_header: rgb(15, 17, 21),
+            surface_tertiary: rgb(44, 48, 56),
+            surface_elevated: rgb(58, 63, 73),
+            surface_rail: rgb(15, 17, 20),
+            surface_header: rgb(15, 17, 20),
             surface_border,
-            surface_menu: rgb(41, 45, 53),
-            surface_menu_hover: rgb(64, 69, 80),
-            surface_menu_line: rgb(70, 75, 86),
-            surface_line: rgb(62, 67, 77),
+            surface_menu: rgb(38, 42, 49),
+            surface_menu_hover: rgb(58, 63, 73),
+            surface_menu_line: rgb(58, 62, 71),
+            surface_line: rgb(51, 55, 63),
             panel_border: surface_border.opacity(0.85),
             surface_stage: rgb(10, 11, 14),
             surface_display: rgb(82, 82, 91),
             surface_canvas: rgb(82, 82, 91),
-            sidebar_sources: rgb(35, 38, 45),
             sidebar_list: rgb(24, 27, 32),
-            sidebar_band: rgb(35, 38, 45),
-            sidebar_pick_sources: rgb(64, 69, 80),
-            sidebar_pick_sources_line: rgb(64, 69, 80),
-            sidebar_pick_list: rgb(64, 69, 80),
-            sidebar_pick_list_line: rgb(64, 69, 80),
-            sidebar_field: rgb(49, 53, 62),
+            sidebar_pick_list: rgb(58, 63, 73),
+            sidebar_field: rgb(44, 48, 56),
             control_accent: rgb(61, 111, 196),
             accent: [
-                rgb(235, 244, 255),
-                rgb(214, 234, 255),
-                rgb(173, 214, 255),
-                rgb(120, 174, 242),
-                rgb(64, 156, 255),
-                rgb(10, 132, 255),
+                rgb(235, 243, 255),
+                rgb(214, 230, 255),
+                rgb(179, 208, 255),
+                rgb(138, 180, 255),
+                rgb(108, 157, 240),
+                rgb(77, 131, 219),
                 rgb(52, 96, 172),
                 rgb(43, 80, 146),
-                rgb(0, 66, 140),
-                rgb(0, 44, 92),
-                rgb(0, 28, 58),
+                rgb(32, 62, 116),
+                rgb(22, 42, 80),
+                rgb(15, 28, 54),
             ],
             on_accent: rgb(255, 255, 255),
-            live: rgb(240, 68, 56),
+            live: rgb(214, 48, 31),
+            live_edge: rgb(240, 68, 56),
+            live_text: rgb(255, 154, 143),
+            warning: rgb(240, 184, 73),
             hues: [
                 rgb(94, 204, 140),
                 rgb(240, 152, 84),
@@ -372,21 +366,21 @@ impl KairoColors {
                 rgb(138, 146, 245),
             ],
             tints: Tints {
-                live: rgb(74, 38, 38),
+                live: rgb(52, 32, 35),
                 teal: rgb(39, 39, 42),
                 red: rgb(52, 26, 26),
                 amber: rgb(39, 39, 42),
                 yellow: rgb(39, 39, 42),
                 rose: rgb(54, 26, 28),
             },
-            range_track: rgb(51, 51, 56),
-            text_primary: rgb(212, 216, 223),
+            range_track: rgb(58, 63, 73),
+            text_primary: rgb(236, 238, 242),
             fg: [
-                rgb(250, 250, 250),
-                rgb(228, 228, 231),
-                rgb(191, 197, 207),
-                rgb(149, 156, 168),
-                rgb(137, 137, 146),
+                rgb(236, 238, 242),
+                rgb(212, 216, 223),
+                rgb(185, 191, 202),
+                rgb(154, 161, 174),
+                rgb(141, 148, 161),
             ],
             neutral: [
                 rgb(250, 250, 250),
@@ -405,8 +399,8 @@ impl KairoColors {
             stone: rgb(0x37, 0x41, 0x51),
             destructive: rgb(0xef, 0x44, 0x44),
             // Tailwind red-400 and rose-300; dark mode keeps the stock steps.
-            danger_text: rgb(0xf8, 0x71, 0x71),
-            danger_text_soft: rgb(0xfd, 0xa4, 0xaf),
+            danger_text: rgb(255, 138, 128),
+            danger_text_soft: rgb(255, 169, 161),
             success_text: rgb(0x34, 0xd3, 0x99),
             warning_text: rgb(0xfd, 0xe0, 0x47),
             checker_light: rgb(0x30, 0x30, 0x30),
@@ -429,49 +423,47 @@ impl KairoColors {
 
     /// `[data-theme='light']`.
     pub fn light() -> Self {
-        let surface_border = rgb(212, 212, 216);
+        let surface_border = rgb(204, 208, 215);
         Self {
             appearance: Appearance::Light,
             solid_chrome: false,
-            surface: rgb(250, 250, 250),
-            surface_secondary: rgb(244, 244, 245),
-            surface_tertiary: rgb(228, 228, 231),
+            surface: rgb(247, 248, 250),
+            surface_secondary: rgb(238, 240, 243),
+            surface_tertiary: rgb(225, 228, 233),
             surface_elevated: rgb(255, 255, 255),
-            surface_rail: rgb(228, 228, 231),
-            surface_header: rgb(228, 228, 231),
+            surface_rail: rgb(230, 232, 236),
+            surface_header: rgb(230, 232, 236),
             surface_border,
             surface_menu: rgb(255, 255, 255),
-            surface_menu_hover: rgb(244, 244, 245),
-            surface_menu_line: rgb(228, 228, 231),
-            surface_line: rgb(228, 228, 231),
+            surface_menu_hover: rgb(233, 235, 239),
+            surface_menu_line: rgb(223, 226, 231),
+            surface_line: rgb(217, 220, 226),
             panel_border: surface_border.opacity(0.75),
             surface_stage: rgb(212, 212, 216),
             surface_display: rgb(250, 250, 250),
             surface_canvas: rgb(161, 161, 170),
-            sidebar_sources: rgb(244, 244, 245),
-            sidebar_list: rgb(244, 244, 245),
-            sidebar_band: rgb(228, 228, 231),
-            sidebar_pick_sources: rgb(228, 228, 231),
-            sidebar_pick_sources_line: rgb(212, 212, 216),
-            sidebar_pick_list: rgb(228, 228, 231),
-            sidebar_pick_list_line: rgb(212, 212, 216),
+            sidebar_list: rgb(247, 248, 250),
+            sidebar_pick_list: rgb(217, 220, 226),
             sidebar_field: rgb(255, 255, 255),
-            control_accent: rgb(0, 122, 255),
+            control_accent: rgb(47, 98, 184),
             accent: [
-                rgb(0, 96, 206),
-                rgb(0, 96, 206),
-                rgb(0, 96, 206),
-                rgb(0, 96, 206),
-                rgb(26, 136, 255),
-                rgb(0, 122, 255),
-                rgb(0, 104, 222),
-                rgb(0, 86, 186),
-                rgb(48, 98, 158),
-                rgb(188, 216, 250),
-                rgb(224, 238, 255),
+                rgb(31, 87, 184),
+                rgb(31, 87, 184),
+                rgb(31, 87, 184),
+                rgb(31, 87, 184),
+                rgb(47, 98, 184),
+                rgb(47, 98, 184),
+                rgb(40, 84, 158),
+                rgb(33, 71, 133),
+                rgb(47, 79, 128),
+                rgb(188, 210, 242),
+                rgb(224, 234, 250),
             ],
             on_accent: rgb(255, 255, 255),
-            live: rgb(220, 48, 38),
+            live: rgb(207, 42, 26),
+            live_edge: rgb(207, 42, 26),
+            live_text: rgb(179, 32, 15),
+            warning: rgb(138, 90, 0),
             hues: [
                 rgb(22, 128, 70),
                 rgb(190, 82, 18),
@@ -485,7 +477,7 @@ impl KairoColors {
                 rgb(72, 64, 196),
             ],
             tints: Tints {
-                live: rgb(253, 224, 221),
+                live: rgb(243, 229, 229),
                 teal: rgb(228, 228, 231),
                 red: rgb(253, 227, 221),
                 amber: rgb(228, 228, 231),
@@ -493,14 +485,13 @@ impl KairoColors {
                 rose: rgb(254, 227, 225),
             },
             range_track: rgb(212, 212, 216),
-            text_primary: rgb(9, 9, 11),
+            text_primary: rgb(21, 23, 27),
             fg: [
-                rgb(24, 24, 27),
-                rgb(39, 39, 42),
-                rgb(63, 63, 70),
-                rgb(82, 82, 91),
-                // The faintest step, as in dark: lighter than T500.
-                rgb(113, 113, 122),
+                rgb(21, 23, 27),
+                rgb(43, 47, 54),
+                rgb(69, 75, 87),
+                rgb(91, 98, 112),
+                rgb(106, 113, 128),
             ],
             neutral: [
                 rgb(9, 9, 11),
@@ -542,33 +533,6 @@ impl KairoColors {
         }
     }
 
-    /// The live rail's override (`.booth-toolbox`): whole zinc steps only.
-    /// Light theme is already zinc and keeps its tokens.
-    pub fn booth_toolbox(self) -> Self {
-        if self.appearance == Appearance::Light {
-            return self;
-        }
-        Self {
-            surface_rail: rgb(39, 39, 42),
-            surface: rgb(24, 24, 27),
-            surface_secondary: rgb(24, 24, 27),
-            surface_tertiary: rgb(63, 63, 70),
-            surface_elevated: rgb(82, 82, 91),
-            surface_border: rgb(39, 39, 42),
-            panel_border: rgb(24, 24, 27),
-            range_track: rgb(63, 63, 70),
-            text_primary: rgb(244, 244, 245),
-            fg: [
-                rgb(228, 228, 231),
-                rgb(212, 212, 216),
-                rgb(161, 161, 170),
-                rgb(161, 161, 170),
-                rgb(113, 113, 122),
-            ],
-            ..self
-        }
-    }
-
     /// One accent step (`teal-<step>`).
     pub fn accent(&self, step: Step) -> Hsla {
         self.accent[step.index()]
@@ -599,9 +563,23 @@ impl KairoColors {
         self.hues[hue as usize]
     }
 
-    /// `.row-selected`: an 18% accent wash.
+    /// What is picked.
     pub fn row_selected(&self) -> Hsla {
-        self.accent(Step::S500).opacity(0.18)
+        self.accent(Step::S500)
+            .opacity(if self.appearance.is_dark() {
+                0.24
+            } else {
+                0.15
+            })
+    }
+
+    /// The wash under a live row or card.
+    pub fn live_tint(&self) -> Hsla {
+        self.live_edge.opacity(if self.appearance.is_dark() {
+            0.13
+        } else {
+            0.09
+        })
     }
 
     /// The open row of a list. `surface_elevated` is white in the light theme,
@@ -683,9 +661,9 @@ impl KairoColors {
         self.white.opacity(0.08)
     }
 
-    /// The focus ring (`ring-teal-500/80`).
+    /// The focus ring.
     pub fn focus_ring(&self) -> Hsla {
-        self.accent(Step::S500).opacity(0.8)
+        self.accent(Step::S300)
     }
 
     /// The scrim behind a modal.
@@ -723,17 +701,17 @@ pub mod radius {
     pub fn md() -> Pixels {
         px(8.)
     }
-    /// `rounded-lg`.
+    /// `rounded-lg`, the same step as `md`.
     pub fn lg() -> Pixels {
-        px(10.)
+        px(8.)
     }
     /// `rounded-xl`.
     pub fn xl() -> Pixels {
         px(12.)
     }
-    /// `rounded-2xl`: the workspace's top-left corner.
+    /// `rounded-2xl`, the same step as `xl`.
     pub fn xl2() -> Pixels {
-        px(16.)
+        px(12.)
     }
 }
 
@@ -757,22 +735,22 @@ pub mod text {
         }
     }
 
-    /// 11px: rail labels, counts.
-    pub const MICRO: TextSize = ts(0.6875, 0.8125);
-    /// 12px: field labels and sidebar headings.
+    /// 12px on a tight line: badges, key caps, counts. Nothing is smaller.
+    pub const MICRO: TextSize = ts(0.75, 0.875);
+    /// 12px: captions and field labels.
     pub const LABEL: TextSize = ts(0.75, 1.0625);
-    /// 13px (`text-xs`).
+    /// 13px: body. Controls, rows and lists.
     pub const XS: TextSize = ts(0.8125, 1.125);
-    /// 14px (`text-sm`).
-    pub const SM: TextSize = ts(0.875, 1.25);
-    /// 16px (`text-base`): body copy.
+    /// 14px: emphasis. Verse text, panel titles, settings copy.
+    pub const SM: TextSize = ts(0.875, 1.3125);
+    /// 16px: titles. The page, the song, the reference.
     pub const BASE: TextSize = ts(1.0, 1.5);
-    /// 18px (`text-lg`).
-    pub const LG: TextSize = ts(1.125, 1.625);
-    /// 21px (`text-xl`): page headers.
-    pub const XL: TextSize = ts(1.3125, 1.75);
-    /// 25px (`text-2xl`).
-    pub const XL2: TextSize = ts(1.5625, 2.0);
+    /// 16px: titles, in the older name.
+    pub const LG: TextSize = BASE;
+    /// 20px: display. One per window.
+    pub const XL: TextSize = ts(1.25, 1.625);
+    /// 20px: display, in the older name.
+    pub const XL2: TextSize = XL;
     /// 31px (`text-3xl`).
     pub const XL3: TextSize = ts(1.9375, 2.25);
 
@@ -800,17 +778,25 @@ pub mod metrics {
     pub fn panel_border_width() -> Pixels {
         px(0.5)
     }
-    /// `.app-header` height.
+    /// The window header.
     pub fn header_height() -> Pixels {
-        px(68.)
+        px(52.)
     }
-    /// `.workspace-rail` width (wide enough to clear macOS traffic lights cleanly).
+    /// The workspace rail.
     pub fn rail_width() -> Pixels {
-        px(86.)
+        px(72.)
     }
     /// The macOS window-button corner the header reserves.
     pub fn traffic_light_corner() -> Pixels {
         px(68.)
+    }
+    /// A panel's title line: every panel in a row of panels lines up.
+    pub fn panel_header_height() -> Pixels {
+        px(40.)
+    }
+    /// A section's title line inside a panel.
+    pub fn section_header_height() -> Pixels {
+        px(30.)
     }
     /// The title line of a modal: breadcrumb or title, then its actions.
     pub fn modal_header_height() -> Pixels {
@@ -960,6 +946,38 @@ mod tests {
             contrast(k.text(TextStep::T600), k.surface)
                 < contrast(k.text(TextStep::T500), k.surface)
         );
+    }
+
+    /// Every state the operator reads during a service, on every surface it
+    /// is drawn on, in both appearances.
+    #[test]
+    fn live_and_status_text_reads_everywhere() {
+        for k in [KairoColors::dark(), KairoColors::light()] {
+            assert!(contrast(k.white, k.live) >= 4.5, "the Live badge");
+            assert!(contrast(k.on_accent, k.control_accent) >= 4.5);
+            for (name, surface) in [
+                ("chrome", k.surface_rail),
+                ("page", k.surface),
+                ("raised", k.surface_secondary),
+                ("live", k.tints.live),
+            ] {
+                for (what, c) in [
+                    ("primary", k.text_primary),
+                    ("secondary", k.text(TextStep::T400)),
+                    ("quiet", k.text(TextStep::T500)),
+                    ("accent", k.accent(Step::S300)),
+                    ("live", k.live_text),
+                    ("warning", k.warning),
+                ] {
+                    let ratio = contrast(c, surface);
+                    assert!(ratio >= 4.5, "{:?} {what} on {name}: {ratio}", k.appearance);
+                }
+                assert!(
+                    contrast(k.live_edge, surface) >= 3.0,
+                    "live frame on {name}"
+                );
+            }
+        }
     }
 
     #[test]

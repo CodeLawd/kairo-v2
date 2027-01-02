@@ -1,5 +1,5 @@
 //! Activation for this computer (`LicensePanel.tsx`): paste a key, press
-//! Activate. Keys come from the church's Licence & Devices page.
+//! Activate. Keys come from the church's Licence and devices page.
 
 use crate::model::Account;
 use gpui_kit::base::TestSupportExt;
@@ -167,7 +167,6 @@ impl Render for LicensePanel {
                         )
                         .child(
                             Button::new(ids::ACTIVATE)
-                                .cursor_pointer()
                                 .map(|b| if empty { b.secondary() } else { b.primary() })
                                 .disabled(self.busy || empty)
                                 .label(if self.busy {
@@ -186,8 +185,8 @@ impl Render for LicensePanel {
                         .child(crate::style::text_button(
                             ids::GET_KEY,
                             "Get a key ↗",
-                            k.notice_text,
-                            k.notice_text,
+                            k.accent(kairo_ui_kit::tokens::Step::S300),
+                            k.accent(kairo_ui_kit::tokens::Step::S300),
                             false,
                             cx.listener(|this, _, _, cx| {
                                 let request = this

@@ -30,7 +30,7 @@ use kairo_ui_kit::components::PopoverTriggerExt;
 use kairo_ui_kit::components::RailItem;
 use kairo_ui_kit::components::modal::OverlaySurface;
 use kairo_ui_kit::tokens::{Hue, Step, TextStep, metrics, radius, text};
-use kairo_ui_kit::{KairoIcon, KairoThemeExt};
+use kairo_ui_kit::{KairoIcon, KairoThemeExt, KeyHeld};
 use std::time::Instant;
 
 /// Whether a scrolled list has more above and more below. `offset` runs from
@@ -83,6 +83,20 @@ impl Render for Shell {
             self.focus.focus(window, cx);
         }
         let k = *cx.kairo();
+        // What a page has beside the navigation: pages without the live panel
+        // keep a panel of their own, as wide as the Theme editor's.
+        let panel = if self.route.hides_live_rail()
+            || cx
+                .try_global::<kairo_ui_kit::LiveRailCollapsed>()
+                .is_some_and(|c| c.0)
+        {
+            300.
+        } else {
+            cx.try_global::<kairo_ui_kit::LiveRailWidth>()
+                .map_or(300., |w| w.0)
+        };
+        let room = window.viewport_size().width - metrics::rail_width() - px(panel);
+        kairo_ui_kit::components::page_sidebar::PageWidth::note(f32::from(room), cx);
         let launching = !self.launch.ready();
         let (opacity, fading) = if launching {
             (1.0, false)
@@ -138,6 +152,7 @@ impl Render for Shell {
             .text_color(k.text_primary)
             .font_family(text::FAMILY)
             .text_size(text::BASE.size)
+            .capture_key_down(|event, _, cx| cx.set_global(KeyHeld(event.is_held)))
             .on_key_down(cx.listener(Self::on_key))
             .on_action(cx.listener(|this, _: &Quit, window, cx| {
                 if this.request_quit(window, cx) {
@@ -256,7 +271,6 @@ impl Shell {
         };
         let (_, live_detail) = self.state.live_text();
         let live = self.state.is_live() || self.state.recording;
-        let clearing = false;
         let folded = cx
             .try_global::<kairo_ui_kit::LiveRailCollapsed>()
             .is_some_and(|c| c.0);
@@ -293,16 +307,14 @@ impl Shell {
                     },
                 ))
             })
-            // Aligned with the left workspace rail's right border.
             .child(
                 h_flex()
-                    .w(metrics::rail_width())
+                    // The Mac window buttons are a little wider than the rail.
+                    .w(metrics::rail_width() + px(if show_logo { 0. } else { 8. }))
                     .h_full()
                     .flex_shrink_0()
                     .items_center()
                     .justify_center()
-                    .border_r(metrics::panel_border_width())
-                    .border_color(k.panel_border)
                     .when(show_logo, |this| {
                         this.child(KairoMark::new(MarkSize::Small))
                     }),
@@ -313,16 +325,20 @@ impl Shell {
                     .min_w_0()
                     .h_full()
                     .items_center()
-                    .pl_3()
-                    .pr_2p5()
-                    .gap_3()
+                    .px_2()
+                    .gap_1()
                     .child(
                         ToolbarButton::new(
                             "search-lyrics",
                             "Search",
                             "Search lyrics, slides, libraries and playlists",
-                            Icon::new(KairoIcon::Search).size(px(18.)),
+                            Icon::new(KairoIcon::Search).size_4(),
                         )
+                        .key_hint(if cfg!(target_os = "macos") {
+                            "⌘F"
+                        } else {
+                            "Ctrl F"
+                        })
                         .on_click(
                             cx.listener(|this, _, _, cx| {
                                 this.open_overlay(Overlay::SongSearch, cx)
@@ -370,9 +386,10 @@ impl Shell {
                                             .unwrap_or_default()
                                     ),
                                     Icon::new(KairoIcon::MediaLibrary.weight(self.media_open))
-                                        .size(px(18.)),
+                                        .size_4(),
                                 )
-                                .when(self.media_live.is_some(), |b| b.badge(k.live))
+                                .when(self.media_open, |b| b.tone(Tone::On))
+                                .when(self.media_live.is_some(), |b| b.badge(k.live_edge))
                                 .on_click(
                                     cx.listener(|_, _, _, cx| cx.emit(ShellRequest::ToggleMedia)),
                                 ),
@@ -406,7 +423,14 @@ impl Shell {
                                     )),
                                 )
                             })
-                            .child(self.render_live(live_detail, live, cx)),
+                            .child(self.render_live(live_detail, live, cx))
+                            // Beside the tools: the block on the right is only
+                            // as wide as the live panel.
+                            .children(self.render_activation(cx))
+                            .children(
+                                self.render_update_pill(cx)
+                                    .map(|pill| div().occlude().child(pill)),
+                            ),
                     ),
             )
             // Aligned with the right-hand Live Rail's left border.
@@ -417,9 +441,12 @@ impl Shell {
                     .items_center()
                     .px_3()
                     .gap_1p5()
-                    .border_l(metrics::panel_border_width())
-                    .border_color(k.panel_border)
-                    .when_some(live_rail_width, |d, w| d.w(px(w)))
+                    // The live panel's own edge, carried up. None without one.
+                    .when_some(live_rail_width, |d, w| {
+                        d.w(px(w))
+                            .border_l(metrics::panel_border_width())
+                            .border_color(k.panel_border)
+                    })
                     .child(
                         self.render_screen_toggle(
                             "audience-screen",
@@ -445,16 +472,12 @@ impl Shell {
                     .child(
                         ToolbarButton::new(
                             "clear",
-                            if clearing { "Clearing" } else { "Clear" },
+                            "Clear",
                             "Clear text and the dock background",
-                            Icon::new(KairoIcon::Eraser.fill()).size(px(18.)),
+                            Icon::new(KairoIcon::Eraser.fill()).size_4(),
                         )
+                        .outlined()
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(ShellRequest::ClearLive))),
-                    )
-                    .children(self.render_activation(cx))
-                    .children(
-                        self.render_update_pill(cx)
-                            .map(|pill| div().occlude().child(pill)),
                     ),
             )
             .into_any_element()
@@ -489,16 +512,35 @@ impl Shell {
             Some(problem) => format!("{title}. {problem}"),
             None => title,
         };
-        let dot = div().size(px(14.)).rounded_full().map(|d| {
-            if state == Some(true) {
-                d.bg(k.live)
-            } else {
-                d.border_2().border_color(k.text(TextStep::T500))
-            }
-        });
-        ToolbarButton::new(id, name, title, dot)
-            .when(problem.is_some(), |b| b.badge(k.hue(Hue::Amber)))
-            .on_click(cx.listener(move |this, _, _, cx| this.toggle_screen_group(stage, cx)))
+        // A shape for each state: a sign, a dot, a ring.
+        let mark = if problem.is_some() && state == Some(true) {
+            Icon::new(KairoIcon::AlertTriangle)
+                .size_4()
+                .text_color(k.warning)
+                .into_any_element()
+        } else {
+            div()
+                .size_2()
+                .rounded_full()
+                .map(|d| {
+                    if state == Some(true) {
+                        d.bg(k.success_text)
+                    } else {
+                        d.border_1().border_color(k.text(TextStep::T500))
+                    }
+                })
+                .into_any_element()
+        };
+        ToolbarButton::new(id, name, title, mark)
+            .when(state == Some(true), |b| b.tone(Tone::On))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                // The same second press as ⌘1 before a live screen goes dark.
+                if stage {
+                    this.toggle_screen_group(true, cx)
+                } else {
+                    this.toggle_audience_from_key(cx)
+                }
+            }))
     }
 
     fn render_activation(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -550,7 +592,6 @@ impl Shell {
             ),
             UpdateState::Available { version } => Some(
                 Button::new("update-pill")
-                    .cursor_pointer()
                     .custom(solid)
                     // Solid fill: the custom variant paints its colour at 20%.
                     .bg(k.control_accent)
@@ -582,7 +623,6 @@ impl Shell {
                 };
                 Some(
                     Button::new("update-pill")
-                        .cursor_pointer()
                         .custom(solid)
                         // Solid fill: the custom variant paints its colour at 20%.
                         .bg(k.control_accent)
@@ -643,9 +683,9 @@ impl Shell {
                                     .relative()
                                     .w_full()
                                     .items_center()
-                                    .gap_2()
-                                    .px_1()
-                                    .py_2()
+                                    .gap_0p5()
+                                    .px_1p5()
+                                    .py_1p5()
                                     .children(WORKSPACES.iter().map(|w| {
                                         let target = w.route;
                                         let item = RailItem::new(
@@ -655,7 +695,6 @@ impl Shell {
                                             )),
                                             w.icon,
                                             w.rail_label(),
-                                            w.hue,
                                         )
                                         .active(route == w.route)
                                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -721,7 +760,6 @@ impl Shell {
             .hover(k.surface_tertiary)
             .active(k.surface_elevated);
         let trigger = Button::new("account")
-            .cursor_pointer()
             .custom(variant)
             // Solid fill: the custom variant paints its colour at 20%.
             .when(open, |b| b.bg(k.surface_elevated))
@@ -913,7 +951,6 @@ impl Shell {
                 .px_2p5()
                 .py_2()
                 .rounded(radius::md())
-                .cursor_pointer()
                 .when(more && sub == Some(showing), |r| r.bg(k.ink(0.06)))
                 .hover(|s| s.bg(k.ink(0.06)))
                 .on_hover(hover(sub))
@@ -966,7 +1003,6 @@ impl Shell {
                     .px_2p5()
                     .py_2()
                     .rounded(radius::md())
-                    .cursor_pointer()
                     .hover(|s| s.bg(k.ink(0.06)))
                     .on_hover(hover(None))
                     .on_click({
@@ -1093,7 +1129,7 @@ impl Shell {
                 gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
             })
             .child(
-                RailItem::new("rail-screens", KairoIcon::PhMonitor, "Screens", Hue::Indigo)
+                RailItem::new("rail-screens", KairoIcon::PhMonitor, "Screens")
                     .open(self.overlay == Some(Overlay::Screens))
                     .on_click(
                         cx.listener(|this, _, _, cx| this.open_overlay(Overlay::Screens, cx)),
@@ -1110,7 +1146,6 @@ impl Shell {
         live: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let k = *cx.kairo();
         let recording = self.state.recording;
         let elapsed = recording.then(|| {
             let now = std::time::SystemTime::now()
@@ -1125,14 +1160,9 @@ impl Shell {
         });
         // Keep the header button compact so long live titles never push adjacent icons;
         // the full live title is shown in the hover tooltip.
-        let base = if !live && self.state.transcribing {
-            "Listening"
-        } else {
-            "Live"
-        };
         let text: SharedString = match &elapsed {
-            Some(e) => format!("{base} · {e}").into(),
-            None => base.into(),
+            Some(e) => format!("Recording {e}").into(),
+            None => "Capture".into(),
         };
         let title = if live {
             format!(
@@ -1151,28 +1181,9 @@ impl Shell {
                     .unwrap_or_default()
             )
         };
-        // Recording shows as a red dot on the icon, as on a camera.
-        let icon = div()
-            .relative()
-            .child(Icon::new(KairoIcon::PhBroadcast.fill()).size(px(18.)))
-            .when(recording, |this| {
-                this.child(
-                    div()
-                        .absolute()
-                        .right(gpui_kit::px(-4.))
-                        .top(gpui_kit::px(-2.))
-                        .size_2()
-                        .rounded_full()
-                        .bg(k.live)
-                        .border_2()
-                        .border_color(k.surface_tertiary),
-                )
-            });
-        let button = ToolbarButton::new("live", text, title, icon).tone(if live || recording {
-            Tone::Live
-        } else {
-            Tone::Muted
-        });
+        let icon = Icon::new(KairoIcon::PhBroadcast.fill()).size_4();
+        let button =
+            ToolbarButton::new("live", text, title, icon).when(recording, |b| b.tone(Tone::On));
         let Some(view) = self.live_menu.clone() else {
             return button.into_any_element();
         };
@@ -1206,7 +1217,7 @@ impl Shell {
             "screen-themes",
             "Looks",
             "Choose which theme each screen shows",
-            Icon::new(KairoIcon::Looks.fill()).size(px(18.)),
+            Icon::new(KairoIcon::Looks.fill()).size_4(),
         );
         let Some((view, _)) = self.screen_themes.clone() else {
             return button.disabled(true).into_any_element();
@@ -1371,7 +1382,6 @@ impl Shell {
                                     .gap_1()
                                     .py_2p5()
                                     .rounded(radius::lg())
-                                    .cursor_pointer()
                                     .border_1()
                                     .text_size(text::LABEL.size)
                                     .font_weight(gpui_kit::FontWeight::MEDIUM)
@@ -1479,7 +1489,6 @@ impl Shell {
                             })
                             .child(
                                 Button::new("feedback-send")
-                                    .cursor_pointer()
                                     .primary()
                                     .icon(Icon::new(KairoIcon::Send))
                                     .label(if sending { "Sending…" } else { "Send" })
@@ -1632,7 +1641,7 @@ impl Shell {
                     )
                     .child(
                         h_flex().justify_end().child(
-                            Button::new("reload-page").cursor_pointer()
+                            Button::new("reload-page")
                                 .secondary()
                                 .label(if can_reload { "Reload page" } else { "Restart Kairo to recover" })
                                 .disabled(!can_reload)
@@ -1685,7 +1694,6 @@ impl Shell {
                 .justify_center()
                 .bg(k.scrim())
                 .occlude()
-                .cursor_pointer()
                 .on_click(cx.listener(|this, _, _, cx| this.close_overlay(cx)))
                 .child(
                     v_flex()
@@ -1696,7 +1704,6 @@ impl Shell {
                         .w(gpui_kit::rems(30.))
                         .dialog_surface(cx)
                         .overflow_hidden()
-                        .cursor_pointer()
                         .on_click(|_, _, cx| cx.stop_propagation())
                         .child(div().modal_header(overlay.title(), cx))
                         .child(
@@ -1715,7 +1722,6 @@ impl Shell {
                                 .child(
                                     h_flex().justify_end().child(
                                         Button::new("overlay-close")
-                                            .cursor_pointer()
                                             .secondary()
                                             .label("Close")
                                             .on_click(
@@ -1806,7 +1812,6 @@ impl Shell {
                             )
                             .child(
                                 Button::new("migration-notes-dismiss")
-                                    .cursor_pointer()
                                     .ghost()
                                     .xsmall()
                                     .label("Dismiss")
@@ -1869,7 +1874,6 @@ impl Shell {
                                     .gap_2()
                                     .child(
                                         Button::new("toast-restart")
-                                            .cursor_pointer()
                                             .outline()
                                             .xsmall()
                                             .label("Restart now")
@@ -1881,7 +1885,6 @@ impl Shell {
                                     )
                                     .child(
                                         Button::new("toast-later")
-                                            .cursor_pointer()
                                             .ghost()
                                             .xsmall()
                                             .label("Later")
@@ -1931,7 +1934,6 @@ impl Shell {
                     )
                     .child(
                         Button::new("dismiss-keychain")
-                            .cursor_pointer()
                             .ghost()
                             .xsmall()
                             .icon(Icon::new(KairoIcon::X).size_3())
@@ -2011,7 +2013,6 @@ impl Shell {
                 .p_6()
                 .bg(k.scrim())
                 .occlude()
-                .cursor_pointer()
                 .on_click(cx.listener(|this, _, _, cx| this.close_whats_new(cx)))
                 .child(
                     v_flex()
@@ -2024,7 +2025,6 @@ impl Shell {
                         .max_h(gpui_kit::relative(0.9))
                         .dialog_surface(cx)
                         .overflow_hidden()
-                        .cursor_pointer()
                         .on_click(|_, _, cx| cx.stop_propagation())
                         .child(
                             v_flex()
@@ -2073,7 +2073,6 @@ impl Shell {
                                 .child(
                                     h_flex().mt_8().justify_center().child(
                                         Button::new("release-notes")
-                                            .cursor_pointer()
                                             .link()
                                             .label("View full release notes")
                                             .on_click(cx.listener(|_, _, _, cx| {
@@ -2094,7 +2093,6 @@ impl Shell {
                                 .py_4()
                                 .child(
                                     Button::new("whats-new-continue")
-                                        .cursor_pointer()
                                         .primary()
                                         .min_w(gpui_kit::rems(8.75))
                                         .label("Continue")
@@ -2190,7 +2188,6 @@ impl Shell {
                                 .when(!recording, |this| {
                                     this.child(
                                         Button::new("always-quit")
-                                            .cursor_pointer()
                                             .secondary()
                                             .label("Always quit")
                                             .tooltip("Quit without asking from now on (it still asks while recording)")
@@ -2200,7 +2197,6 @@ impl Shell {
                                 .child(div().flex_1())
                                 .child(
                                     Button::new("keep-open")
-                                        .cursor_pointer()
                                         // Focus starts here, not on Quit: a stray
                                         // Return mid-service must not take the
                                         // screens offline.
@@ -2218,7 +2214,6 @@ impl Shell {
                                 )
                                 .child(
                                     Button::new("quit-kairo")
-                                        .cursor_pointer()
                                         .custom(
                                             ButtonCustomVariant::new(cx)
                                                 .color(k.destructive)

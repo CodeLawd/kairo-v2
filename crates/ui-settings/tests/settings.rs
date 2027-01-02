@@ -1120,3 +1120,26 @@ fn the_audio_popover_meters_the_input_while_open(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(*fake.meter_alive.lock().unwrap(), 0);
 }
+
+#[gpui_kit::test]
+fn a_fixed_key_cannot_be_given_to_a_command(cx: &mut TestAppContext) {
+    let opened = open(cx, Some(Section::Shortcuts));
+    cx.update(ui_shell::keymap::bind);
+    click(
+        cx,
+        &opened,
+        pane_ids::shortcuts::binding(ShortcutCommand::Search),
+    );
+    let key = if cfg!(target_os = "macos") {
+        "cmd-f"
+    } else {
+        "ctrl-f"
+    };
+    press(cx, &opened, key);
+    assert!(shows(cx, &opened, pane_ids::shortcuts::ERROR));
+    assert_eq!(
+        opened.view.read_with(cx, |v, _| v.recording()),
+        Some(ShortcutCommand::Search),
+        "still listening"
+    );
+}

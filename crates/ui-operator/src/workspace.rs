@@ -16,10 +16,16 @@ use gpui_kit::{
     prelude::FluentBuilder, px,
 };
 use kairo_ui_kit::KairoThemeExt;
+use kairo_ui_kit::tokens::metrics;
 
 use crate::backend::OperatorBackend;
+use crate::booth::transcript::TranscriptPanel;
 use crate::layout::{self, KEYBOARD_STEP, PanelSide, UiState};
-use crate::rail::{LiveRail, RailEvent};
+use crate::rail::{LiveRail, RailEvent, rail_collapsed, rail_width};
+
+/// The verses never get narrower than this: below it the transcript becomes
+/// one line under them.
+pub const MIN_CONTENT_WIDTH: f32 = 380.0;
 
 /// The one clock for the workspace: live state, the video readout and any
 /// later countdowns all move on this tick (no per-control timers).
@@ -44,7 +50,7 @@ pub struct OperatorWorkspace {
     ui_state: Arc<dyn UiState>,
     rail: Entity<LiveRail>,
     transcript_width: f32,
-    transcript: Option<AnyView>,
+    transcript: Option<Entity<TranscriptPanel>>,
     content: Option<AnyView>,
     dock: Option<AnyView>,
     /// A dialog over the whole window (the activation prompt).
@@ -111,7 +117,11 @@ impl OperatorWorkspace {
         self.ticks
     }
 
-    pub fn set_transcript(&mut self, view: Option<AnyView>, cx: &mut Context<Self>) {
+    pub fn set_transcript(
+        &mut self,
+        view: Option<Entity<TranscriptPanel>>,
+        cx: &mut Context<Self>,
+    ) {
         self.transcript = view;
         cx.notify();
     }
@@ -187,6 +197,16 @@ impl Render for OperatorWorkspace {
             .dialog
             .clone()
             .map(|view| crate::booth::widgets::window_layer(view, window));
+        let live_rail = if rail_collapsed(&*self.ui_state, cx) {
+            crate::rail::FOLDED_WIDTH
+        } else {
+            rail_width(&*self.ui_state, cx)
+        };
+        let room = f32::from(window.viewport_size().width - metrics::rail_width()) - live_rail;
+        let narrow = self.transcript.is_some() && room - self.transcript_width < MIN_CONTENT_WIDTH;
+        if let Some(transcript) = self.transcript.clone() {
+            transcript.update(cx, |t, cx| t.set_narrow(narrow, cx));
+        }
         h_flex()
             .id("workspace-operator")
             .relative()
@@ -207,7 +227,8 @@ impl Render for OperatorWorkspace {
                             .min_h_0()
                             .flex_1()
                             .overflow_hidden()
-                            .child(
+                            .when(!narrow, |this| {
+                                this.child(
                                 div()
                                     .id("operator-transcript")
                                     .relative()
@@ -280,7 +301,8 @@ impl Render for OperatorWorkspace {
                                                     )),
                                             ),
                                     ),
-                            )
+)
+})
                             .child(
                                 div()
                                     .id("operator-content")
@@ -291,6 +313,9 @@ impl Render for OperatorWorkspace {
                                     .when_some(self.content.clone(), |this, view| this.child(view)),
                             ),
                     )
+                    .when_some(self.transcript.clone().filter(|_| narrow), |this, view| {
+                        this.child(view)
+                    })
                     .when_some(self.dock.clone(), |this, dock| this.child(dock)),
             )
             .child(self.rail.clone())

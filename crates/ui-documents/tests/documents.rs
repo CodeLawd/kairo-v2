@@ -734,14 +734,14 @@ fn remove_moves_to_the_next_document(cx: &mut TestAppContext) {
     let o = open(cx, core.clone());
     click(cx, &o, &ids::document("a"));
     click(cx, &o, &ids::slide(1));
-    click(cx, &o, ids::REMOVE);
+    act(cx, &o, |p, _, cx| p.remove("a".into(), cx));
     assert!(core.calls().contains(&DocumentsCall::Remove("a".into())));
     assert_eq!(
         read(cx, &o, |p| p.selected().map(str::to_owned)),
         Some("b".into())
     );
     assert!(read(cx, &o, |p| p.live().is_none()));
-    click(cx, &o, ids::REMOVE);
+    act(cx, &o, |p, _, cx| p.remove("b".into(), cx));
     assert!(exists(cx, &o, ids::EMPTY));
     assert!(exists(cx, &o, ids::NO_DOCUMENTS));
 }
@@ -955,4 +955,40 @@ fn a_live_deck_steps_from_another_screen_and_owns_the_key_at_its_ends(cx: &mut T
     // At the end the key is still the deck's, and nothing moves.
     act(cx, &o, |p, _, cx| assert!(p.step_live(1, cx)));
     assert_eq!(core.pushes(), [1, 2]);
+}
+
+#[gpui_kit::test]
+fn the_delete_button_asks_first(cx: &mut TestAppContext) {
+    let core = Core::new(vec![doc("a", "A", 2)]);
+    let o = open(cx, core.clone());
+    click(cx, &o, &ids::document("a"));
+    click(cx, &o, ids::REMOVE);
+    assert!(!core.calls().contains(&DocumentsCall::Remove("a".into())));
+}
+
+#[gpui_kit::test]
+fn next_marks_the_page_the_next_press_sends(cx: &mut TestAppContext) {
+    let core = Core::new(vec![doc("a", "Talk", 3)]);
+    let o = open(cx, core.clone());
+    click(cx, &o, &ids::document("a"));
+    for _ in 0..2 {
+        let next = read(cx, &o, |p| p.next_page());
+        act(cx, &o, |p, _, cx| p.step(1, cx));
+        assert_eq!(core.pushes().last().copied(), next);
+    }
+    assert_eq!(read(cx, &o, |p| p.next_page()), None, "the last page");
+}
+
+#[gpui_kit::test]
+fn presses_while_a_page_is_being_sent_are_kept(cx: &mut TestAppContext) {
+    let core = Core::new(vec![doc("a", "Talk", 6)]);
+    let o = open(cx, core.clone());
+    click(cx, &o, &ids::document("a"));
+    // All in one turn: the first page is still on its way.
+    act(cx, &o, |p, _, cx| {
+        for _ in 0..3 {
+            p.step(1, cx);
+        }
+    });
+    assert_eq!(core.pushes(), [1, 3]);
 }

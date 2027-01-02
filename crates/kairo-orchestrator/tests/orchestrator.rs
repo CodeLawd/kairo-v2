@@ -1980,7 +1980,9 @@ async fn the_operator_wins_over_a_lookup_and_a_countdown() {
             }
             h.say("John 3:16").await;
             match action {
-                "approve" => h.orchestrator.approve_suggestion(&mark).await,
+                "approve" => {
+                    h.orchestrator.approve_suggestion(&mark).await;
+                }
                 "lyrics" => h
                     .orchestrator
                     .present_lyric_slide("Song", "la", None, None, None)

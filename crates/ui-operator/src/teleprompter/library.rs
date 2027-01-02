@@ -8,7 +8,7 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use kairo_domain::teleprompter::Script;
 use kairo_ui_kit::components::EmptyState;
-use kairo_ui_kit::components::section_heading;
+use kairo_ui_kit::components::status;
 use kairo_ui_kit::tokens::{TextStep, metrics, radius, text};
 use kairo_ui_kit::{KairoIcon, KairoThemeExt};
 
@@ -68,14 +68,24 @@ impl Teleprompter {
                     .py_1p5()
                     .gap_0p5()
                     .rounded(radius::sm())
+                    .border_2()
+                    .border_color(if live {
+                        k.live_edge
+                    } else {
+                        transparent_black()
+                    })
+                    .when(live, |row| row.bg(k.live_tint()))
                     // The arrow keys drive the prompter, never this list.
-                    .when(selected, |row| {
-                        row.bg(k.row_fill(false)).text_color(k.row_text(false))
-                    })
+                    .when(selected, |row| row.bg(k.row_selected()))
                     .when(!selected, |row| {
-                        row.hover(|row| row.bg(k.surface_menu_hover))
+                        row.hover(move |row| row.bg(k.ink(0.05)))
+                            .active(move |row| row.bg(k.ink(0.10)))
                     })
+                    .role(Role::Button)
                     .aria_label(script.title.clone())
+                    .aria_selected(selected)
+                    .tab_index(0)
+                    .focus_visible(move |row| row.border_color(k.focus_ring()))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.open_script(Some(open.clone()), window, cx)
                     }))
@@ -99,34 +109,35 @@ impl Teleprompter {
                             .child(script.title.clone()),
                     )
                     .child(
+                        // As tall as the Live badge, so going live moves no row.
                         h_flex()
-                            .gap_1()
-                            .text_size(text::XS.size)
+                            .h(px(18.))
+                            .gap_1p5()
+                            .text_size(text::LABEL.size)
                             .text_color(k.text(TextStep::T400))
-                            .child(edited(script.updated_at_ms))
-                            .when(live, |meta| {
-                                meta.child("\u{b7}")
-                                    .child(div().text_color(k.live).child("On display"))
-                            }),
+                            .when(live, |meta| meta.child(status::live_badge(cx)))
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .child(edited(script.updated_at_ms)),
+                            ),
                     ),
             );
         }
         v_flex()
             .w_64()
-            .flex_none()
+            .min_w(px(200.))
             .h_full()
             .min_h_0()
             .bg(k.sidebar_list)
             .border_r(metrics::panel_border_width())
             .border_color(k.panel_border)
             .child(
-                h_flex()
+                status::panel_header("Scripts", cx)
                     .px_3()
-                    .pt_3()
-                    .pb_2()
                     .gap_1()
-                    .items_center()
-                    .child(section_heading("Scripts", cx).flex_1())
+                    .child(div().flex_1())
                     .child(
                         Button::new("teleprompter-new")
                             .ghost()
@@ -247,22 +258,18 @@ impl Teleprompter {
                     h_flex()
                         .id("teleprompter-behind")
                         .gap_3()
-                        .px_3()
-                        .py_2()
                         .items_center()
-                        .rounded(radius::md())
-                        .bg(k.surface_secondary)
-                        .child(Icon::new(KairoIcon::AlertCircle).text_color(k.warning_text))
+                        .child(Icon::new(KairoIcon::AlertTriangle).text_color(k.warning))
                         .child(
                             div()
                                 .flex_1()
                                 .text_size(text::SM.size)
-                                .child("The display shows an earlier version of this script."),
+                                .child("The screen shows an earlier version of this script."),
                         )
                         .child(
                             Button::new("teleprompter-update")
                                 .small()
-                                .label("Update display")
+                                .label("Update screen")
                                 .disabled(self.busy)
                                 .on_click(
                                     cx.listener(|this, _, window, cx| this.publish(window, cx)),
@@ -271,18 +278,21 @@ impl Teleprompter {
                 )
             })
             .child(Textarea::new(&self.body).flex_1().aria_label("Script text"))
-            .when_some(self.error.clone(), |this, error| {
-                this.child(
-                    h_flex()
-                        .id("teleprompter-error")
-                        .gap_2()
-                        .items_center()
-                        .text_size(text::SM.size)
-                        .text_color(k.danger_text)
-                        .child(Icon::new(KairoIcon::AlertCircle))
-                        .child(error),
-                )
-            })
+            .when_some(
+                self.error.clone().filter(|_| !self.not_sent),
+                |this, error| {
+                    this.child(
+                        h_flex()
+                            .id("teleprompter-error")
+                            .gap_2()
+                            .items_center()
+                            .text_size(text::SM.size)
+                            .text_color(k.danger_text)
+                            .child(Icon::new(KairoIcon::AlertCircle))
+                            .child(error),
+                    )
+                },
+            )
             .into_any_element()
     }
 
@@ -306,7 +316,7 @@ impl Teleprompter {
                     .gap_1()
                     .child(
                         div()
-                            .text_size(text::LG.size)
+                            .text_size(text::BASE.size)
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(format!("Review \u{201c}{title}\u{201d}")),
                     )
@@ -314,7 +324,7 @@ impl Teleprompter {
                         div()
                             .text_size(text::SM.size)
                             .text_color(k.text(TextStep::T400))
-                            .child("Correct the text before using it. Nothing is saved or shown on the display yet."),
+                            .child("Correct the text before using it. Nothing is saved or on a screen yet."),
                     ),
             )
             .when(!warnings.is_empty(), |this| {
@@ -322,10 +332,6 @@ impl Teleprompter {
                     v_flex()
                         .id("teleprompter-import-warnings")
                         .gap_1()
-                        .px_3()
-                        .py_2()
-                        .rounded(radius::md())
-                        .bg(k.surface_secondary)
                         .children(warnings.into_iter().map(|warning| {
                             h_flex()
                                 .gap_2()
@@ -333,7 +339,7 @@ impl Teleprompter {
                                 .text_size(text::SM.size)
                                 .child(
                                     Icon::new(KairoIcon::AlertTriangle)
-                                        .text_color(k.warning_text),
+                                        .text_color(k.warning),
                                 )
                                 .child(div().flex_1().child(warning))
                         })),

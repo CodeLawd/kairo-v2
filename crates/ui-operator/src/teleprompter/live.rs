@@ -10,6 +10,7 @@ use gpui_kit::component::{Disableable, Icon, Selectable, Sizable, h_flex, v_flex
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use kairo_engine_proto::StageOperation;
+use kairo_ui_kit::components::status;
 use kairo_ui_kit::tokens::{TextStep, metrics, radius, text};
 use kairo_ui_kit::{KairoIcon, KairoThemeExt};
 
@@ -20,7 +21,7 @@ impl Teleprompter {
         let k = *cx.kairo();
         v_flex()
             .w_96()
-            .flex_none()
+            .min_w(px(320.))
             .h_full()
             .min_h_0()
             .bg(k.surface_rail)
@@ -44,9 +45,11 @@ impl Teleprompter {
     fn live_header(&self, cx: &mut Context<Self>) -> AnyElement {
         let k = *cx.kairo();
         let live_name = self.target_name(self.live.as_deref());
-        let (dot, state) = match &live_name {
-            Some(name) => (k.live, format!("Live on {name}")),
-            None => (k.text(TextStep::T400), "Rehearsal".to_owned()),
+        let state = match &live_name {
+            _ if self.sending => "Sending\u{2026}".to_owned(),
+            Some(name) => format!("Live on {name}"),
+            None if self.not_sent => "Not sent".to_owned(),
+            None => "Rehearsal".to_owned(),
         };
         // The screen it is live on wins over a choice that no longer exists.
         let chosen = self
@@ -113,13 +116,14 @@ impl Teleprompter {
                 }
                 menu
             });
-        // Go live and Take off sit beside the screen they act on.
+        // Go live and Clear sit beside the screen they act on.
         let action = if live {
             Button::new("teleprompter-take-off")
-                .danger()
+                .outline()
                 .small()
+                .text_color(k.danger_text)
                 .icon(Icon::new(KairoIcon::MonitorOff))
-                .label("Take off")
+                .label("Clear")
                 .tooltip("Take the prompter off the screen")
                 .disabled(self.busy)
                 .on_click(cx.listener(|this, _, window, cx| this.take_off(window, cx)))
@@ -132,42 +136,41 @@ impl Teleprompter {
                 .disabled(self.busy || !ready)
                 .on_click(cx.listener(|this, _, window, cx| this.go_live(window, cx)))
         };
-        let pill_ink = if live { k.live } else { k.text(TextStep::T400) };
         v_flex()
             .px_4()
-            .pt_3()
             .pb_3()
-            .gap_2p5()
+            .gap_2()
             .border_b(metrics::panel_border_width())
             .border_color(k.panel_border)
             .child(
-                h_flex()
-                    .gap_2()
-                    .items_center()
-                    .child(
-                        div()
-                            .flex_1()
-                            .text_size(text::SM.size)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child("Prompter"),
-                    )
+                status::panel_header("Prompter", cx)
+                    .px_0()
+                    .child(div().flex_1())
                     .child(
                         h_flex()
                             .id("teleprompter-state")
-                            .flex_none()
+                            .role(Role::Status)
+                            .aria_label(state.clone())
                             .min_w_0()
                             .gap_1p5()
                             .items_center()
-                            .px_2()
-                            .py_0p5()
-                            .rounded_full()
-                            .bg(pill_ink.opacity(0.14))
-                            .text_size(text::LABEL.size)
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(pill_ink)
-                            .aria_label(state.clone())
-                            .child(div().size_1p5().flex_none().rounded_full().bg(dot))
-                            .child(div().truncate().child(state)),
+                            .text_size(text::XS.size)
+                            .text_color(k.text(TextStep::T300))
+                            .when_some(live_name.clone(), |this, name| {
+                                this.child(status::live_badge(cx))
+                                    .child(div().min_w_0().truncate().child(name))
+                            })
+                            .map(|this| {
+                                if self.sending {
+                                    this.child(status::sending(cx))
+                                } else if live_name.is_some() {
+                                    this
+                                } else if self.not_sent {
+                                    this.child(status::not_sent(cx))
+                                } else {
+                                    this.child(div().font_weight(FontWeight::MEDIUM).child(state))
+                                }
+                            }),
                     ),
             )
             .child(
@@ -189,6 +192,21 @@ impl Teleprompter {
                             .text_size(text::LABEL.size)
                             .text_color(k.text(TextStep::T400))
                             .child(reason),
+                    )
+                },
+            )
+            .when_some(
+                self.error.clone().filter(|_| self.not_sent),
+                |this, error| {
+                    this.child(
+                        h_flex()
+                            .id("teleprompter-error")
+                            .gap_2()
+                            .items_start()
+                            .text_size(text::XS.size)
+                            .text_color(k.danger_text)
+                            .child(Icon::new(KairoIcon::AlertCircle).size_4())
+                            .child(div().flex_1().min_w_0().child(error)),
                     )
                 },
             )
@@ -300,7 +318,13 @@ impl Teleprompter {
                     .flex_1()
                     .min_h_0()
                     .overflow_hidden()
-                    .rounded(radius::md())
+                    .rounded(radius::base())
+                    .border_2()
+                    .border_color(if self.live.is_some() {
+                        k.live_edge
+                    } else {
+                        transparent_black()
+                    })
                     .bg(k.monitor())
                     .child(script)
                     .child(
@@ -311,7 +335,7 @@ impl Teleprompter {
                             .right_0()
                             .top(px(guide))
                             .h(px(2.0))
-                            .bg(k.accent(kairo_ui_kit::tokens::Step::S400).opacity(0.8)),
+                            .bg(k.accent(kairo_ui_kit::tokens::Step::S300)),
                     )
                     .when(body.trim().is_empty(), |this| {
                         this.child(
@@ -382,6 +406,8 @@ impl Teleprompter {
             .child(
                 Button::new("teleprompter-play")
                     .large()
+                    // Live, this is the one press that matters.
+                    .when(self.live.is_some(), |b| b.primary())
                     .icon(Icon::new(if self.playing {
                         KairoIcon::Pause
                     } else {

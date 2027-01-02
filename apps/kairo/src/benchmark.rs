@@ -19,6 +19,14 @@ impl kairo_store::secrets::KeyProtector for NoKeychain {
     }
 }
 
+/// `KAIRO_BENCH_WINDOW=1728x1080`: the window's size, for screenshots at
+/// several sizes.
+pub fn window_size() -> Option<(f32, f32)> {
+    let value = std::env::var("KAIRO_BENCH_WINDOW").ok()?;
+    let (width, height) = value.split_once('x')?;
+    Some((width.parse().ok()?, height.parse().ok()?))
+}
+
 pub fn paths() -> Result<AppPaths, Box<dyn std::error::Error>> {
     let Some(root) = std::env::var_os("KAIRO_BENCH_ROOT") else {
         return Ok(kairo_store::paths::detect()?);
@@ -43,7 +51,10 @@ pub fn paths() -> Result<AppPaths, Box<dyn std::error::Error>> {
     let workspace = paths.default_workspace_root();
     let songs = workspace.join("Songs");
     std::fs::create_dir_all(&songs)?;
-    for i in 0..5_000 {
+    // `KAIRO_BENCH_KEEP_LIBRARY` leaves the profile's own songs and media alone,
+    // for screenshots of a realistic library.
+    let filler = std::env::var_os("KAIRO_BENCH_KEEP_LIBRARY").is_none();
+    for i in 0..if filler { 5_000 } else { 0 } {
         let song: kairo_domain::lyrics::LyricsSong = serde_json::from_value(json!({
             "id": format!("bench-{i:05}"), "title": format!("Song {i:05}"), "artist": "Benchmark",
             "sections": [{"type":"verse", "label":"Verse 1", "lines":["Amazing grace", "How sweet the sound"]}],
@@ -62,7 +73,7 @@ pub fn paths() -> Result<AppPaths, Box<dyn std::error::Error>> {
         0, 0, 0, 181, 28, 12, 2, 0, 0, 0, 11, 73, 68, 65, 84, 120, 218, 99, 100, 248, 15, 0, 1, 5,
         1, 1, 39, 24, 227, 102, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
     ];
-    for i in 0..2_000 {
+    for i in 0..if filler { 2_000 } else { 0 } {
         let path = media.join(format!("Image {i:05}.png"));
         if !path.exists() {
             std::fs::write(path, png)?;
@@ -111,6 +122,13 @@ pub fn install(
         });
         if std::env::var_os("KAIRO_BENCH_STREAM").is_some() {
             let publisher = services.core.publisher();
+            // `KAIRO_BENCH_STREAM=1` is the load test; a larger value is the
+            // milliseconds between events, for a speaking pace.
+            let pace = std::env::var("KAIRO_BENCH_STREAM")
+                .ok()
+                .and_then(|ms| ms.parse().ok())
+                .filter(|ms| *ms > 1)
+                .map_or(Duration::from_millis(100), Duration::from_millis);
             services.runtime().spawn(async move {
                 use kairo_stt::recording::{RecordedEvent, read_recording};
                 let recording = std::env::var("KAIRO_STT_REPLAY_PATH").ok()
@@ -133,7 +151,7 @@ pub fn install(
                     Err(e) => { tracing::error!(%e, "benchmark replay refused"); return; }
                 };
                 for (index, event) in events.into_iter().cycle().enumerate() {
-                    tokio::time::sleep(Duration::from_millis(100)).await;
+                    tokio::time::sleep(pace).await;
                     match event {
                         RecordedEvent::Interim { result } => publisher.emit(result),
                         RecordedEvent::Final { mut result } => {
@@ -159,11 +177,15 @@ pub fn install(
             tracing::error!(%e, "benchmark start marker failed");
             return;
         }
+        // When each scroll arrived, to time it to the frame that shows it.
+        let inputs = std::rc::Rc::new(std::cell::RefCell::new(Vec::<std::time::Instant>::new()));
         if matches!(route.as_str(), "lyrics" | "media") {
+            let inputs = inputs.clone();
             cx.spawn(async move |cx| {
                 use gpui_kit::{PlatformInput, ScrollDelta, ScrollEvent, point, px};
                 for frame in 0..1_800 {
                     cx.background_executor().timer(Duration::from_nanos(16_666_667)).await;
+                    inputs.borrow_mut().push(std::time::Instant::now());
                     if handle.update(cx, |_, window, cx| {
                         let y = if route == "media" { f32::from(window.viewport_size().height) - 100. } else { 250. };
                         window.dispatch_event(PlatformInput::Scroll(ScrollEvent {
@@ -178,6 +200,7 @@ pub fn install(
         cx.background_executor().timer(Duration::from_secs(30)).await;
         let mut draw = Vec::new();
         let mut intervals = Vec::new();
+        let mut presents = Vec::new();
         let mut last = None;
         for event in collector.collect_unseen() {
             match event {
@@ -185,16 +208,22 @@ pub fn install(
                 gpui_kit::profiler::FrameEvent::Present(t) => {
                     if let Some(previous) = last { intervals.push(t.present_start.duration_since(previous).as_secs_f64() * 1000.); }
                     last = Some(t.present_start);
+                    presents.push(t.present_start);
                 }
             }
         }
+        // A scroll past the end of the list draws nothing, so skip long waits.
+        let input_to_present: Vec<f64> = inputs.borrow().iter().filter_map(|at| {
+            let shown = presents.get(presents.partition_point(|p| p < at))?;
+            Some(shown.duration_since(*at).as_secs_f64() * 1000.).filter(|ms| *ms < 500.)
+        }).collect();
         fn summary(mut values: Vec<f64>) -> serde_json::Value {
             values.sort_by(f64::total_cmp);
             if values.is_empty() { return serde_json::Value::Null; }
             json!({"n":values.len(), "mean_ms":values.iter().sum::<f64>() / values.len() as f64,
-                "p50_ms":values[values.len()/2], "p95_ms":values[(values.len()-1)*95/100]})
+                "p50_ms":values[values.len()/2], "p95_ms":values[(values.len()-1)*95/100], "p99_ms":values[(values.len()-1)*99/100], "max_ms":values[values.len()-1]})
         }
-        let value = json!({"pid":std::process::id(), "seconds":30, "songs":counts.0, "media_items":counts.1, "draw":summary(draw), "present_intervals":summary(intervals)});
+        let value = json!({"pid":std::process::id(), "seconds":30, "songs":counts.0, "media_items":counts.1, "draw":summary(draw), "present_intervals":summary(intervals), "input_to_present":summary(input_to_present)});
         if let Err(e) = std::fs::write(report, value.to_string()) { tracing::error!(%e, "benchmark report failed"); }
         gpui_kit::profiler::set_trace_enabled(false);
     }).detach();

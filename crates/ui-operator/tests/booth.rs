@@ -25,7 +25,9 @@ use ui_operator::booth::backend::{
     BoothAnswer, BoothCall, BoothFeed, BoothSnapshot, FeedSink, Licence, Listening, Reply,
 };
 use ui_operator::booth::text::manual_suggestion;
-use ui_operator::booth::{Booth, BoothBackend, BoothEvent, BoothViews, ToolTab, detected, queue};
+use ui_operator::booth::{
+    Booth, BoothBackend, BoothEvent, BoothViews, Sending, ToolTab, detected, queue,
+};
 
 // ─── The scripted core ──────────────────────────────────────────────────────
 
@@ -388,6 +390,12 @@ fn after_a_card_press_the_clicker_presents_each_step(cx: &mut TestAppContext) {
             .booth()
             .update(cx, |b, _| b.set_cards_in_control(true))
     });
+    cx.read(|cx| {
+        let b = opened.booth().read(cx);
+        let (id, command) = b.next_up().expect("the arrow sends the second verse");
+        assert_eq!(id, visible[1], "so the second verse says Next");
+        assert_eq!(b.key_for(command).as_deref(), Some("→"));
+    });
     press(cx, &opened, "pagedown");
     let approved: Vec<String> = core
         .calls()
@@ -507,7 +515,107 @@ fn an_auto_present_countdown_lands_on_screen(cx: &mut TestAppContext) {
         (b.pending_auto().len(), b.projection().cloned())
     });
     assert_eq!(booth.0, 0);
-    assert_eq!(booth.1.map(|p| p.0), Some("John 3:16".to_owned()));
+    assert_eq!(booth.1, None, "only the program says a verse is live");
+}
+
+/// An answer for `Approve` the test gives later.
+fn holding_approve(core: &Core) {
+    core.script(|call| match call {
+        BoothCall::Approve(_) | BoothCall::PresentDirectly(_) => None,
+        _ => Some(Ok(BoothAnswer::Done)),
+    });
+}
+
+fn answer(core: &Core, result: Result<BoothAnswer, String>) {
+    let (_, reply) = core.0.lock().unwrap().waiting.remove(0);
+    reply(result);
+}
+
+#[gpui_kit::test]
+fn a_verse_is_live_only_once_it_was_sent(cx: &mut TestAppContext) {
+    let core = Core::new(base());
+    holding_approve(&core);
+    let opened = open(cx, core.clone());
+    core.push(BoothFeed::Suggestion(detection("a", "John 3:16", "For")));
+    draw(cx, &opened);
+    let booth = opened.booth().clone();
+    let state = |cx: &mut TestAppContext| {
+        cx.read(|cx| {
+            let b = booth.read(cx);
+            (b.projection().is_some(), b.sending("a").cloned())
+        })
+    };
+    cx.update(|cx| booth.update(cx, |b, cx| b.approve("a", cx)));
+    draw(cx, &opened);
+    assert_eq!(state(cx), (false, Some(Sending::Waiting("a".into()))));
+    // The core lost the card: the verse itself is sent instead.
+    answer(&core, Err("gone".into()));
+    draw(cx, &opened);
+    assert!(matches!(
+        core.calls().last(),
+        Some(BoothCall::PresentDirectly(_))
+    ));
+    answer(&core, Err("no".into()));
+    draw(cx, &opened);
+    assert_eq!(state(cx), (false, Some(Sending::Failed("a".into()))));
+    cx.update(|cx| booth.update(cx, |b, cx| b.approve("a", cx)));
+    answer(&core, Ok(BoothAnswer::Done));
+    draw(cx, &opened);
+    assert_eq!(state(cx), (true, None));
+}
+
+#[gpui_kit::test]
+fn a_failed_clear_keeps_the_verse_marked_live(cx: &mut TestAppContext) {
+    let core = Core::new(base());
+    core.script(|call| {
+        Some(match call {
+            BoothCall::ClearText => Err("no".into()),
+            _ => Ok(BoothAnswer::Done),
+        })
+    });
+    let opened = open(cx, core.clone());
+    core.push(BoothFeed::Suggestion(detection("a", "John 3:16", "For")));
+    draw(cx, &opened);
+    cx.update(|cx| opened.booth().update(cx, |b, cx| b.approve("a", cx)));
+    draw(cx, &opened);
+    cx.update(|cx| opened.booth().update(cx, |b, cx| b.clear_text(cx)));
+    draw(cx, &opened);
+    assert!(cx.read(|cx| opened.booth().read(cx).projection().is_some()));
+    assert!(matches!(
+        opened.events.lock().unwrap().last(),
+        Some(BoothEvent::Toast(_))
+    ));
+}
+
+#[gpui_kit::test]
+fn the_keys_belong_to_the_operator_page(cx: &mut TestAppContext) {
+    let core = Core::new(base());
+    let opened = open(cx, core.clone());
+    cx.update_window(opened.handle, |_, window, _| window.activate_window())
+        .unwrap();
+    for (id, r) in [("a", "Psalm 23:1"), ("b", "John 3:16")] {
+        core.push(BoothFeed::Suggestion(detection(id, r, "text")));
+    }
+    draw(cx, &opened);
+    cx.update(|cx| opened.booth().update(cx, |b, _| b.set_keys_on(false)));
+    for key in ["space", "delete", "escape"] {
+        press(cx, &opened, key);
+    }
+    assert!(!core.calls().iter().any(|c| matches!(
+        c,
+        BoothCall::Approve(_) | BoothCall::ClearText | BoothCall::Dismiss(_)
+    )));
+    // Back on the page, Esc dismisses the picked verse, not the newest one.
+    cx.update(|cx| opened.booth().update(cx, |b, _| b.set_keys_on(true)));
+    press(cx, &opened, "pagedown");
+    press(cx, &opened, "pagedown");
+    let (picked, next) = cx.read(|cx| {
+        let b = opened.booth().read(cx);
+        (b.selected().map(str::to_owned), b.next_up().map(|n| n.0))
+    });
+    assert_eq!(picked, next, "the verse Space sends is the picked one");
+    press(cx, &opened, "escape");
+    assert_eq!(core.calls().last(), picked.map(BoothCall::Dismiss).as_ref());
 }
 
 #[gpui_kit::test]

@@ -581,6 +581,11 @@ fn a_failed_send_marks_the_card(cx: &mut TestAppContext) {
         read(cx, &opened, |m| m.rows()[0].cards[0].send_status),
         SendStatus::Error
     );
+    // Not live, so nothing is next either.
+    assert_eq!(
+        read(cx, &opened, |m| (m.cue(), m.next_card())),
+        (false, None)
+    );
 }
 
 #[gpui_kit::test]
@@ -591,7 +596,9 @@ fn arrow_keys_walk_the_grid_and_send(cx: &mut TestAppContext) {
     lookup(cx, &opened, "John 3:16-18");
     focus_page(cx, &opened);
     press(cx, &opened, "right");
+    assert_eq!(read(cx, &opened, |m| m.next_card()), Some(2));
     press(cx, &opened, "right");
+    assert_eq!(read(cx, &opened, |m| m.next_card()), None);
     press(cx, &opened, "right"); // clamps at the last card
     assert_eq!(read(cx, &opened, |m| m.active()), 2);
     assert_eq!(core.presented(), vec!["John 3:17", "John 3:18"]);

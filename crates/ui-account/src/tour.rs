@@ -72,7 +72,7 @@ pub const TOUR_SLIDES: [TourSlide; 6] = [
     },
     TourSlide {
         id: "style",
-        headline: "Themes & Media",
+        headline: "Themes & media",
         subhead: "Make every slide look like your church",
         bullets: [
             "Design themes for scripture and lyrics",
@@ -249,7 +249,7 @@ impl Art<'_> {
             "Sermon",
             "Closing",
         ];
-        let teal = k.hue(kairo_ui_kit::Hue::Cyan);
+        let picked = k.control_accent;
         let side = self
             .side()
             .w(relative(0.4))
@@ -260,15 +260,10 @@ impl Art<'_> {
                     .text_size(px(9.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(k.text(TextStep::T500))
-                    .child("SUNDAY MORNING"),
+                    .child("Sunday morning"),
             )
             .children(items.iter().enumerate().map(|(i, name)| {
-                self.row(
-                    name,
-                    i,
-                    300.0,
-                    (i == 3).then_some((900.0, teal, k.on_accent)),
-                )
+                self.row(name, i, 300.0, (i == 3).then_some((900.0, picked, k.white)))
             }));
         let preview = v_flex()
             .flex_1()
@@ -278,7 +273,7 @@ impl Art<'_> {
                 self.clock.pop(
                     self.slide(self.ob.slide_bg, 300.0)
                         .border_2()
-                        .border_color(k.live)
+                        .border_color(k.live_edge)
                         .px_4()
                         .child(div().text_size(px(13.)).text_center().child(
                             "For God so loved the world, that he gave his only begotten Son",
@@ -603,7 +598,7 @@ impl Art<'_> {
                             .text_size(px(6.))
                             .text_color(self.ob.thumb_text)
                             .bg(self.ob.art[*bg])
-                            .when(i == 1, |el| el.border_2().border_color(k.live))
+                            .when(i == 1, |el| el.border_2().border_color(k.live_edge))
                             .child(*title)
                             .when(*video, |el| {
                                 el.child(
@@ -737,7 +732,7 @@ impl Art<'_> {
                                         .text_size(px(9.))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(k.text(TextStep::T500))
-                                        .child(section.to_uppercase()),
+                                        .child(*section),
                                 )
                             })
                             .child(
@@ -771,7 +766,7 @@ impl Art<'_> {
                             .w_full()
                             .text_size(px(8.))
                             .text_color(k.text(TextStep::T500))
-                            .child("CURRENT"),
+                            .child("Current"),
                     )
                     .child(
                         div()
@@ -927,7 +922,7 @@ mod tests {
     #[test]
     fn six_slides_three_bullets_each() {
         assert_eq!(TOUR_SLIDES.len(), 6);
-        assert_eq!(TOUR_SLIDES[4].headline, "Themes & Media");
+        assert_eq!(TOUR_SLIDES[4].headline, "Themes & media");
     }
 
     #[test]

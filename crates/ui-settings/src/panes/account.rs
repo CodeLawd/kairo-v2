@@ -52,7 +52,7 @@ pub fn role_label(role: OrgRole) -> &'static str {
 
 /// The pane's state.
 pub struct AccountPane {
-    /// 073's licence panel (also the Licence & Devices pane).
+    /// 073's licence panel (also the Licence and devices pane).
     pub license: Entity<LicensePanel>,
     auth: Option<Entity<AuthPanel>>,
     verify: Option<Entity<VerifyEmail>>,
@@ -218,35 +218,32 @@ impl SettingsWindow {
             h_flex()
                 .id(id)
                 .test_support()
-                .when(clickable, |this| this.role(Role::Button).tab_index(0))
+                .when(clickable, |this| {
+                    this.role(Role::Button)
+                        .tab_index(0)
+                        .rounded(radius::xl())
+                        .border_1()
+                        .border_color(gpui_kit::transparent_black())
+                        .focus_visible(|s| s.border_color(k.focus_ring()))
+                })
                 .aria_label(label.clone())
-                .min_h(px(48.))
+                .min_h(px(44.))
                 .w_full()
                 .gap_3()
                 .items_center()
-                .px_3()
-                .py(px(10.))
+                .px(px(14.))
+                .py_2()
                 .child(
-                    div()
-                        .size_7()
+                    Icon::new(icon)
+                        .size_4()
                         .flex_shrink_0()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(radius::md())
-                        .bg(k.surface_elevated)
-                        .text_color(if danger {
-                            k.danger_text
-                        } else {
-                            k.text(TextStep::T300)
-                        })
-                        .child(Icon::new(icon).size(px(15.))),
+                        .text_color(k.text(TextStep::T400)),
                 )
                 .child(
                     v_flex()
                         .min_w_0()
                         .flex_1()
-                        .child(div().text_size(text::SM.size).text_color(tone).child(label))
+                        .child(div().text_size(text::XS.size).text_color(tone).child(label))
                         .when_some(detail, |this, d| {
                             this.child(
                                 div()
@@ -262,7 +259,7 @@ impl SettingsWindow {
                         div()
                             .flex_shrink_0()
                             .truncate()
-                            .text_size(text::SM.size)
+                            .text_size(text::XS.size)
                             .text_color(k.text(TextStep::T400))
                             .child(v),
                     )
@@ -276,8 +273,8 @@ impl SettingsWindow {
                 })
                 .map(|this| match on_click {
                     Some(handler) if !disabled => this
-                        .cursor_pointer()
-                        .hover(|s| s.bg(k.surface_tertiary))
+                        .hover(|s| s.bg(k.ink(0.05)))
+                        .active(|s| s.bg(k.ink(0.1)))
                         .on_click(move |e, w, cx| handler(e, w, cx)),
                     Some(_) => this.opacity(0.5),
                     None => this,
@@ -290,28 +287,6 @@ impl SettingsWindow {
                 let entity = entity.clone();
                 Some(Box::new(move |_, _, cx| entity.update(cx, f)))
             };
-        let card = |rows: Vec<AnyElement>| {
-            gpui_kit::component::v_flex()
-                .rounded(radius::xl())
-                .overflow_hidden()
-                .bg(k.surface_secondary)
-                .children(rows.into_iter().enumerate().map(|(ix, r)| {
-                    div()
-                        .relative()
-                        .when(ix > 0, |this| {
-                            this.child(
-                                div()
-                                    .absolute()
-                                    .top_0()
-                                    .left(px(48.))
-                                    .right_0()
-                                    .h_px()
-                                    .bg(k.surface_border),
-                            )
-                        })
-                        .child(r)
-                }))
-        };
         let mut info_rows = Vec::new();
         if let Some(org) = &session.org {
             info_rows.push(row(
@@ -348,7 +323,7 @@ impl SettingsWindow {
                 ids::RUN_SETUP,
                 KairoIcon::RefreshCw,
                 "Run setup again".into(),
-                Some("Screens and your church profile. Nothing is reset."),
+                Some("Nothing is reset."),
                 None,
                 false,
                 listener(|this, cx| this.run_setup(cx)),
@@ -358,7 +333,7 @@ impl SettingsWindow {
                 ids::SHOW_TIPS,
                 KairoIcon::Lightbulb,
                 "Show tips again".into(),
-                Some("A quick walk round the Operator."),
+                None,
                 None,
                 false,
                 listener(|_, cx| cx.emit(SettingsEvent::ShowTips)),
@@ -400,7 +375,7 @@ impl SettingsWindow {
                             .test_support()
                             .role(Role::Heading)
                             .mt_4()
-                            .text_size(px(20.))
+                            .text_size(text::XL.size)
                             .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                             .text_color(k.text_primary)
                             .child(
@@ -439,9 +414,9 @@ impl SettingsWindow {
                 )
             })
             .child(self.account_pane.license.clone())
-            .child(card(info_rows))
-            .child(card(setup_rows))
-            .child(card(vec![sign_out]))
+            .child(widgets::group(None, None, info_rows, cx))
+            .child(widgets::group(None, None, setup_rows, cx))
+            .child(widgets::group(None, None, vec![sign_out], cx))
             .when_some(self.account_pane.error.clone(), |this, error| {
                 this.child(
                     div()

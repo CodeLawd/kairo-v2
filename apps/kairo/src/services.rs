@@ -1663,21 +1663,23 @@ impl ApplicationServices {
         let overlay = normalize_overlay_settings(lock(&self.settings).data().get("overlay"));
         state.audience_on =
             (!overlay.outputs.is_empty()).then(|| overlay.outputs.iter().any(|o| o.enabled));
-        state.outputs = Some(
-            overlay
-                .outputs
-                .into_iter()
-                .filter(|o| o.enabled)
-                .map(|o| {
-                    let reason = self.engine.unavailable_reason(&o.id);
-                    OutputReadiness {
-                        name: o.name.into(),
-                        ready: Some(reason.is_none()),
-                        reason: reason.map(Into::into),
-                    }
-                })
-                .collect(),
-        );
+        // The output manager's word, as the Screens window gives it: the engine
+        // calls a screen with no display ready, since it still draws a preview.
+        let mut outputs = Vec::new();
+        for o in overlay.outputs.into_iter().filter(|o| o.enabled) {
+            let name = o.name.clone().into();
+            let answer = self
+                .core
+                .call(kairo_output::actor::GetOutputState { output: o })
+                .await
+                .ok();
+            outputs.push(OutputReadiness {
+                name,
+                ready: answer.as_ref().map(|a| a.ready),
+                reason: answer.filter(|a| !a.ready).map(|a| a.reason.into()),
+            });
+        }
+        state.outputs = Some(outputs);
         if let Ok(presentation) = lock(&self.settings)
             .section::<kairo_domain::program::PresentationSettings>("presentation")
         {

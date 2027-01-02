@@ -25,7 +25,7 @@ use gpui_kit::{
 };
 use kairo_domain::media::{TrackItem, TracksLibrary, format_media_clock};
 use kairo_ui_kit::components::{ConfirmRequest, confirm, section_heading};
-use kairo_ui_kit::tokens::{TextStep, radius, text};
+use kairo_ui_kit::tokens::{TextStep, metrics, text};
 use kairo_ui_kit::{KairoIcon, KairoThemeExt};
 
 /// How often the position is read while a track plays (one display frame).
@@ -515,9 +515,9 @@ impl TracksPanel {
             .py_2()
             .map(|d| {
                 if active {
-                    d.bg(k.surface_tertiary.opacity(0.55))
+                    d.bg(k.row_selected())
                 } else {
-                    d.hover(|s| s.bg(k.surface_tertiary.opacity(0.35)))
+                    d.hover(|s| s.bg(k.ink(0.05)))
                 }
             })
             .child(
@@ -526,7 +526,6 @@ impl TracksPanel {
                     .gap_2()
                     .child(
                         Button::new(SharedString::from(ids::play(&item.id)))
-                            .cursor_pointer()
                             .xsmall()
                             .map(|b| if active { b.primary() } else { b.ghost() })
                             .icon(Icon::new(if playing {
@@ -549,7 +548,6 @@ impl TracksPanel {
                     .when(active, |d| {
                         d.child(
                             Button::new(SharedString::from(ids::stop(&item.id)))
-                                .cursor_pointer()
                                 .ghost()
                                 .xsmall()
                                 .icon(Icon::new(KairoIcon::X))
@@ -564,7 +562,6 @@ impl TracksPanel {
                     })
                     .child(
                         Button::new(SharedString::from(ids::more(&item.id)))
-                            .cursor_pointer()
                             .ghost()
                             .xsmall()
                             .icon(Icon::new(KairoIcon::MoreHorizontal))
@@ -621,7 +618,7 @@ impl TracksPanel {
                                 .test_support()
                                 .min_w(px(32.))
                                 .flex_none()
-                                .text_size(text::MICRO.size)
+                                .text_size(text::LABEL.size)
                                 .font_family(text::MONO_FAMILY)
                                 .text_color(k.text(TextStep::T300))
                                 .child(format_media_clock(shown)),
@@ -640,7 +637,7 @@ impl TracksPanel {
                                 .min_w(px(32.))
                                 .flex_none()
                                 .text_right()
-                                .text_size(text::MICRO.size)
+                                .text_size(text::LABEL.size)
                                 .font_family(text::MONO_FAMILY)
                                 .text_color(k.text(TextStep::T500))
                                 .child(if ready {
@@ -667,14 +664,14 @@ impl Render for TracksPanel {
             EmptyState::new(ids::EMPTY, "No walk-in tracks yet")
                 .icon(KairoIcon::Music2)
                 .body("Music for before and after the service. It plays on this Mac, from a folder next to your Media.")
-                .action(Button::new(ids::ADD_FIRST).cursor_pointer().primary().xsmall().icon(Icon::new(KairoIcon::Plus)).label("Add tracks").disabled(busy).on_click(move |_, _, cx| add_first.update(cx, |p, cx| p.add(cx))))
+                .action(Button::new(ids::ADD_FIRST).primary().xsmall().icon(Icon::new(KairoIcon::Plus)).label("Add tracks").disabled(busy).on_click(move |_, _, cx| add_first.update(cx, |p, cx| p.add(cx))))
                 .compact()
                 .into_any_element()
         } else {
             v_flex()
                 .children(items.iter().enumerate().map(|(i, item)| {
                     div()
-                        .when(i > 0, |d| d.border_t_1().border_color(k.panel_border))
+                        .when(i > 0, |d| d.border_t_1().border_color(k.ink(0.085)))
                         .child(self.render_item(item, window, cx))
                 }))
                 .into_any_element()
@@ -687,7 +684,7 @@ impl Render for TracksPanel {
             .pt_3()
             .child(
                 h_flex()
-                    .min_h(px(26.))
+                    .min_h(metrics::section_header_height())
                     .items_center()
                     .gap_1()
                     .px_0p5()
@@ -699,7 +696,6 @@ impl Render for TracksPanel {
                     )
                     .child(
                         Button::new(ids::RESCAN)
-                            .cursor_pointer()
                             .ghost()
                             .xsmall()
                             .icon(Icon::new(KairoIcon::RefreshCw))
@@ -710,7 +706,6 @@ impl Render for TracksPanel {
                     )
                     .child(
                         Button::new(ids::FOLDER)
-                            .cursor_pointer()
                             .ghost()
                             .xsmall()
                             .icon(Icon::new(KairoIcon::FolderOpen))
@@ -724,7 +719,6 @@ impl Render for TracksPanel {
                     .when(!items.is_empty(), |d| {
                         d.child(
                             Button::new(ids::ADD)
-                                .cursor_pointer()
                                 .outline()
                                 .xsmall()
                                 .icon(Icon::new(KairoIcon::Plus))
@@ -744,15 +738,7 @@ impl Render for TracksPanel {
                     .text_color(k.danger_text)
                     .child(e.to_owned())
             }))
-            .child(
-                div()
-                    .overflow_hidden()
-                    .rounded(radius::md())
-                    .bg(k.surface_secondary)
-                    .border_1()
-                    .border_color(k.panel_border)
-                    .child(list),
-            )
+            .child(list)
     }
 }
 

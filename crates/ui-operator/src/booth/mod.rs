@@ -23,7 +23,8 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::{App, AppContext, Context, Entity, EventEmitter, Task, Window};
 use kairo_domain::keyboard_shortcuts::{
-    ShortcutKeyEvent, browser_key, command_for_shortcut, shortcut_from_event,
+    ShortcutKeyEvent, bindings_for, browser_key, command_for_shortcut, shortcut_from_event,
+    shortcut_label,
 };
 use kairo_domain::program::{PresentationSettings, ProgramState};
 use kairo_domain::scripture::live_progress::{
@@ -96,6 +97,8 @@ pub enum BoothEvent {
     Toast(String),
     /// A program request failed (`report` → `window.alert`).
     Alert(String),
+    /// The input level moved.
+    Level,
 }
 
 /// The tool shown under the monitor (`useBoothToolboxStore.tab`).
@@ -177,6 +180,10 @@ pub struct Booth {
     pub(crate) pending_auto: Vec<PendingAutoPresent>,
     auto_tasks: HashMap<String, Task<()>>,
     pub(crate) projection: Option<(String, String)>,
+    /// The card being sent, or the one that did not go.
+    pub(crate) sending: Option<Sending>,
+    /// The Operator page is in front: its keys act only then.
+    keys_on: bool,
     /// Whether the last pointer press was on a verse card, so the clicker's
     /// next and previous present as well as select (`controllingCards`).
     pub(crate) cards_in_control: bool,
@@ -242,6 +249,8 @@ impl Booth {
             pending_auto: Vec::new(),
             auto_tasks: HashMap::new(),
             projection: None,
+            sending: None,
+            keys_on: true,
             cards_in_control: false,
             queue: Vec::new(),
             queue_busy: None,
@@ -337,6 +346,40 @@ impl Booth {
     }
     pub fn projection(&self) -> Option<&(String, String)> {
         self.projection.as_ref()
+    }
+    /// What is happening to this card on its way to the screens.
+    pub fn sending(&self, id: &str) -> Option<&Sending> {
+        self.sending.as_ref().filter(|s| s.id() == id)
+    }
+    /// The card the next press sends, and the command that sends it: Approve for
+    /// the picked card, else the first. Once that one is on screen, Next, while
+    /// it presents as well as selects.
+    pub fn next_up(&self) -> Option<(String, ShortcutCommand)> {
+        let target = self.approve_target()?;
+        let projected = self.projected();
+        if !projected.contains(&target) {
+            return Some((target, ShortcutCommand::Approve));
+        }
+        navigate_operator_suggestion_id(&self.visible_ids(), self.selected.as_deref(), 1)
+            .filter(|id| self.cards_in_control && !projected.contains(id))
+            .map(|id| (id, ShortcutCommand::Next))
+    }
+    /// The operator's own key for a command, as a key cap shows it.
+    pub fn key_for(&self, command: ShortcutCommand) -> Option<String> {
+        bindings_for(command, &self.shortcuts)
+            .first()
+            .map(|key| shortcut_label(key))
+    }
+    fn approve_target(&self) -> Option<String> {
+        self.selected
+            .clone()
+            .filter(|id| self.suggestions.iter().any(|s| &s.id == id))
+            .or_else(|| self.visible_ids().into_iter().next())
+    }
+    /// Turns the operator's shortcuts on with the Operator page and off with
+    /// any other page or window in front of it.
+    pub fn set_keys_on(&mut self, on: bool) {
+        self.keys_on = on;
     }
     pub fn pending_auto(&self) -> &[PendingAutoPresent] {
         &self.pending_auto
@@ -548,7 +591,15 @@ impl Booth {
                     self.retranslate(row.passage_id, cards, row.translation, cx);
                 }
             }
-            BoothFeed::Level(level) => self.level = level,
+            // Many a second, and only the meter shows it: tell the meter, not
+            // every panel that watches the booth.
+            BoothFeed::Level(level) => {
+                if self.level != level {
+                    self.level = level;
+                    cx.emit(BoothEvent::Level);
+                }
+                return;
+            }
             BoothFeed::Program(state) => self.set_program(state),
             BoothFeed::Presentation(presentation) => self.presentation = presentation,
             BoothFeed::Licence(licence) => {
@@ -604,7 +655,7 @@ impl Booth {
                 } else {
                     now.reference.clone()
                 };
-                self.projection = Some((reference, now.text.clone()));
+                self.go_live(&reference, &now.text);
             }
             (None, Some(_)) => self.projection = None,
             _ => {}
@@ -806,12 +857,10 @@ impl Booth {
         self.auto_tasks.insert(pending.suggestion_id, task);
     }
 
-    /// The core presented a countdown's verse: follow it here.
+    /// A countdown ran out. The program says when its verse is live: the
+    /// core may still have held it back.
     fn auto_present_landed(&mut self, id: &str) {
         self.auto_tasks.remove(id);
-        if let Some(sug) = self.suggestions.iter().find(|s| s.id == id).cloned() {
-            self.go_live(&sug.reference, &joined(&sug));
-        }
         self.pending_auto.retain(|p| p.suggestion_id != id);
     }
 
@@ -878,19 +927,55 @@ impl Booth {
     /// `handleApproveSuggestion`.
     pub fn approve(&mut self, id: &str, cx: &mut Context<Self>) {
         self.selected = Some(id.to_owned());
-        if let Some(sug) = self.suggestions.iter().find(|s| s.id == id).cloned() {
-            self.go_live(&sug.reference, &joined(&sug));
-        }
+        self.sending = Some(Sending::Waiting(id.to_owned()));
         let id = id.to_owned();
         self.call(
             BoothCall::Approve(id.clone()),
             cx,
-            move |this, result, _| match result {
-                Ok(_) => this.pending_auto.retain(|p| p.suggestion_id != id),
-                Err(error) => tracing::error!(%error, "[Operator] present failed"),
+            move |this, result, cx| match result {
+                Ok(_) => this.sent(&id),
+                // The core no longer holds this card, but the operator sees
+                // it and asked for it: send the card itself.
+                Err(error) => {
+                    tracing::warn!(%error, "[Operator] card not waiting, sending it directly");
+                    this.send_directly(id, cx);
+                }
             },
         );
         cx.notify();
+    }
+
+    fn send_directly(&mut self, id: String, cx: &mut Context<Self>) {
+        let Some(card) = self.suggestions.iter().find(|s| s.id == id).cloned() else {
+            self.sending = None;
+            return;
+        };
+        self.call(
+            BoothCall::PresentDirectly(card),
+            cx,
+            move |this, result, _| match result {
+                Ok(_) => this.sent(&id),
+                Err(error) => {
+                    tracing::error!(%error, "[Operator] present failed");
+                    if this.sending(&id).is_some() {
+                        this.sending = Some(Sending::Failed(id));
+                    }
+                }
+            },
+        );
+    }
+
+    /// The core took the card. A later press may already be on its way, and
+    /// then that one is what goes live.
+    fn sent(&mut self, id: &str) {
+        self.pending_auto.retain(|p| p.suggestion_id != id);
+        if self.sending(id).is_none() {
+            return;
+        }
+        self.sending = None;
+        if let Some(sug) = self.suggestions.iter().find(|s| s.id == id).cloned() {
+            self.go_live(&sug.reference, &joined(&sug));
+        }
     }
 
     /// `handleDismissSuggestion`.
@@ -1353,11 +1438,15 @@ impl Booth {
 
     /// `handleClearText`.
     pub fn clear_text(&mut self, cx: &mut Context<Self>) {
-        self.call(BoothCall::ClearText, cx, |this, result, _| {
-            if let Err(error) = result {
+        self.call(BoothCall::ClearText, cx, |this, result, cx| match result {
+            Ok(_) => this.projection = None,
+            // Still on the screens, so it stays marked live.
+            Err(error) => {
                 tracing::error!(%error, "[Operator] clear failed");
+                cx.emit(BoothEvent::Toast(
+                    "The text is still on screen. Try Clear text again.".into(),
+                ));
             }
-            this.projection = None;
         });
     }
 
@@ -1532,7 +1621,7 @@ impl Booth {
         typing: bool,
         cx: &mut Context<Self>,
     ) -> bool {
-        if typing || modifiers.repeat || self.key_prompt_open {
+        if typing || modifiers.repeat || self.key_prompt_open || !self.keys_on {
             return false;
         }
         if (modifiers.ctrl || modifiers.meta)
@@ -1584,21 +1673,33 @@ impl Booth {
             ShortcutCommand::Auto => self.toggle_auto_mode(cx),
             ShortcutCommand::Clear => self.clear_text(cx),
             ShortcutCommand::Approve => {
-                let id = self
-                    .selected
-                    .clone()
-                    .or_else(|| self.visible_ids().into_iter().next());
-                if let Some(id) = id {
+                if let Some(id) = self.approve_target() {
                     self.approve(&id, cx);
                 }
             }
             ShortcutCommand::Dismiss => {
-                if let Some(first) = self.suggestions.first().map(|s| s.id.clone()) {
-                    self.dismiss(&first, cx);
+                if let Some(id) = self.approve_target() {
+                    self.dismiss(&id, cx);
                 }
             }
         }
         true
+    }
+}
+
+/// A card on its way to the screens.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Sending {
+    Waiting(String),
+    /// It is not on the screens; pressing it again retries.
+    Failed(String),
+}
+
+impl Sending {
+    fn id(&self) -> &str {
+        match self {
+            Self::Waiting(id) | Self::Failed(id) => id,
+        }
     }
 }
 
@@ -1718,7 +1819,7 @@ impl BoothViews {
         let detected = self.detected.clone();
         let toolbox = self.toolbox.clone();
         workspace.update(cx, |w, cx| {
-            w.set_transcript(Some(transcript.into()), cx);
+            w.set_transcript(Some(transcript), cx);
             w.set_content(Some(detected.into()), cx);
             let rail = w.rail().clone();
             rail.update(cx, |r, cx| r.set_toolbox(Some(toolbox.into()), cx));

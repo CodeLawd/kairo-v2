@@ -31,7 +31,6 @@ pub fn save_bar(
         .pt_1()
         .child(
             Button::new(SharedString::from(crate::window::ids::save(section.id())))
-                .cursor_pointer()
                 .small()
                 .icon(Icon::new(if saved {
                     KairoIcon::CheckCircle
@@ -67,7 +66,6 @@ pub fn button(
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Button {
     Button::new(id)
-        .cursor_pointer()
         .kairo_size()
         .label(label)
         .disabled(disabled)
@@ -95,7 +93,7 @@ pub fn avatar(initials: Option<String>, size: f32, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// A notice line with a warning glyph (`AlertTriangle` on a tertiary card).
+/// A notice line with an amber sign.
 pub fn notice(id: impl Into<ElementId>, message: impl Into<SharedString>, cx: &App) -> AnyElement {
     let k = cx.kairo();
     h_flex()
@@ -105,7 +103,7 @@ pub fn notice(id: impl Into<ElementId>, message: impl Into<SharedString>, cx: &A
         .gap(px(10.))
         .items_center()
         .rounded(kairo_ui_kit::tokens::radius::lg())
-        .bg(k.surface_tertiary)
+        .bg(k.surface_secondary)
         .px(px(14.))
         .py(px(10.))
         .text_size(text::XS.size)
@@ -114,7 +112,7 @@ pub fn notice(id: impl Into<ElementId>, message: impl Into<SharedString>, cx: &A
             Icon::new(KairoIcon::AlertTriangle)
                 .flex_shrink_0()
                 .size(px(14.))
-                .text_color(k.hue(kairo_ui_kit::Hue::Amber)),
+                .text_color(k.warning),
         )
         .child(div().flex_1().min_w_0().child(message.into()))
         .into_any_element()

@@ -7,7 +7,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use gpui_kit::test::TestWindowExt;
+use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::{
     AnyWindowHandle, AppContext, Bounds, Entity, TestAppContext, WindowBounds, WindowOptions, px,
     size,
@@ -220,6 +220,17 @@ fn click(cx: &mut TestAppContext, o: &Opened, id: &str) {
     let id: &'static str = Box::leak(id.to_owned().into_boxed_str());
     cx.update_window(o.handle, move |_, w, cx| w.click(id, cx))
         .unwrap();
+    draw(cx, o);
+}
+
+/// Presses a button of the question that is open.
+fn answer(cx: &mut TestAppContext, o: &Opened, label: &str) {
+    let label = label.to_owned();
+    cx.update_window(o.handle, move |_, w, cx| {
+        let id = w.find_by_label(&label).path().last().unwrap().clone();
+        w.click(id, cx);
+    })
+    .unwrap();
     draw(cx, o);
 }
 
@@ -437,6 +448,10 @@ fn props_add_rename_background_and_delete_one_on_screen(cx: &mut TestAppContext)
     // Deleting the prop on screen takes it down first.
     act(cx, &o, |e, cx| e.select_prop(Some("welcome".into()), cx));
     click(cx, &o, ids::REMOVE);
+    answer(cx, &o, "Cancel");
+    assert_eq!(presentation(cx, &o).props.len(), 3, "Cancel keeps it");
+    click(cx, &o, ids::REMOVE);
+    answer(cx, &o, "Delete");
     assert!(
         core.calls()
             .iter()
@@ -505,6 +520,7 @@ fn timers_are_designed_like_props_and_keep_their_readout(cx: &mut TestAppContext
     // Deleting the timer on screens moves screens to the next one.
     act(cx, &o, |e, cx| e.select_timer("timer-main", cx));
     click(cx, &o, ids::REMOVE);
+    answer(cx, &o, "Delete");
     assert!(
         core.calls()
             .iter()

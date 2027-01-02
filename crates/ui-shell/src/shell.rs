@@ -51,7 +51,7 @@ impl Overlay {
             Overlay::Settings => "Settings",
             Overlay::Screens => "Screens",
             Overlay::Props => "Props",
-            Overlay::Capture => "Capture Settings",
+            Overlay::Capture => "Capture settings",
             Overlay::SongSearch => "Search",
         }
     }

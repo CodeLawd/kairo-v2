@@ -1,7 +1,7 @@
 //! One verse card (`VerseThemePreview` in the grid): the slide with the
 //! whole projected theme (background, shapes and text; the checkerboard when
-//! the background is transparent), and a black label bar under it. Square,
-//! borderless unless live or picked (owner design, 2026-11-16, DECISIONS 113).
+//! the background is transparent), and its reference and state under it. The
+//! frame is always there, clear unless live or picked.
 //! The Live monitor is the engine's own frame (076).
 
 use std::cell::RefCell;
@@ -11,20 +11,26 @@ use std::sync::Arc;
 
 use gpui_kit::StyledImage;
 use gpui_kit::base::TestSupportExt;
+use gpui_kit::component::Icon;
 use gpui_kit::{
-    AnyElement, App, Bounds, ClickEvent, ElementId, FontWeight, InteractiveElement, IntoElement,
+    AnyElement, App, ClickEvent, ElementId, FontWeight, InteractiveElement, IntoElement,
     ParentElement, Pixels, RenderImage, RenderOnce, Role, SharedString, StatefulInteractiveElement,
-    Styled, Window, canvas, div, fill, img, point, prelude::FluentBuilder, px, relative, size,
+    Styled, Window, checkerboard, div, img, prelude::FluentBuilder, px, relative,
 };
 use kairo_core_gpui::thumbnails::{ElementPicture, element_picture};
 use kairo_domain::overlay::{
     MediaFit, OverlayBackgroundType, OverlayElement, OverlayElementKind, OverlayTheme,
 };
-use kairo_ui_kit::KairoThemeExt;
-use kairo_ui_kit::tokens::{TextStep, text};
+use kairo_ui_kit::components::status;
+use kairo_ui_kit::tokens::{Step, TextStep, radius, text};
+use kairo_ui_kit::{KairoIcon, KairoThemeExt};
 
 /// The checkerboard square, as the live monitor draws it.
 const SQUARE: f32 = 12.0;
+/// The frame round a slide.
+pub(crate) const FRAME: f32 = 2.0;
+/// The line under a slide.
+pub(crate) const LABEL_HEIGHT: f32 = 28.0;
 
 type OnClick = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
@@ -41,7 +47,10 @@ pub struct VerseCard {
     slide_height: Pixels,
     live: bool,
     current: bool,
+    picked: bool,
+    next: bool,
     sending: bool,
+    failed: bool,
     background: crate::backend::CardBackground,
     on_click: Option<OnClick>,
     /// Drawn in the verse's and the reference's theme frames instead of
@@ -49,7 +58,7 @@ pub struct VerseCard {
     layers: Option<EditLayers>,
     /// The slide's words as the output draws them, once drawn.
     words: Option<Arc<RenderImage>>,
-    /// No label bar under the slide.
+    /// No frame, and no line under the slide.
     bare: bool,
 }
 
@@ -65,7 +74,10 @@ impl VerseCard {
             slide_height: px(101.),
             live: false,
             current: false,
+            picked: false,
+            next: false,
             sending: false,
+            failed: false,
             background: Default::default(),
             on_click: None,
             layers: None,
@@ -92,18 +104,32 @@ impl VerseCard {
         self.slide_height = px(slide_height);
         self
     }
-    /// Red frame: on screen.
+    /// Red frame and the Live badge: on the screens.
     pub fn live(mut self, live: bool) -> Self {
         self.live = live;
         self
     }
-    /// White frame: the current or picked card.
+    /// Blue frame: the card the keys act on.
     pub fn current(mut self, current: bool) -> Self {
         self.current = current;
         self
     }
+    /// Blue frame and a tick: picked for a bulk action.
+    pub fn picked(mut self, picked: bool) -> Self {
+        self.picked = picked;
+        self
+    }
+    /// The card → sends.
+    pub fn next(mut self, next: bool) -> Self {
+        self.next = next;
+        self
+    }
     pub fn sending(mut self, sending: bool) -> Self {
         self.sending = sending;
+        self
+    }
+    pub fn failed(mut self, failed: bool) -> Self {
+        self.failed = failed;
         self
     }
     pub fn on_click(mut self, f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
@@ -132,7 +158,7 @@ impl VerseCard {
         self.words = words;
         self
     }
-    /// Just the slide, without the label bar.
+    /// Just the slide, without the frame and the line under it.
     pub fn bare(mut self, bare: bool) -> Self {
         self.bare = bare;
         self
@@ -206,43 +232,32 @@ pub fn verse_text_style(
     }
 }
 
-/// Paints the checkerboard over `bounds`.
-fn paint_checker(
-    bounds: Bounds<Pixels>,
-    light: gpui_kit::Hsla,
-    dark: gpui_kit::Hsla,
-    window: &mut Window,
-) {
-    window.paint_quad(fill(bounds, dark));
-    let step = px(SQUARE);
-    let cols = (f32::from(bounds.size.width) / SQUARE).ceil() as i32;
-    let rows = (f32::from(bounds.size.height) / SQUARE).ceil() as i32;
-    for y in 0..rows {
-        for x in 0..cols {
-            if (x + y) % 2 != 0 {
-                continue;
-            }
-            let origin = point(
-                bounds.origin.x + step * x as f32,
-                bounds.origin.y + step * y as f32,
-            );
-            let w = step.min(bounds.origin.x + bounds.size.width - origin.x);
-            let h = step.min(bounds.origin.y + bounds.size.height - origin.y);
-            window.paint_quad(fill(Bounds::new(origin, size(w, h)), light));
-        }
-    }
-}
-
 impl RenderOnce for VerseCard {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let k = *cx.kairo();
-        let (light, dark) = (k.checker_light, k.checker_dark);
+        // The pattern's squares are in device pixels.
+        let square = SQUARE * window.scale_factor();
+        let selected = self.current || self.picked;
         let frame = if self.live {
-            k.live
-        } else if self.current {
-            k.white
+            k.live_edge
+        } else if selected {
+            k.accent(Step::S500)
         } else {
-            k.white.opacity(0.12)
+            gpui_kit::transparent_black()
+        };
+        let inset = px(if self.bare { 0. } else { FRAME * 2. });
+        let slide_width = self.width - inset;
+        let group = SharedString::from("verse-card");
+        let tag = if self.live {
+            Some(status::live_badge(cx))
+        } else if self.sending {
+            Some(status::sending(cx))
+        } else if self.failed {
+            Some(status::not_sent(cx))
+        } else if self.next {
+            Some(status::next_tag(cx))
+        } else {
+            None
         };
         let background = self.background.clone();
         let themed = background.theme.clone();
@@ -260,42 +275,53 @@ impl RenderOnce for VerseCard {
             // Only a card that sends is a button (the edit preview is not).
             .when(self.on_click.is_some(), |d| {
                 d.role(Role::Button)
-                    .aria_label(SharedString::from(format!("Send {} live", self.reference)))
+                    .tab_index(0)
+                    .rounded(radius::sm())
+                    .focus_visible(move |s| {
+                        // Drawn outside, so the card's own frame keeps its meaning.
+                        s.bg(k.surface).shadow(vec![gpui_kit::BoxShadow {
+                            color: k.focus_ring(),
+                            offset: gpui_kit::point(px(0.), px(0.)),
+                            blur_radius: px(0.),
+                            spread_radius: px(2.),
+                            inset: false,
+                        }])
+                    })
+                    .aria_label(SharedString::from(format!(
+                        "Send {} live{}",
+                        self.reference,
+                        if self.live { ", live now" } else { "" }
+                    )))
+                    .aria_selected(self.picked)
             })
+            .group(group.clone())
             .relative()
             .flex()
             .flex_col()
             .flex_none()
             .w(self.width)
-            .overflow_hidden()
-            // A hairline at rest; live and picked cards keep a full border.
-            .border(if self.live || self.current {
-                px(1.)
-            } else {
-                px(0.5)
-            })
-            .border_color(frame)
-            .bg(gpui_kit::black())
-            .when(!self.live && !self.current, |d| {
-                d.hover(|s| s.border_color(k.white.opacity(0.3)))
-            })
             .when_some(self.on_click, |d, f| d.on_click(f))
             .child(
                 div()
                     .relative()
                     .w_full()
-                    .h(self.slide_height)
+                    .h(self.slide_height + inset)
                     .overflow_hidden()
+                    .when(!self.bare, |d| d.border_2().border_color(frame))
+                    .when(!self.bare && !self.live && !selected, |d| {
+                        d.group_hover(group, |s| s.border_color(k.ink(0.3)))
+                    })
+                    // Inside the frame, so a clear frame shows the page.
+                    .when(!checker, |d| {
+                        d.child(div().absolute().size_full().bg(gpui_kit::black()))
+                    })
                     .when(checker, |d| {
                         d.child(
-                            canvas(
-                                |_, _, _| {},
-                                move |bounds, _, window, _| {
-                                    paint_checker(bounds, light, dark, window)
-                                },
-                            )
-                            .absolute()
-                            .size_full(),
+                            div()
+                                .absolute()
+                                .size_full()
+                                .bg(k.checker_light)
+                                .child(div().size_full().bg(checkerboard(k.checker_dark, square))),
                         )
                     })
                     .when_some(background.color, |d, rgb| {
@@ -325,7 +351,7 @@ impl RenderOnce for VerseCard {
                             theme.as_deref(),
                             layers,
                             self.slide_reference.clone(),
-                            self.width,
+                            slide_width,
                             self.slide_height,
                             body,
                         )),
@@ -343,7 +369,7 @@ impl RenderOnce for VerseCard {
                             &theme,
                             text,
                             self.slide_reference.clone(),
-                            self.width,
+                            slide_width,
                             self.slide_height,
                         )),
                         _ => d.child(
@@ -378,13 +404,29 @@ impl RenderOnce for VerseCard {
                                         div()
                                             .text_size(text::LABEL.size)
                                             .italic()
-                                            .text_color(k.text(TextStep::T500))
+                                            .text_color(k.white.opacity(0.7))
                                             .child("Verse text unavailable"),
                                     ),
                                 }),
                         ),
                     })
-                    .children(above),
+                    .children(above)
+                    .when(self.picked, |d| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .left(px(6.))
+                                .top(px(6.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .size_4()
+                                .rounded(radius::sm())
+                                .bg(k.control_accent)
+                                .text_color(k.on_accent)
+                                .child(Icon::new(KairoIcon::Check).size_2p5()),
+                        )
+                    }),
             )
             .when(!self.bare, |d| {
                 d.child(
@@ -392,10 +434,14 @@ impl RenderOnce for VerseCard {
                         .flex()
                         .items_center()
                         .gap_2()
-                        .h(px(34.))
-                        .px_3()
-                        .bg(gpui_kit::black())
-                        .text_size(text::SM.size)
+                        .h(px(LABEL_HEIGHT))
+                        .px_1p5()
+                        .map(|d| match (self.live, selected) {
+                            (true, _) => d.bg(k.live_tint()),
+                            (_, true) => d.bg(k.row_selected()),
+                            _ => d,
+                        })
+                        .text_size(text::XS.size)
                         .text_color(k.text(TextStep::T200))
                         .child(
                             div()
@@ -405,27 +451,18 @@ impl RenderOnce for VerseCard {
                                 .font_weight(FontWeight::MEDIUM)
                                 .child(self.reference),
                         )
-                        .child(
-                            div()
+                        .child(match tag {
+                            Some(tag) => tag,
+                            None => div()
                                 .flex_none()
+                                .text_size(text::LABEL.size)
                                 .text_color(k.text(TextStep::T500))
                                 .child(self.number.to_string()),
+                        })
+                        .when(
+                            self.next && !self.sending && !self.failed && self.width >= px(200.),
+                            |d| d.child(status::key_cap("→", cx)),
                         ),
-                )
-            })
-            .when(self.sending, |d| {
-                d.child(
-                    div()
-                        .absolute()
-                        .top_1p5()
-                        .right_1p5()
-                        .px_1p5()
-                        .py_0p5()
-                        .bg(k.surface_elevated)
-                        .text_size(text::MICRO.size)
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(k.text_primary)
-                        .child("SENDING"),
                 )
             })
     }

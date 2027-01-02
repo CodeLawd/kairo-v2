@@ -14,7 +14,7 @@ pub const SHORTCUT_COMMANDS: [ShortcutDefinition; 7] = [
         id: ShortcutCommand::Search,
         label: "Focus search",
         group: "Navigation",
-        defaults: &["Mod+f"],
+        defaults: &["Mod+k"],
     },
     ShortcutDefinition {
         id: ShortcutCommand::Previous,
@@ -153,8 +153,11 @@ pub fn command_for_shortcut(
     shortcut: &str,
     bindings: &ShortcutBindings,
 ) -> Option<ShortcutCommand> {
+    // Search comes last: its default moved to Mod+k, which an operator may
+    // already have given to another command.
     SHORTCUT_COMMANDS
         .iter()
+        .rev()
         .find(|command| bindings_for(command.id, bindings).contains(&shortcut))
         .map(|command| command.id)
 }

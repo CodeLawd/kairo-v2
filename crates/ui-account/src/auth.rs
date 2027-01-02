@@ -349,10 +349,10 @@ impl AuthPanel {
                 div()
                     .text_size(text::XS.size)
                     .text_color(k.text(TextStep::T500))
-                    .child("Check that the browser shows this same code. Kairo will finish signing in automatically."),
+                    .child("Check that the browser shows this same code. Kairo then signs in by itself."),
             )
             .child(
-                Button::new(ids::PAIRING_REOPEN).cursor_pointer()
+                Button::new(ids::PAIRING_REOPEN)
                     .label("Open browser again")
                     .on_click(cx.listener(move |this, _, _, cx| {
                         let path = format!("/activate?userCode={}", encode_uri_component(&reopen));
@@ -411,7 +411,6 @@ impl Render for AuthPanel {
             .gap_3()
             .child(
                 Button::new(ids::GOOGLE)
-                    .cursor_pointer()
                     .w_full()
                     .large()
                     .outline()
@@ -508,7 +507,6 @@ impl Render for AuthPanel {
             .child(
                 // Setup's own primary, the same on every page.
                 Button::new(ids::SUBMIT)
-                    .cursor_pointer()
                     .custom(
                         ButtonCustomVariant::new(cx)
                             .color(ob.cta.0)

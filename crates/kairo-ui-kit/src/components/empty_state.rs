@@ -86,18 +86,13 @@ impl RenderOnce for EmptyState {
             })
             .children(self.icon.map(|icon| {
                 div()
-                    .flex()
                     .flex_none()
-                    .items_center()
-                    .justify_center()
-                    .rounded_full()
-                    .bg(k.ink(0.07))
-                    .text_color(k.text(TextStep::T300))
+                    .text_color(k.text(TextStep::T500))
                     .map(|d| {
                         if compact {
-                            d.size_9().mb_2().child(Icon::new(icon).size_4())
+                            d.mb_2().child(Icon::new(icon).size_5())
                         } else {
-                            d.size_12().mb_4().child(Icon::new(icon).size_5())
+                            d.mb_3().child(Icon::new(icon).size_7())
                         }
                     })
             }))

@@ -33,7 +33,6 @@ pub fn text_button(
     Button::new(id)
         .ghost()
         .small()
-        .cursor_pointer()
         .label(label_)
         .text_color(color)
         .disabled(disabled)

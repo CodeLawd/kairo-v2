@@ -176,6 +176,10 @@ pub struct Teleprompter {
     font_slider: Entity<SliderState>,
     preview_scroll: ScrollHandle,
     busy: bool,
+    /// A send to the screen is under way.
+    sending: bool,
+    /// The last send failed: `error` then shows beside the screen it was for.
+    not_sent: bool,
     error: Option<String>,
     focus: FocusHandle,
     /// The media dock under the page (as Bible and Lyrics draw it).
@@ -302,6 +306,8 @@ impl Teleprompter {
             font_slider,
             preview_scroll: ScrollHandle::new(),
             busy: false,
+            sending: false,
+            not_sent: false,
             error: None,
             focus: cx.focus_handle(),
             media_dock: None,
@@ -409,15 +415,18 @@ impl Teleprompter {
             request,
             Request::Status | Request::Transport(_) | Request::Layout(_)
         );
+        let status = matches!(request, Request::Status);
+        let sends = matches!(request, Request::Publish { .. } | Request::GoLive { .. });
         if !quiet {
             if self.busy {
                 return;
             }
             self.busy = true;
+            self.sending = sends;
+            self.not_sent = false;
             self.error = None;
             cx.notify();
         }
-        let status = matches!(request, Request::Status);
         let (tx, rx) = futures_channel::oneshot::channel();
         self.backend.request(
             request,
@@ -432,6 +441,8 @@ impl Teleprompter {
             let _ = entity.update_in(cx, |this, window, cx| {
                 if !quiet {
                     this.busy = false;
+                    this.sending = false;
+                    this.not_sent = sends && result.is_err();
                 }
                 this.reply(result, status, window, cx);
                 cx.notify();
@@ -584,6 +595,7 @@ impl Teleprompter {
         self.body
             .update(cx, |input, cx| input.set_value(body, window, cx));
         self.error = None;
+        self.not_sent = false;
         cx.notify();
     }
 
@@ -598,6 +610,7 @@ impl Teleprompter {
             None
         };
         if let Some(error) = error {
+            self.not_sent = false;
             self.error = Some(error.into());
             cx.notify();
             return None;
@@ -967,7 +980,8 @@ impl Render for Teleprompter {
             .child(
                 v_flex()
                     .flex_1()
-                    .min_w_0()
+                    // The list at 200 and the editor at 360: the live panel gives way first.
+                    .min_w(px(560.))
                     .h_full()
                     .child(
                         h_flex()
@@ -975,7 +989,13 @@ impl Render for Teleprompter {
                             .w_full()
                             .min_h_0()
                             .child(self.library(window, cx))
-                            .child(v_flex().flex_1().min_w_0().h_full().child(self.editor(cx))),
+                            .child(
+                                v_flex()
+                                    .flex_1()
+                                    .min_w(px(360.))
+                                    .h_full()
+                                    .child(self.editor(cx)),
+                            ),
                     )
                     .children(self.media_dock.clone()),
             )

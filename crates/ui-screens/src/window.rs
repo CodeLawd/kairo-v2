@@ -18,7 +18,7 @@ use kairo_ui_kit::components::{
     ModalLayout, MovableDialog, MovableDialogEvent, TrafficLights, confirm, messages, modal_path,
     section_heading,
 };
-use kairo_ui_kit::tokens::{Appearance, TextStep, radius, text};
+use kairo_ui_kit::tokens::{TextStep, radius, text};
 use kairo_ui_kit::{KairoIcon, KairoThemeExt};
 use serde_json::json;
 use std::{collections::VecDeque, sync::Arc, time::Instant};
@@ -629,6 +629,7 @@ impl ScreensWindow {
                 };
                 let e = entity.clone();
                 let toggle = crate::fields::toggle(
+                    cx,
                     format!("screens-group-{stage}"),
                     if stage {
                         "Turn all Stage screens on or off"
@@ -678,7 +679,6 @@ impl ScreensWindow {
                 let add = if stage {
                     let e = e.clone();
                     Button::new("screens-add-true")
-                        .cursor_pointer()
                         .small()
                         .ghost()
                         .icon(KairoIcon::Plus)
@@ -688,7 +688,6 @@ impl ScreensWindow {
                         .into_any_element()
                 } else {
                     Button::new("screens-add-false")
-                        .cursor_pointer()
                         .small()
                         .ghost()
                         .icon(KairoIcon::Plus)
@@ -712,7 +711,7 @@ impl ScreensWindow {
                         .into_any_element()
                 };
                 // Rows as `SidebarRow`: name, then the display, card or kind,
-                // and the status as a dot (its text in the tooltip).
+                // and the status as a sign and words.
                 let rows: Vec<(String, String, String, String, String, bool)> = if stage {
                     settings
                         .presentation
@@ -779,7 +778,6 @@ impl ScreensWindow {
                             .compact()
                             .action(
                                 Button::new("screens-empty-add")
-                                    .cursor_pointer()
                                     .small()
                                     .icon(KairoIcon::Plus)
                                     .label("Add a screen")
@@ -798,28 +796,31 @@ impl ScreensWindow {
                     let selected = self.selected.as_ref() == Some(&key);
                     let remove_entity = entity.clone();
                     let remove_key = key.clone();
-                    let dot = match model::tone(&status, stage) {
-                        model::Tone::Live => k.live,
-                        model::Tone::Warn => k.text(TextStep::T400),
-                        model::Tone::Off => k.text(TextStep::T600),
-                    };
+                    let line = model::status_line(&status, &detail);
                     let hover = k.ink(0.05);
                     let row = h_flex()
                         .id(SharedString::from(format!("screens-row-{key}")))
                         .test_support()
                         .role(Role::Button)
-                        .aria_label(SharedString::from(format!("{name}: {detail}, {status}")))
+                        .aria_label(SharedString::from(format!("{name}: {line}")))
+                        .aria_selected(selected)
+                        .tab_index(0)
                         .relative()
                         .overflow_hidden()
                         .w_full()
                         .items_center()
                         .gap_2()
-                        .rounded(radius::md())
-                        .px(px(10.))
-                        .py(px(6.))
-                        .cursor_pointer()
-                        .when(selected, |el| el.bg(k.row_fill(false)))
-                        .when(!selected, |el| el.hover(move |s| s.bg(hover)))
+                        .rounded(radius::sm())
+                        .border_1()
+                        .border_color(gpui_kit::transparent_black())
+                        .px(px(9.))
+                        .py(px(5.))
+                        .when(selected, |el| el.bg(k.row_selected()))
+                        .when(!selected, |el| {
+                            el.hover(move |s| s.bg(hover))
+                                .active(move |s| s.bg(k.ink(0.1)))
+                        })
+                        .focus_visible(move |s| s.border_color(k.focus_ring()))
                         .on_click(move |_, w, cx| {
                             e.update(cx, |t, cx| t.select(target.clone(), w, cx))
                         })
@@ -835,40 +836,24 @@ impl ScreensWindow {
                                 .child(
                                     div()
                                         .truncate()
-                                        .text_size(px(13.))
-                                        .text_color(if selected {
+                                        .text_size(text::XS.size)
+                                        .text_color(if selected || on {
                                             k.text_primary
-                                        } else if !on {
-                                            k.text(TextStep::T500)
                                         } else {
-                                            k.text(TextStep::T200)
+                                            k.text(TextStep::T400)
                                         })
                                         .child(name),
                                 )
-                                .child(
-                                    div()
-                                        .line_clamp(2)
-                                        .text_ellipsis()
-                                        .text_size(px(11.))
-                                        .text_color(if selected {
-                                            k.text(TextStep::T300)
-                                        } else {
-                                            k.text(TextStep::T500)
-                                        })
-                                        .child(detail),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .id(SharedString::from(format!("screens-dot-{key}")))
-                                .size(px(6.))
-                                .flex_shrink_0()
-                                .rounded_full()
-                                .bg(dot)
-                                .tooltip(move |w, cx| {
-                                    gpui_kit::component::tooltip::Tooltip::new(status.clone())
-                                        .build(w, cx)
-                                }),
+                                .child(status_label(
+                                    model::tone(&status),
+                                    line,
+                                    if selected {
+                                        k.text(TextStep::T300)
+                                    } else {
+                                        k.text(TextStep::T400)
+                                    },
+                                    cx,
+                                )),
                         )
                         .context_menu(move |menu, _, _| {
                             let e = remove_entity.clone();
@@ -911,17 +896,23 @@ impl ScreensWindow {
                         .test_support()
                         .role(Role::Button)
                         .aria_label(SharedString::new_static(label))
+                        .tab_index(0)
+                        .border_1()
+                        .border_color(gpui_kit::transparent_black())
+                        .focus_visible(move |s| s.border_color(k.focus_ring()))
                         .w_full()
                         .h_7()
                         .items_center()
                         .gap_2()
-                        .px(px(10.))
-                        .rounded(radius::md())
+                        .px(px(9.))
+                        .rounded(radius::sm())
                         .text_size(text::XS.size)
                         .text_color(k.text_primary)
-                        .cursor_pointer()
-                        .when(current, |el| el.bg(k.row_fill(false)))
-                        .when(!current, |el| el.hover(move |s| s.bg(k.ink(0.05))))
+                        .when(current, |el| el.bg(k.row_selected()))
+                        .when(!current, |el| {
+                            el.hover(move |s| s.bg(k.ink(0.05)))
+                                .active(move |s| s.bg(k.ink(0.1)))
+                        })
                         .child(Icon::new(icon).size(px(15.)))
                         .child(label)
                 };
@@ -965,7 +956,6 @@ impl ScreensWindow {
                             .pt_2()
                             .child(
                                 Button::new("screens-test")
-                                    .cursor_pointer()
                                     .small()
                                     .flex_1()
                                     .label("Test verse")
@@ -976,7 +966,6 @@ impl ScreensWindow {
                             )
                             .child(
                                 Button::new("screens-clear")
-                                    .cursor_pointer()
                                     .small()
                                     .label("Clear")
                                     .disabled(self.busy)
@@ -1038,7 +1027,6 @@ impl ScreensWindow {
                 .child("Loading screens…")
                 .child(
                     Button::new("screens-retry")
-                        .cursor_pointer()
                         .label("Retry")
                         .on_click(cx.listener(|t, _, w, cx| t.load(w, cx))),
                 )
@@ -1087,9 +1075,8 @@ impl ScreensWindow {
         } else {
             tabs[0].into()
         };
-        // `Detail`: the display or card (else the kind), then the status
-        // unless it is live.
-        let status = if let Some(o) = &output {
+        // The status, then the display or card (else the kind).
+        let (status, detail) = if let Some(o) = &output {
             let text = self.output_status(o);
             let resolution = match o.kind {
                 OverlayOutputKind::Screen => Some(model::describe_binding(
@@ -1101,11 +1088,9 @@ impl ScreensWindow {
                 OverlayOutputKind::Device => model::describe_card(o, &snapshot.devices),
                 _ => None,
             };
-            model::subtitle(
-                resolution.as_deref(),
-                model::kind_title(o.kind),
-                &text,
-                model::tone(&text, false) == model::Tone::Live,
+            (
+                text,
+                resolution.unwrap_or_else(|| model::kind_title(o.kind).into()),
             )
         } else if let Some(s) = &stage {
             let text = if s.enabled {
@@ -1119,17 +1104,11 @@ impl ScreensWindow {
                 &s.display_size,
                 &snapshot.displays,
             );
-            model::subtitle(
-                Some(&resolution),
-                "Stage display",
-                &text,
-                model::tone(&text, true) == model::Tone::Live,
-            )
+            (text, resolution)
         } else {
-            String::new()
+            Default::default()
         };
         let k = *cx.kairo();
-        let dark = k.appearance == Appearance::Dark;
         let name = Input::new(&self.name)
             .kairo_size()
             .small()
@@ -1145,8 +1124,13 @@ impl ScreensWindow {
                 div()
                     .flex_none()
                     .max_w(px(300.))
-                    .truncate()
-                    .child(crate::fields::muted(status, cx)),
+                    .overflow_hidden()
+                    .child(status_label(
+                        model::tone(&status),
+                        model::status_line(&status, &detail),
+                        k.text(TextStep::T400),
+                        cx,
+                    )),
             );
         let entity = cx.entity();
         let tabs = kairo_ui_kit::components::SegmentedControl::new("screens-tabs", "Settings")
@@ -1180,7 +1164,6 @@ impl ScreensWindow {
                 .ports
                 .iter()
                 .find(|p| p.id == o.device_port_id);
-            let sending = o.enabled && snapshot.devices.outputs.get(&o.id).is_some_and(|s| s.ready);
             Some(
                 div()
                     .h(px(190.))
@@ -1196,14 +1179,7 @@ impl ScreensWindow {
                             .rounded(px(4.))
                             .bg(k.surface_display.opacity(0.85))
                             .border_1()
-                            .border_color(if sending {
-                                k.live
-                            } else if dark {
-                                k.white.opacity(0.32)
-                            } else {
-                                gpui_kit::black().opacity(0.25)
-                            })
-                            .shadow_md()
+                            .border_color(k.ink(0.3))
                             .px_3()
                             .py_2()
                             .text_center()
@@ -1252,6 +1228,37 @@ impl ScreensWindow {
             )
             .into_any_element()
     }
+}
+/// A sign and words for where a screen stands: a dot, a ring or an amber
+/// triangle. The words wrap to a second line in the sidebar.
+fn status_label(tone: model::Tone, words: String, color: Hsla, cx: &App) -> gpui_kit::Div {
+    let k = cx.kairo();
+    let fault = tone == model::Tone::Fault;
+    let dot = || div().flex_none().mt(px(5.)).size(px(7.)).rounded_full();
+    h_flex()
+        .items_start()
+        .gap_1p5()
+        .text_size(text::LABEL.size)
+        .line_height(text::LABEL.line_height)
+        .text_color(if fault { k.warning } else { color })
+        .children(match tone {
+            model::Tone::On => Some(dot().bg(k.success_text).into_any_element()),
+            model::Tone::Off => Some(
+                dot()
+                    .border_1()
+                    .border_color(k.text(TextStep::T500))
+                    .into_any_element(),
+            ),
+            model::Tone::Fault => Some(
+                Icon::new(KairoIcon::AlertTriangle)
+                    .flex_none()
+                    .mt(px(2.))
+                    .size_3()
+                    .into_any_element(),
+            ),
+            model::Tone::Checking => None,
+        })
+        .child(div().min_w_0().line_clamp(2).text_ellipsis().child(words))
 }
 fn capitalize(s: &str) -> String {
     let mut chars = s.chars();
@@ -1351,7 +1358,7 @@ impl Render for ScreensWindow {
                                         .role(Role::Alert)
                                         .p_3()
                                         .text_size(text::XS.size)
-                                        .text_color(k.destructive)
+                                        .text_color(k.danger_text)
                                         .child(e),
                                 )
                             })

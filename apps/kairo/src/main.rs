@@ -220,10 +220,14 @@ fn open_operator_window(
         None,
         cx,
     );
+    #[cfg(feature = "dev-hooks")]
+    let window_size = benchmark::window_size().unwrap_or(DEFAULT_SIZE);
+    #[cfg(not(feature = "dev-hooks"))]
+    let window_size = DEFAULT_SIZE;
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
             None,
-            size(px(DEFAULT_SIZE.0), px(DEFAULT_SIZE.1)),
+            size(px(window_size.0), px(window_size.1)),
             cx,
         ))),
         window_min_size: Some(size(px(MIN_SIZE.0), px(MIN_SIZE.1))),
@@ -231,7 +235,7 @@ fn open_operator_window(
             title: Some("Kairo".into()),
             // macOS: the window buttons sit in the header (`hiddenInset`).
             appears_transparent: cfg!(target_os = "macos"),
-            traffic_light_position: Some(point(px(18.), px(24.))),
+            traffic_light_position: Some(point(px(11.), px(19.))),
         }),
         app_id: Some(APP_ID.into()),
         ..Default::default()
@@ -434,6 +438,19 @@ fn open_operator_window(
         .detach();
         let booth_views =
             booth::install(booth_backend, &workspace, &shell, booth_account, window, cx);
+        {
+            // Space, Delete and Esc belong to the page in front.
+            let booth = booth_views.booth.clone();
+            let sync = move |shell: gpui_kit::Entity<ui_shell::Shell>, cx: &mut gpui_kit::App| {
+                let shell = shell.read(cx);
+                let on = shell.route() == ui_shell::Route::Operator
+                    && !shell.covered()
+                    && !shell.quit_open();
+                booth.update(cx, |b, _| b.set_keys_on(on));
+            };
+            sync(shell.clone(), cx);
+            cx.observe(&shell, sync).detach();
+        }
         let tracks_backend: Arc<dyn ui_media::tracks::TracksBackend> =
             Arc::new(tracks::ServicesTracks::new(tracks_services.clone()));
         tracks::install(tracks_backend, &tracks_services, &booth_views, window, cx);

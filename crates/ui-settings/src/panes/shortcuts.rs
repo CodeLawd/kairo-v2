@@ -7,6 +7,7 @@ use crate::widgets;
 use crate::window::SettingsWindow;
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::kbd::Kbd;
 use gpui_kit::component::{Disableable, Sizable, h_flex, v_flex};
 use gpui_kit::{
     AnyElement, Context, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
@@ -19,11 +20,18 @@ use kairo_domain::keyboard_shortcuts::{
 use kairo_domain::settings::{AppSettings, ShortcutBindings, ShortcutCommand};
 use kairo_ui_kit::KairoThemeExt;
 use kairo_ui_kit::tokens::{TextStep, radius, text};
+use ui_shell::keymap::{
+    ClearAll, ClearLayer, OpenSettings, OpenWorkspace, RouteValue, SongSearch,
+    ToggleAudienceScreens, ToggleScreens, ToggleStageScreens,
+};
+use ui_shell::route::{WORKSPACES, Workspace};
 
 /// Element ids, for tests.
 pub mod ids {
     use kairo_domain::settings::ShortcutCommand;
 
+    /// The read-only list of fixed keys.
+    pub const FIXED: &str = "settings-shortcut-fixed";
     /// A command's binding button: `settings-shortcut-<command>`.
     pub fn binding(command: ShortcutCommand) -> String {
         format!("settings-shortcut-{}", command.as_str())
@@ -158,6 +166,17 @@ impl SettingsWindow {
         let Some(shortcut) = ui_shell::keymap::shortcut_for_keystroke(&event.keystroke) else {
             return true;
         };
+        // The fixed keys win over these, so a command given one would never run.
+        if cx
+            .all_bindings_for_input(std::slice::from_ref(&event.keystroke))
+            .iter()
+            .any(|b| b.predicate().is_none())
+        {
+            self.shortcuts.error =
+                Some("Kairo already uses that key on every page. Choose another.".into());
+            cx.notify();
+            return true;
+        }
         match record_shortcut(&self.shortcuts.draft, command, &shortcut) {
             Ok(next) => {
                 self.shortcuts.change(next);
@@ -223,7 +242,11 @@ impl SettingsWindow {
         .detach();
     }
 
-    pub(crate) fn render_shortcuts(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn render_shortcuts(
+        &mut self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let k = *cx.kairo();
         let pane = &self.shortcuts;
         let groups = ["Navigation", "Live commands"].map(|group| {
@@ -238,7 +261,10 @@ impl SettingsWindow {
                     } else {
                         let keys: Vec<String> = bindings_for(command, &pane.draft)
                             .into_iter()
-                            .map(shortcut_label)
+                            .map(|keys| {
+                                // Kairo stores one name for both systems' main key.
+                                shortcut_label(keys).replace("⌘ / Ctrl", MAIN_KEY)
+                            })
                             .collect();
                         if keys.is_empty() {
                             "Not assigned".to_owned()
@@ -260,7 +286,7 @@ impl SettingsWindow {
                                 .when_some(handle, |this, h| this.track_focus(&h))
                                 .w(px(176.))
                                 .truncate()
-                                .rounded(radius::md())
+                                .rounded(radius::base())
                                 .border_1()
                                 .border_color(if recording {
                                     k.focus_ring()
@@ -272,7 +298,6 @@ impl SettingsWindow {
                                 .py_1()
                                 .text_size(text::XS.size)
                                 .text_color(k.text(TextStep::T300))
-                                .cursor_pointer()
                                 .hover(|s| s.border_color(k.focus_ring()))
                                 .focus_visible(|s| s.border_color(k.focus_ring()))
                                 .child(label)
@@ -303,9 +328,13 @@ impl SettingsWindow {
                                 .role(Role::Button)
                                 .aria_label(format!("Clear shortcut for {}", c.label))
                                 .tab_index(0)
+                                .px_1()
+                                .rounded(radius::sm())
+                                .border_1()
+                                .border_color(gpui_kit::transparent_black())
+                                .focus_visible(|s| s.border_color(k.focus_ring()))
                                 .text_size(text::XS.size)
-                                .text_color(k.text(TextStep::T500))
-                                .cursor_pointer()
+                                .text_color(k.text(TextStep::T400))
                                 .hover(|s| s.text_color(k.text_primary))
                                 .child("Clear")
                                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -317,6 +346,20 @@ impl SettingsWindow {
                 .collect();
             widgets::group(Some(group), None, rows, cx)
         });
+        let fixed = fixed_shortcuts(window)
+            .into_iter()
+            .map(|(label, keys)| {
+                widgets::row(
+                    label,
+                    None::<&str>,
+                    div()
+                        .text_size(text::XS.size)
+                        .text_color(k.text(TextStep::T300))
+                        .child(keys),
+                    cx,
+                )
+            })
+            .collect();
         let saving = pane.saving;
         let saved = pane.saved;
         let recording = pane.recording.is_some();
@@ -326,7 +369,7 @@ impl SettingsWindow {
                 div()
                     .text_size(text::LABEL.size)
                     .text_color(k.text(TextStep::T400))
-                    .child("Shortcuts work while Kairo is focused. Click a binding and press a key combination. Live commands pause while typing or using a dialog."),
+                    .child("Click a shortcut, then press the new keys. Live commands pause while you type or use a dialog."),
             )
             .when(cfg!(target_os = "macos") && uses_function_keys(&pane.draft), |this| {
                 this.child(
@@ -360,15 +403,19 @@ impl SettingsWindow {
                             .role(Role::Button)
                             .aria_label("Restore defaults")
                             .tab_index(0)
+                            .px_1()
+                            .rounded(radius::sm())
+                            .border_1()
+                            .border_color(gpui_kit::transparent_black())
+                            .focus_visible(|s| s.border_color(k.focus_ring()))
                             .text_size(text::XS.size)
                             .text_color(k.text(TextStep::T400))
-                            .cursor_pointer()
                             .hover(|s| s.text_color(k.text_primary))
                             .child("Restore defaults")
                             .on_click(cx.listener(|this, _, _, cx| this.restore_shortcuts(cx))),
                     )
                     .child(
-                        Button::new(ids::SAVE).cursor_pointer()
+                        Button::new(ids::SAVE)
                             .primary()
                             .small()
                             .disabled(saving || recording)
@@ -382,6 +429,79 @@ impl SettingsWindow {
                             .on_click(cx.listener(|this, _, _, cx| this.save_shortcuts(cx))),
                     ),
             )
+            .child(
+                div()
+                    .id(ids::FIXED)
+                    .test_support()
+                    .child(widgets::group(
+                        Some("Fixed shortcuts"),
+                        Some("These work on every page and cannot be changed."),
+                        fixed,
+                        cx,
+                    )),
+            )
             .into_any_element()
+    }
+}
+
+const MAIN_KEY: &str = if cfg!(target_os = "macos") {
+    "⌘"
+} else {
+    "Ctrl"
+};
+
+/// The keys that cannot be changed, read from the keymap so they stay true.
+fn fixed_shortcuts(window: &Window) -> Vec<(&'static str, String)> {
+    let key = |action: &dyn gpui_kit::Action| {
+        let binding =
+            window.highest_precedence_binding_for_action_in_context(action, Default::default())?;
+        Some(Kbd::format(binding.keystrokes().first()?.inner()))
+    };
+    let range = |first: &dyn gpui_kit::Action, last: &dyn gpui_kit::Action| {
+        Some(format!("{} to {}", key(first)?, key(last)?))
+    };
+    let workspace = |w: Option<&Workspace>| OpenWorkspace(RouteValue(w.unwrap().route));
+    [
+        ("Clear all layers", key(&ClearAll)),
+        ("Clear one layer", range(&ClearLayer(0), &ClearLayer(7))),
+        ("Audience screens on or off", key(&ToggleAudienceScreens)),
+        ("Stage screens on or off", key(&ToggleStageScreens)),
+        (
+            "Previous or next of what is live",
+            Some("Page Up or Page Down".into()),
+        ),
+        (
+            "Open a workspace",
+            range(
+                &workspace(WORKSPACES.first()),
+                &workspace(WORKSPACES.last()),
+            ),
+        ),
+        ("Find a song", key(&SongSearch)),
+        ("Open Screens", key(&ToggleScreens)),
+        ("Open Settings", key(&OpenSettings)),
+    ]
+    .into_iter()
+    .filter_map(|(label, keys)| Some((label, keys?)))
+    .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[gpui_kit::test]
+    fn fixed_shortcuts_come_from_the_keymap(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(ui_shell::keymap::bind);
+        let window = cx.add_window(|_, _| gpui_kit::Empty);
+        let keys = window
+            .update(cx, |_, window, _| fixed_shortcuts(window))
+            .unwrap();
+        assert_eq!(keys.len(), 9);
+        #[cfg(target_os = "macos")]
+        {
+            assert_eq!(keys[0], ("Clear all layers", "⌃⌘⌫".into()));
+            assert_eq!(keys[1], ("Clear one layer", "⌃⌘1 to ⌃⌘8".into()));
+        }
     }
 }

@@ -283,6 +283,11 @@ impl SettingsWindow {
                     .role(Role::RadioButton)
                     .aria_label(label)
                     .aria_selected(picked)
+                    .tab_index(0)
+                    .rounded(radius::lg())
+                    .border_1()
+                    .border_color(gpui_kit::transparent_black())
+                    .focus_visible(|s| s.border_color(k.focus_ring()))
                     .flex_1()
                     .min_w_0()
                     .gap_2()
@@ -349,54 +354,40 @@ impl SettingsWindow {
     pub(crate) fn render_general(&mut self, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let k = *cx.kairo();
         let entity = cx.entity();
-        let size_row = |id: &'static str,
-                        label: &'static str,
-                        hint: Option<&'static str>,
-                        state,
-                        value: f64,
-                        cx: &mut Context<Self>| {
-            widgets::stacked(
-                label,
-                hint,
-                h_flex()
-                    .gap_3()
-                    .items_center()
-                    .child(
-                        div()
-                            .flex_1()
-                            .child(Slider::new(state).accessibility_label(label)),
-                    )
-                    .child(
-                        div()
-                            .id(id)
-                            .w_9()
-                            .text_right()
-                            .font_family(text::MONO_FAMILY)
-                            .text_size(text::XS.size)
-                            .text_color(k.text(TextStep::T400))
-                            .child(crate::model::number_text(value)),
-                    ),
-                cx,
-            )
-        };
+        let size_row =
+            |id: &'static str, label: &'static str, state, value: f64, cx: &mut Context<Self>| {
+                widgets::stacked(
+                    label,
+                    None::<&str>,
+                    h_flex()
+                        .gap_3()
+                        .items_center()
+                        .child(
+                            div()
+                                .flex_1()
+                                .child(Slider::new(state).accessibility_label(label)),
+                        )
+                        .child(
+                            div()
+                                .id(id)
+                                .w_9()
+                                .text_right()
+                                .font_family(text::MONO_FAMILY)
+                                .text_size(text::XS.size)
+                                .text_color(k.text(TextStep::T400))
+                                .child(crate::model::number_text(value)),
+                        ),
+                    cx,
+                )
+            };
         let appearance = widgets::group(
             Some("Appearance"),
             None,
             vec![
-                widgets::stacked(
-                    "Theme",
-                    Some(match self.settings.display.theme {
-                        DisplayTheme::Dark => "Dim room lighting",
-                        DisplayTheme::Light => "Bright rooms — easier to see during a service",
-                        DisplayTheme::System => "Follows your Mac's light or dark mode",
-                    }),
-                    self.render_theme_choice(cx),
-                    cx,
-                ),
+                widgets::stacked("Theme", None::<&str>, self.render_theme_choice(cx), cx),
                 size_row(
                     ids::FONT_SIZE,
                     "Interface size",
-                    None,
                     &self.font_size.clone(),
                     self.settings.display.font_size,
                     cx,
@@ -404,7 +395,6 @@ impl SettingsWindow {
                 size_row(
                     ids::TRANSCRIPT_SIZE,
                     "Transcription size",
-                    Some("Live transcript during a service"),
                     &self.transcript_size.clone(),
                     self.settings.display.transcription_font_size,
                     cx,
@@ -422,7 +412,7 @@ impl SettingsWindow {
             None,
             vec![widgets::stacked(
                 "Translation line color",
-                Some("Lines in brackets under the lyrics"),
+                None::<&str>,
                 v_flex()
                     .gap_2()
                     .child(
@@ -457,7 +447,7 @@ impl SettingsWindow {
                     .child(
                         v_flex()
                             .items_center()
-                            .rounded(radius::md())
+                            .rounded(radius::base())
                             .bg(k.monitor())
                             .px_3()
                             .py_3()
@@ -494,7 +484,7 @@ impl SettingsWindow {
                 widgets::row(
                     "Share usage statistics",
                     Some(
-                        "Counts of the features you use and basic system info, so we can improve Kairo. Never your songs, sermons, verses or files.",
+                        "Counts of the features you use and basic system info. Never your songs, sermons, verses or files.",
                     ),
                     widgets::toggle(cx, ids::SHARE, "Share usage statistics", share, {
                         let entity = entity.clone();
@@ -506,9 +496,7 @@ impl SettingsWindow {
                 ),
                 widgets::row(
                     "Send crash reports",
-                    Some(
-                        "If Kairo crashes, send what failed and the end of its log so we can fix it. The log can name songs and files.",
-                    ),
+                    Some("What failed and the end of Kairo’s log, which can name songs and files."),
                     widgets::toggle(cx, ids::CRASH, "Send crash reports", crash, {
                         let entity = entity.clone();
                         move |on, _, cx| {
@@ -547,10 +535,6 @@ impl SettingsWindow {
                     div()
                         .id(ids::FOLDER)
                         .test_support()
-                        .rounded(radius::md())
-                        .bg(k.surface)
-                        .px_3()
-                        .py_2()
                         .font_family(text::MONO_FAMILY)
                         .text_size(text::LABEL.size)
                         .text_color(k.text(TextStep::T300))
@@ -580,7 +564,7 @@ impl SettingsWindow {
                         .flex_wrap()
                         .gap_2()
                         .child(
-                            Button::new(ids::REVEAL).cursor_pointer()
+                            Button::new(ids::REVEAL)
                                 .small()
                                 .icon(Icon::new(KairoIcon::FolderOpen))
                                 .label("Show folder")
@@ -613,7 +597,7 @@ impl SettingsWindow {
                     div()
                         .text_size(text::LABEL.size)
                         .text_color(k.text(TextStep::T500))
-                        .child("Move takes the songs and backgrounds with it. Point elsewhere leaves the files behind and reads whatever is already in the new folder."),
+                        .child("Move takes the songs and backgrounds with it. Point elsewhere leaves them and reads what is already in the new folder."),
                 ),
             cx,
         )];
@@ -641,7 +625,6 @@ impl SettingsWindow {
                     .gap_2()
                     .child(
                         Button::new(ids::ADOPT_MOVE)
-                            .cursor_pointer()
                             .small()
                             .primary()
                             .label(if busy == Some(WorkspaceBusy::Adopt) {
@@ -751,7 +734,6 @@ impl SettingsWindow {
             )
             .into_any_element(),
             Some(s) if s.state != SlideConverterState::Unsupported => Button::new(ids::CONVERTER)
-                .cursor_pointer()
                 .small()
                 .primary()
                 .icon(Icon::new(KairoIcon::Download))

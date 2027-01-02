@@ -1,11 +1,10 @@
-//! A workspace-rail item (`railHueClass` and `RAIL_LABEL` in `lib/hue.ts`):
-//! the mark with its name underneath, the whole column clickable. Grey at
-//! rest so the rail stays quiet, its hue on hover, and the hue on a quiet
-//! elevated fill when active or while its popover is open.
+//! A workspace-rail item: the mark with its name underneath, the whole column
+//! clickable. Grey at rest so the rail stays quiet; the accent marks the one
+//! that is open.
 
 use crate::icons::KairoIcon;
 use crate::theme::KairoThemeExt;
-use crate::tokens::{Hue, TextStep, radius, text};
+use crate::tokens::{Step, TextStep, radius, text};
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::{Icon, v_flex};
 use gpui_kit::{
@@ -24,7 +23,6 @@ pub struct RailItem {
     id: ElementId,
     icon: KairoIcon,
     label: SharedString,
-    hue: Hue,
     active: bool,
     open: bool,
     compact: bool,
@@ -33,17 +31,11 @@ pub struct RailItem {
 
 impl RailItem {
     /// An item for a tool.
-    pub fn new(
-        id: impl Into<ElementId>,
-        icon: KairoIcon,
-        label: impl Into<SharedString>,
-        hue: Hue,
-    ) -> Self {
+    pub fn new(id: impl Into<ElementId>, icon: KairoIcon, label: impl Into<SharedString>) -> Self {
         Self {
             id: id.into(),
             icon,
             label: label.into(),
-            hue,
             active: false,
             open: false,
             compact: false,
@@ -95,7 +87,7 @@ impl gpui_kit::component::Selectable for RailItem {
 impl RenderOnce for RailItem {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let k = *cx.kairo();
-        let hue = k.hue(self.hue);
+        let accent = k.accent(Step::S300);
         let lifted = self.active || self.open;
         let lift_id = ElementId::NamedChild(Arc::new(self.id.clone()), "lift".into());
         let selection = crate::motion::selection(lift_id, lifted, window, cx);
@@ -111,32 +103,40 @@ impl RenderOnce for RailItem {
             .w_full()
             .items_center()
             .justify_center()
-            .gap(px(3.))
+            .gap_1()
+            .h(px(50.))
             .rounded(radius::lg())
             .border_1()
             .px_0p5()
-            .py_1()
-            .text_color(if lifted { hue } else { k.text(TextStep::T500) })
+            .text_color(k.text(if lifted {
+                TextStep::T200
+            } else {
+                TextStep::T500
+            }))
             .border_color(transparent_black())
             .bg(selection)
             // Always attached: an item that stops tracking hover while active
-            // keeps its hue after another is chosen.
+            // keeps its hover after another is chosen.
             .hover(move |s| {
                 if lifted {
                     s
                 } else {
-                    s.bg(k.ink(0.05)).text_color(hue)
+                    s.bg(k.ink(0.05)).text_color(k.text(TextStep::T200))
                 }
             })
-            .focus_visible(move |s| s.border_2().border_color(hue.opacity(0.6)))
-            .child(Icon::new(self.icon.fill()).size_6())
+            .focus_visible(move |s| s.border_2().border_color(k.focus_ring()))
+            .child(
+                Icon::new(self.icon.fill())
+                    .size(px(18.))
+                    .when(lifted, |icon| icon.text_color(accent)),
+            )
             .when(!self.compact, |this| {
                 this.child(
                     div()
                         .max_w_full()
                         .truncate()
-                        .text_size(text::LABEL.size)
-                        .line_height(text::LABEL.line_height)
+                        .text_size(text::MICRO.size)
+                        .line_height(text::MICRO.line_height)
                         .font_weight(gpui_kit::FontWeight::MEDIUM)
                         .child(self.label),
                 )

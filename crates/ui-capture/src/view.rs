@@ -21,13 +21,14 @@ use kairo_domain::capture::{
     capture_sources,
 };
 use kairo_ui_kit::components::modal::{MovableDialog, MovableDialogEvent};
-use kairo_ui_kit::tokens::{Step, TextStep, radius, text};
+use kairo_ui_kit::tokens::{TextStep, radius, text};
 use kairo_ui_kit::{KairoIcon, KairoThemeExt};
 
 use crate::Capture;
 use crate::model::{
-    audio_hint, audio_missing, capture_disabled, capture_label, capture_plan, capture_title,
-    compressed, kind_label, short_folder, size_hint, source_hint, syphon_action, syphon_title,
+    audio_hint, audio_missing, capture_blocked, capture_disabled, capture_label, capture_plan,
+    capture_title, compressed, kind_label, short_folder, size_hint, source_hint, syphon_action,
+    syphon_title,
 };
 
 /// Element ids, for tests.
@@ -68,6 +69,7 @@ const MENU_ITEM_H: f32 = 32.;
 fn menu_item(id: impl Into<ElementId>, cx: &App) -> gpui_kit::Stateful<gpui_kit::Div> {
     let k = cx.kairo();
     let hover = k.surface_menu_hover;
+    let ring = k.focus_ring();
     h_flex()
         .id(id)
         .role(Role::MenuItem)
@@ -75,12 +77,15 @@ fn menu_item(id: impl Into<ElementId>, cx: &App) -> gpui_kit::Stateful<gpui_kit:
         .w_full()
         .items_center()
         .gap_2()
-        .rounded_md()
+        .rounded(radius::sm())
+        .tab_index(0)
+        .border_1()
+        .border_color(gpui_kit::transparent_black())
+        .focus_visible(move |s| s.border_color(ring))
         .px_3()
         .py_2()
         .text_size(text::SM.size)
         .text_color(k.text(TextStep::T200))
-        .cursor_pointer()
         .hover(move |s| s.bg(hover))
 }
 
@@ -210,6 +215,16 @@ impl Render for LiveMenu {
             });
         }
         let mut body = v_flex().child(start);
+        if let Some(reason) = capture_blocked(&status, busy, has_source) {
+            body = body.child(
+                div()
+                    .px_3()
+                    .pb_1()
+                    .text_size(text::XS.size)
+                    .text_color(k.text(TextStep::T400))
+                    .child(reason),
+            );
+        }
         if status.recording
             && let Some(warning) = &status.warning
         {
@@ -218,7 +233,7 @@ impl Render for LiveMenu {
                     .px_3()
                     .py_1()
                     .text_size(text::XS.size)
-                    .text_color(k.warning_text)
+                    .text_color(k.warning)
                     .child(warning.clone()),
             );
         }
@@ -240,7 +255,7 @@ impl Render for LiveMenu {
             .child(hairline(cx))
             .child(
                 menu_item(ids::CAPTURE_SETTINGS, cx)
-                    .child("Capture Settings…")
+                    .child("Capture settings…")
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(LiveMenuEvent::OpenSettings))),
             )
             .child(hairline(cx));
@@ -319,7 +334,6 @@ fn select(
 ) -> AnyElement {
     let change = Rc::new(change);
     Button::new(id)
-        .cursor_pointer()
         .small()
         .w(px(220.))
         .label(current)
@@ -346,7 +360,7 @@ impl CaptureSettingsWindow {
         let frame = cx.new(|cx| {
             MovableDialog::new(
                 "capture-settings",
-                "Capture Settings",
+                "Capture settings",
                 // `max-w-[520px] max-h-[min(720px,92vh)]`.
                 size(
                     px(520f32.min(f32::from(viewport.width) - 32.)),
@@ -689,7 +703,7 @@ impl Render for CaptureSettingsWindow {
         let handle = self
             .frame
             .update(cx, |f, cx| f.drag_handle("capture-settings-drag", cx));
-        let header = handle.modal_header("Capture Settings", cx).child(
+        let header = handle.modal_header("Capture settings", cx).child(
             div()
                 .id(ids::WINDOW_CLOSE)
                 .test_support()
@@ -699,8 +713,14 @@ impl Render for CaptureSettingsWindow {
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded_md()
-                .cursor_pointer()
+                .rounded(radius::base())
+                .tab_index(0)
+                .border_1()
+                .border_color(gpui_kit::transparent_black())
+                .focus_visible(move |s| s.border_color(k.focus_ring()))
+                .tooltip(|window, cx| {
+                    gpui_kit::component::tooltip::Tooltip::new("Close").build(window, cx)
+                })
                 .text_color(k.text(TextStep::T400))
                 .hover(move |s| s.bg(k.surface_tertiary).text_color(k.text_primary))
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(CaptureWindowEvent)))
@@ -710,10 +730,7 @@ impl Render for CaptureSettingsWindow {
         if recording {
             body = body.child(
                 div()
-                    .rounded(radius::lg())
-                    .bg(k.surface_tertiary)
-                    .px_3p5()
-                    .py_2p5()
+                    .px_0p5()
                     .text_size(text::LABEL.size)
                     .text_color(k.text(TextStep::T300))
                     .child(format!(
@@ -732,12 +749,9 @@ impl Render for CaptureSettingsWindow {
                     .id(ids::WINDOW_ERROR)
                     .test_support()
                     .role(Role::Alert)
-                    .rounded(radius::lg())
-                    .bg(k.tints.red)
-                    .px_3p5()
-                    .py_2p5()
+                    .px_0p5()
                     .text_size(text::LABEL.size)
-                    .text_color(k.danger_text_soft)
+                    .text_color(k.danger_text)
                     .child(error.clone()),
             );
         }
@@ -750,7 +764,7 @@ impl Render for CaptureSettingsWindow {
             )
             .child(div().flex_1())
             .child(
-                primary_button(ids::WINDOW_SAVE, "Save", cx)
+                primary_button(ids::WINDOW_SAVE, "Save")
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(CaptureWindowEvent))),
             );
         let content = v_flex()
@@ -770,27 +784,13 @@ impl Render for CaptureSettingsWindow {
     }
 }
 
-fn primary_button(id: &'static str, label: &'static str, cx: &App) -> Button {
-    let k = cx.kairo();
-    Button::new(id)
-        .cursor_pointer()
-        .custom(
-            ButtonCustomVariant::new(cx)
-                .color(k.accent(Step::S500))
-                .foreground(k.on_accent)
-                .hover(k.accent(Step::S600))
-                .active(k.accent(Step::S600)),
-        )
-        // Solid fill: the custom variant paints its colour at 20%.
-        .bg(k.accent(Step::S500))
-        .small()
-        .label(label)
+fn primary_button(id: &'static str, label: &'static str) -> Button {
+    Button::new(id).primary().small().label(label)
 }
 
 fn secondary_button(id: &'static str, label: &'static str, cx: &App) -> Button {
     let k = cx.kairo();
     Button::new(id)
-        .cursor_pointer()
         .custom(
             ButtonCustomVariant::new(cx)
                 .color(k.surface_elevated)

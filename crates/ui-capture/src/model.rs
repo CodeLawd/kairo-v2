@@ -46,14 +46,30 @@ pub fn capture_label(status: &CaptureStatus, busy: bool) -> &'static str {
     match (busy, status.recording) {
         (true, true) => "Stopping…",
         (true, false) => "Starting…",
-        (false, true) => "Stop Capture",
-        (false, false) => "Start Capture",
+        (false, true) => "Stop capture",
+        (false, false) => "Start capture",
     }
 }
 
 /// Start is off while busy, and while idle with capture unavailable or no source.
 pub fn capture_disabled(status: &CaptureStatus, busy: bool, has_source: bool) -> bool {
     busy || (!status.recording && (!status.available || !has_source))
+}
+
+/// Why Start is off, said in the menu: a greyed item alone explains nothing.
+pub fn capture_blocked(status: &CaptureStatus, busy: bool, has_source: bool) -> Option<String> {
+    if busy || !capture_disabled(status, busy, has_source) {
+        None
+    } else if !status.available {
+        Some(
+            status
+                .reason
+                .clone()
+                .unwrap_or_else(|| "Recording is not ready yet.".into()),
+        )
+    } else {
+        Some("Add a screen in Screens to record it.".into())
+    }
 }
 
 /// The Start/Stop item's tooltip.

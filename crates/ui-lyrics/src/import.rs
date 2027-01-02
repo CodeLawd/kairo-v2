@@ -41,7 +41,7 @@ use crate::backend::{LyricsAnswer, LyricsBackend, LyricsCall, OnlineSource, Song
 use crate::model::{Lyrics, ask, clean_error};
 use crate::quick_open::section_block;
 use crate::rows;
-use crate::view::review_notice_element;
+use crate::view::{pressable, review_notice_element, section_swatch};
 
 /// Element ids, for tests.
 pub mod ids {
@@ -1204,25 +1204,20 @@ impl ImportDialog {
                 .role(Role::Tab)
                 .aria_label(label)
                 .aria_selected(on)
-                .px_3p5()
-                .py_1p5()
-                .rounded(radius::md())
-                .text_size(text::SM.size)
+                .map(|d| pressable(d, k))
+                .px_3()
+                .py_1()
+                .rounded(radius::base())
+                .text_size(text::XS.size)
                 .font_weight(FontWeight::MEDIUM)
                 .map(|d| {
                     if on {
-                        d.bg(k.surface_tertiary)
-                            .border_1()
-                            .border_color(k.white.opacity(0.14))
-                            .text_color(k.text_primary)
+                        d.bg(k.ink(0.1)).text_color(k.text_primary)
                     } else {
-                        d.border_1()
-                            .border_color(gpui_kit::transparent_black())
-                            .text_color(k.text(TextStep::T400))
-                            .hover(|s| s.text_color(k.text_primary))
+                        d.text_color(k.text(TextStep::T400))
+                            .hover(|s| s.bg(k.ink(0.05)))
                     }
                 })
-                .cursor_pointer()
                 .on_click(move |_, window, cx| e.update(cx, |this, cx| this.set_tab(t, window, cx)))
                 .child(label)
         };
@@ -1232,14 +1227,9 @@ impl ImportDialog {
             .child(
                 h_flex()
                     .gap_0p5()
-                    .rounded(radius::lg())
-                    .bg(k.surface)
-                    .border_1()
-                    .border_color(k.panel_border)
-                    .p_0p5()
-                    .child(tab(ids::TAB_FILE, Tab::File, "Upload File"))
-                    .child(tab(ids::TAB_PASTE, Tab::Paste, "Paste Lyrics"))
-                    .child(tab(ids::TAB_ONLINE, Tab::Online, "Search Online")),
+                    .child(tab(ids::TAB_FILE, Tab::File, "Upload file"))
+                    .child(tab(ids::TAB_PASTE, Tab::Paste, "Paste lyrics"))
+                    .child(tab(ids::TAB_ONLINE, Tab::Online, "Search online")),
             )
             .into_any_element()
     }
@@ -1251,10 +1241,6 @@ impl ImportDialog {
                 .id(ids::ERROR)
                 .test_support()
                 .role(Role::Alert)
-                .rounded(radius::lg())
-                .bg(k.tints.red)
-                .px_3()
-                .py_2p5()
                 .text_size(text::XS.size)
                 .text_color(k.danger_text)
                 .child(e)
@@ -1279,7 +1265,6 @@ impl ImportDialog {
                 let action = match r.existing_song_id.clone() {
                     Some(existing) => {
                         Button::new(SharedString::from(format!("{}-act", ids::result(i))))
-                            .cursor_pointer()
                             .ghost()
                             .xsmall()
                             .label("In library")
@@ -1289,7 +1274,6 @@ impl ImportDialog {
                             })
                     }
                     None => Button::new(SharedString::from(format!("{}-act", ids::result(i))))
-                        .cursor_pointer()
                         .ghost()
                         .xsmall()
                         .label(if busy {
@@ -1308,18 +1292,21 @@ impl ImportDialog {
                 h_flex()
                     .id(SharedString::from(ids::result(i)))
                     .test_support()
+                    .role(Role::Button)
+                    .aria_label(SharedString::from(r.title.clone()))
+                    .aria_selected(selected)
+                    .map(|d| pressable(d, k))
                     .gap_2()
                     .px_3()
-                    .py_2()
-                    .rounded(radius::lg())
+                    .py_1p5()
+                    .rounded(radius::sm())
                     .map(|d| {
                         if selected {
-                            d.bg(k.row_fill(false))
+                            d.bg(k.row_selected())
                         } else {
-                            d.hover(|s| s.bg(k.surface_tertiary))
+                            d.hover(|s| s.bg(k.ink(0.05)))
                         }
                     })
-                    .cursor_pointer()
                     .on_click(move |_, _, cx| {
                         pick.update(cx, |this, cx| this.preview_result(r1.clone(), cx))
                     })
@@ -1366,7 +1353,7 @@ impl ImportDialog {
                 .justify_center()
                 .text_size(text::SM.size)
                 .text_color(k.text(TextStep::T300))
-                .child("Click a result to preview lyrics before importing")
+                .child("Choose a song to read its words first")
                 .into_any_element(),
             Some(r) if rows::lyrics_unavailable(r) => v_flex()
                 .flex_1()
@@ -1401,7 +1388,7 @@ impl ImportDialog {
                         .px_6()
                         .text_center()
                         .child(div().text_size(text::SM.size).text_color(k.text(TextStep::T200)).child(e.clone()))
-                        .child(div().text_size(text::XS.size).text_color(k.text(TextStep::T400)).child("Try another search result, or paste lyrics under Import → Paste."))
+                        .child(div().text_size(text::XS.size).text_color(k.text(TextStep::T400)).child("Try another search result, or paste lyrics under “Paste lyrics”."))
                         .into_any_element()
                 } else if let Some(p) = &self.online.data {
                     v_flex()
@@ -1416,7 +1403,6 @@ impl ImportDialog {
                 let result = r.clone();
                 let action = match r.existing_song_id.clone() {
                     Some(id) => Button::new("lyrics-import-preview-open")
-                        .cursor_pointer()
                         .primary()
                         .small()
                         .label("Open in library")
@@ -1424,7 +1410,6 @@ impl ImportDialog {
                             e.update(cx, |this, cx| this.open_existing(id.clone(), cx))
                         }),
                     None => Button::new("lyrics-import-preview-import")
-                        .cursor_pointer()
                         .primary()
                         .small()
                         .label(if self.online.importing.is_some() {
@@ -1487,21 +1472,19 @@ impl ImportDialog {
             .px_5()
             .py_4()
             .child(
-                v_flex()
-                    .child(
-                        div()
-                            .rounded(radius::md())
-                            .bg(k.surface)
-                            .border_1()
-                            .border_color(k.white.opacity(0.18))
-                            .child(
-                                Input::new(&self.query)
-                                    .appearance(false)
-                                    .kairo_size()
-                                    .prefix(Icon::new(KairoIcon::ScanSearch).size_3p5()),
-                            ),
-                    )
-                    .child(div().mt_1p5().text_size(text::LABEL.size).text_color(k.text(TextStep::T400)).child("Click a result to preview lyrics, then Import if it’s the right song.")),
+                v_flex().child(
+                    div()
+                        .rounded(radius::base())
+                        .bg(k.surface)
+                        .border_1()
+                        .border_color(k.surface_border)
+                        .child(
+                            Input::new(&self.query)
+                                .appearance(false)
+                                .kairo_size()
+                                .prefix(Icon::new(KairoIcon::ScanSearch).size_3p5()),
+                        ),
+                ),
             )
             .children(self.render_error(cx))
             .child(
@@ -1510,9 +1493,7 @@ impl ImportDialog {
                     .min_h_0()
                     .items_stretch()
                     .overflow_hidden()
-                    .rounded(radius::xl())
-                    .bg(k.surface)
-                    .border_1()
+                    .border_t_1()
                     .border_color(k.panel_border)
                     .child(
                         v_flex()
@@ -1526,7 +1507,14 @@ impl ImportDialog {
                             .border_color(k.panel_border)
                             .children(rows_)
                             .children(empty.map(|t| {
-                                div().id(ids::ONLINE_EMPTY).test_support().py_10().text_center().text_size(text::SM.size).text_color(k.text(TextStep::T300)).child(t)
+                                div()
+                                    .id(ids::ONLINE_EMPTY)
+                                    .test_support()
+                                    .py_10()
+                                    .text_center()
+                                    .text_size(text::SM.size)
+                                    .text_color(k.text(TextStep::T300))
+                                    .child(t)
                             })),
                     )
                     .child(pane),
@@ -1548,21 +1536,18 @@ impl ImportDialog {
             .test_support()
             .role(Role::Button)
             .aria_label(label.clone())
-            .when(!compact, |d| {
-                d.aria_description("or click to browse — pick as many as you like")
-            })
+            .when(!compact, |d| d.aria_description("or click to choose files"))
             .items_center()
             .gap_2()
-            .rounded(radius::xl())
+            .tab_index(0)
+            .rounded(radius::lg())
             .border_1()
             .border_dashed()
-            .border_color(k.white.opacity(0.22))
-            .bg(k.surface)
-            .hover(|s| {
-                s.bg(k.surface_header)
-                    .border_color(k.accent(kairo_ui_kit::tokens::Step::S400).opacity(0.6))
-            })
-            .drag_over::<ExternalPaths>(move |s, _, _, cx| s.bg(cx.kairo().tints.teal))
+            .border_color(k.ink(0.25))
+            .hover(|s| s.bg(k.ink(0.05)))
+            .active(|s| s.bg(k.ink(0.1)))
+            .focus_visible(|s| s.border_color(k.focus_ring()))
+            .drag_over::<ExternalPaths>(move |s, _, _, cx| s.bg(cx.kairo().row_selected()))
             .on_drop(move |paths: &ExternalPaths, _, cx| {
                 let list = paths.paths().to_vec();
                 drop.update(cx, |this, cx| this.drop_paths(list, cx));
@@ -1600,7 +1585,7 @@ impl ImportDialog {
                     div()
                         .text_size(text::XS.size)
                         .text_color(k.text(TextStep::T500))
-                        .child("or click to browse — pick as many as you like"),
+                        .child("or click to choose files"),
                 )
             })
             .into_any_element()
@@ -1637,11 +1622,6 @@ impl ImportDialog {
         out.push(
             v_flex()
                 .gap_1()
-                .p_2p5()
-                .rounded(radius::md())
-                .bg(k.surface_header)
-                .border_1()
-                .border_color(k.panel_border)
                 .child(
                     h_flex()
                         .justify_between()
@@ -1656,7 +1636,6 @@ impl ImportDialog {
                         )
                         .child(
                             Button::new("lyrics-import-toggle-errors")
-                                .cursor_pointer()
                                 .ghost()
                                 .xsmall()
                                 .label(if expanded {
@@ -1696,14 +1675,14 @@ impl ImportDialog {
                             .overflow_y_scroll()
                             .children(self.file_errors.iter().take(preview_limit).map(|(n, m)| {
                                 div()
-                                    .text_size(text::MICRO.size)
+                                    .text_size(text::LABEL.size)
                                     .text_color(k.text(TextStep::T400))
                                     .child(format!("{n} — {m}"))
                             }))
                             .when(extra > 0, |list| {
                                 list.child(
                                     div()
-                                        .text_size(text::MICRO.size)
+                                        .text_size(text::LABEL.size)
                                         .text_color(k.text(TextStep::T500))
                                         .child(format!("…and {extra} more")),
                                 )
@@ -1742,19 +1721,22 @@ impl ImportDialog {
         h_flex()
             .id(SharedString::from(ids::queued(i)))
             .test_support()
+            .role(Role::Button)
+            .aria_label(SharedString::from(q.song.title.clone()))
+            .aria_selected(selected)
+            .map(|d| pressable(d, k))
             .h(px(48.))
             .gap_2()
             .px_2()
-            .rounded(radius::lg())
+            .rounded(radius::sm())
             .when(q.action == FileAction::Skip, |d| d.opacity(0.6))
             .map(|d| {
                 if selected {
-                    d.bg(k.row_fill(false))
+                    d.bg(k.row_selected())
                 } else {
-                    d.hover(|s| s.bg(k.surface_tertiary))
+                    d.hover(|s| s.bg(k.ink(0.05)))
                 }
             })
-            .cursor_pointer()
             .on_click(move |_, _, cx| {
                 pick.update(cx, |this, cx| this.select_queued(k1.clone(), cx))
             })
@@ -1768,7 +1750,7 @@ impl ImportDialog {
                 .text_color(if q.duplicate.is_some() {
                     k.warning_text
                 } else {
-                    k.notice_text
+                    k.text(TextStep::T500)
                 }),
             )
             .child(
@@ -1798,13 +1780,12 @@ impl ImportDialog {
             .children(badge.map(|b| {
                 div()
                     .flex_none()
-                    .text_size(text::MICRO.size)
+                    .text_size(text::LABEL.size)
                     .text_color(k.text(TextStep::T400))
                     .child(b)
             }))
             .child(
                 Button::new(SharedString::from(format!("{}-remove", ids::queued(i))))
-                    .cursor_pointer()
                     .ghost()
                     .xsmall()
                     .icon(Icon::new(KairoIcon::X))
@@ -1862,7 +1843,6 @@ impl ImportDialog {
                         let e = entity.clone();
                         let on = q.action == a;
                         Button::new(SharedString::from(ids::action(id)))
-                            .cursor_pointer()
                             .xsmall()
                             .label(label)
                             .map(|b| if on { b.primary() } else { b.ghost() })
@@ -1873,11 +1853,7 @@ impl ImportDialog {
                     })
                     .collect();
                     v_flex()
-                        .mb_2()
-                        .rounded(radius::lg())
-                        .bg(k.tints.amber)
-                        .px_2p5()
-                        .py_2()
+                        .pb_2()
                         .child(
                             div()
                                 .text_size(text::LABEL.size)
@@ -1899,16 +1875,17 @@ impl ImportDialog {
                     .sections
                     .iter()
                     .map(|s| {
-                        div()
-                            .rounded(radius::sm())
-                            .px_2()
-                            .bg(kairo_ui_kit::tokens::section_color(rows::section_kind(
-                                s.kind,
-                            )))
-                            .text_color(kairo_ui_kit::tokens::section_text())
-                            .text_size(text::MICRO.size)
-                            .font_weight(FontWeight::BOLD)
-                            .child(s.kind.as_str().to_uppercase())
+                        h_flex()
+                            .gap_1p5()
+                            .mr_2()
+                            .text_size(text::LABEL.size)
+                            .text_color(k.text(TextStep::T300))
+                            .child(section_swatch(s.kind))
+                            .child(if s.label.is_empty() {
+                                s.kind.as_str().to_owned()
+                            } else {
+                                s.label.clone()
+                            })
                             .into_any_element()
                     })
                     .collect();
@@ -1956,14 +1933,14 @@ impl ImportDialog {
                     .min_h_0()
                     .items_stretch()
                     .overflow_hidden()
-                    .rounded(radius::xl())
-                    .bg(k.surface_tertiary)
+                    .border_t_1()
+                    .border_color(k.panel_border)
                     .child(
                         v_flex()
                             .w(px(340.))
                             .flex_none()
                             .border_r_1()
-                            .border_color(k.surface_border)
+                            .border_color(k.panel_border)
                             .child(div().p_2().child(self.render_drop(true, cx)))
                             .child(
                                 h_flex()
@@ -1991,7 +1968,6 @@ impl ImportDialog {
                                     ))
                                     .child(
                                         Button::new(ids::CLEAR_ALL)
-                                            .cursor_pointer()
                                             .ghost()
                                             .xsmall()
                                             .label("Clear all")
@@ -2045,10 +2021,10 @@ impl ImportDialog {
                 )
                 .child(
                     div()
-                        .rounded(radius::md())
+                        .rounded(radius::base())
                         .bg(k.surface)
                         .border_1()
-                        .border_color(k.white.opacity(0.18))
+                        .border_color(k.surface_border)
                         .child(Input::new(input).kairo_size().appearance(false)),
                 )
         };
@@ -2064,25 +2040,21 @@ impl ImportDialog {
                 h_flex()
                     .justify_between()
                     .gap_3()
-                    .p_3()
-                    .rounded(radius::xl())
-                    .bg(k.surface_header)
-                    .border_1()
-                    .border_color(k.panel_border)
                     .child(
-                        v_flex()
+                        div()
                             .min_w_0()
-                            .child(div().text_size(text::SM.size).font_weight(FontWeight::MEDIUM).text_color(k.text_primary).child("Import from clipboard"))
-                            .child(div().mt_0p5().text_size(text::LABEL.size).text_color(k.text(TextStep::T400)).child("Copy a song from any lyrics site, then paste it here — title, artist and site clutter are sorted out for you.")),
+                            .text_size(text::XS.size)
+                            .text_color(k.text(TextStep::T400))
+                            .child("Copy a song from any lyrics site. Kairo finds the title, artist and sections."),
                     )
                     .child(
-                        Button::new(ids::CLIPBOARD).cursor_pointer()
+                        Button::new(ids::CLIPBOARD)
                             .small()
                             .label("Paste from clipboard")
                             .on_click(move |_, window, cx| entity.update(cx, |this, cx| this.read_clipboard(false, window, cx))),
                     ),
             )
-            .children(self.note.clone().map(|n| div().id(ids::NOTE).test_support().text_size(text::LABEL.size).text_color(k.notice_text).child(n)))
+            .children(self.note.clone().map(|n| div().id(ids::NOTE).test_support().text_size(text::LABEL.size).text_color(k.text(TextStep::T300)).child(n)))
             .child(h_flex().gap_3().child(field("Title *", &self.title)).child(field("Artist", &self.artist)))
             .child(field("Copyright", &self.copyright))
             .child(
@@ -2091,10 +2063,10 @@ impl ImportDialog {
                     .child(div().text_size(text::LABEL.size).font_weight(FontWeight::MEDIUM).text_color(k.text(TextStep::T300)).child("Lyrics *"))
                     .child(
                         div()
-                            .rounded(radius::md())
-                            .bg(k.surface)
-                            .border_1()
-                            .border_color(k.white.opacity(0.18))
+                            .rounded(radius::base())
+                        .bg(k.surface)
+                        .border_1()
+                        .border_color(k.surface_border)
                             .child(
                                 Textarea::new(&self.lyrics)
                                     .appearance(false)
@@ -2108,7 +2080,7 @@ impl ImportDialog {
                                     }),
                             ),
                     )
-                    .child(div().text_size(text::LABEL.size).text_color(k.text(TextStep::T500)).child("Sections auto-detected from labels or double blank lines.")),
+                    .child(div().text_size(text::LABEL.size).text_color(k.text(TextStep::T500)).child("Labels like [Chorus], or two blank lines, start a new section.")),
             )
             .children(self.render_error(cx))
             .into_any_element()
@@ -2133,12 +2105,11 @@ impl Render for ImportDialog {
                 let n = self.included();
                 Some(
                     Button::new(ids::CONFIRM)
-                        .cursor_pointer()
                         .primary()
                         .label(if n > 1 {
-                            format!("Add {n} Songs")
+                            format!("Add {n} songs")
                         } else {
-                            "Add Song".into()
+                            "Add song".into()
                         })
                         .disabled(n == 0 || self.busy)
                         .on_click(move |_, _, cx| e.update(cx, |this, cx| this.confirm_files(cx)))
@@ -2149,9 +2120,8 @@ impl Render for ImportDialog {
                 let e = entity.clone();
                 Some(
                     Button::new(ids::CONFIRM)
-                        .cursor_pointer()
                         .primary()
-                        .label("Import Song")
+                        .label("Import song")
                         .disabled(title.trim().is_empty() || text_.trim().is_empty() || self.busy)
                         .on_click(move |_, _, cx| e.update(cx, |this, cx| this.confirm_paste(cx)))
                         .into_any_element(),
@@ -2189,7 +2159,7 @@ impl Render for ImportDialog {
                     .id(ids::DIALOG)
                     .test_support()
                     .role(Role::Dialog)
-                    .aria_label("Import Song")
+                    .aria_label("Import lyrics")
                     .w(px(if wide { 1024. } else { 576. }))
                     .when(wide, |d| d.h(px(720.)))
                     .max_h(px(860.))
@@ -2199,9 +2169,8 @@ impl Render for ImportDialog {
                         cx.stop_propagation()
                     })
                     .child(
-                        div().modal_header("Import Song", cx).child(
+                        div().modal_header("Import lyrics", cx).child(
                             Button::new(ids::CLOSE)
-                                .cursor_pointer()
                                 .ghost()
                                 .small()
                                 .icon(Icon::new(KairoIcon::X))
@@ -2221,7 +2190,6 @@ impl Render for ImportDialog {
                             .child(div().flex_1())
                             .child(
                                 Button::new("lyrics-import-cancel")
-                                    .cursor_pointer()
                                     .label(if self.tab == Tab::Online {
                                         "Close"
                                     } else {

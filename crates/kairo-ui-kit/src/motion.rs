@@ -93,7 +93,7 @@ impl Frame {
 /// Short interactions and sliding panels.
 pub const POPUP_MS: u64 = 150;
 /// Dialog and scrim opening duration.
-pub const DIALOG_MS: u64 = 220;
+pub const DIALOG_MS: u64 = 200;
 /// Cubic deceleration, with linear time and no overshoot.
 pub const SETTLE: Timing = Timing::Bezier(1.0 / 3.0, 1.0, 2.0 / 3.0, 1.0);
 

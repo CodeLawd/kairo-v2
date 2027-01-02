@@ -14,10 +14,10 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
     AnimationExt, AnyElement, Context, Entity, FontWeight, Hsla, Image, ImageFormat, IntoElement,
     ObjectFit, ParentElement, SpringAnimation, Styled, StyledImage, div, img, linear_color_stop,
-    linear_gradient, px, relative, rems, rgba,
+    linear_gradient, px, relative, rems,
 };
 use kairo_ui_kit::motion::{POP_DISTANCE, SETTLE, SPRING_SOFT};
-use kairo_ui_kit::tokens::{Hue, TextStep, radius, text};
+use kairo_ui_kit::tokens::{TextStep, radius, text};
 use kairo_ui_kit::{ControlSize, KairoIcon, KairoThemeExt};
 
 use crate::view::{ImaginePage, KEYS_URL, ids};
@@ -245,7 +245,7 @@ impl IntroState {
                 self.render_welcome(reduced, cx),
             ),
             IntroStep::Connect => (
-                render_top_sheen(cx),
+                div().into_any_element(),
                 self.render_connect_card(key, connecting, notice, reduced, cx),
             ),
         };
@@ -402,7 +402,7 @@ impl IntroState {
                             .text_center()
                             .text_size(text::SM.size)
                             .line_height(text::SM.line_height)
-                            .text_color(k.text(TextStep::T500))
+                            .text_color(k.text(TextStep::T300))
                             .child("Backgrounds, sermon graphics and slide decks from a sentence."),
                     ),
             )
@@ -457,7 +457,7 @@ impl IntroState {
             .pl_5()
             .pr_2()
             .py_2()
-            .rounded_full()
+            .rounded(radius::xl2())
             .bg(k.glass_modal())
             .border_1()
             .border_color(k.ink(0.12))
@@ -494,8 +494,8 @@ impl IntroState {
             .child(
                 div()
                     .flex_none()
-                    .size_9()
-                    .rounded_full()
+                    .size_8()
+                    .rounded(radius::base())
                     .flex()
                     .items_center()
                     .justify_center()
@@ -608,10 +608,10 @@ impl IntroState {
                         .gap_1()
                         .px_2()
                         .py_0p5()
-                        .rounded(radius::md())
-                        .bg(rgba(0x0b0d12c0))
-                        .text_size(text::MICRO.size)
-                        .text_color(rgba(0xffffffe6))
+                        .rounded(radius::sm())
+                        .bg(k.scrim())
+                        .text_size(text::LABEL.size)
+                        .text_color(k.white)
                         .child(Icon::new(KairoIcon::Check).size_3())
                         .child(format!("Version 1 · {}", sample.kind)),
                 )
@@ -670,7 +670,7 @@ impl IntroState {
                             .items_center()
                             .justify_center()
                             .text_color(dot_fg)
-                            .text_size(text::MICRO.size)
+                            .text_size(text::LABEL.size)
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(if i < now {
                                 Icon::new(KairoIcon::Check).size_3().into_any_element()
@@ -925,27 +925,6 @@ fn eased(elapsed: f32, delay: f32, duration: f32) -> f32 {
     }
     let t = ((elapsed - delay) / duration).clamp(0.0, 1.0);
     SETTLE.sample(t)
-}
-
-/// Smooth GPU linear sheen at the top edge — no concentric ring banding.
-fn render_top_sheen(cx: &mut Context<ImaginePage>) -> AnyElement {
-    let k = *cx.kairo();
-    let dark = k.appearance.is_dark();
-    let tint = with_alpha(k.hue(Hue::Blue), if dark { 0.07 } else { 0.04 });
-    let clear = with_alpha(tint, 0.0);
-
-    div()
-        .absolute()
-        .top_0()
-        .left_0()
-        .right_0()
-        .h(px(320.))
-        .bg(linear_gradient(
-            180.0,
-            linear_color_stop(tint, 0.0),
-            linear_color_stop(clear, 1.0),
-        ))
-        .into_any_element()
 }
 
 fn with_alpha(mut color: Hsla, a: f32) -> Hsla {

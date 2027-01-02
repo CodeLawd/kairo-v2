@@ -248,13 +248,16 @@ impl ThemePicker {
             .items_center()
             .gap_3()
             .p_1p5()
-            .rounded(radius::md())
-            .when(selected, |d| d.bg(k.row_fill(false)))
+            .rounded(radius::sm())
+            .border_1()
+            .border_color(gpui_kit::transparent_black())
+            .focus_visible(move |s| s.border_color(k.focus_ring()))
+            .when(!disabled, |d| d.tab_index(0))
+            .when(selected, |d| d.bg(k.row_selected()))
             // Disabled: a press from assistive technology does nothing, as the pointer does.
             .when(disabled, |d| d.opacity(0.5).on_click(|_, _, _| {}))
             .when(!disabled, |d| {
-                d.cursor_pointer()
-                    .when(!selected, |d| d.hover(|s| s.bg(k.ink(0.05))))
+                d.when(!selected, |d| d.hover(|s| s.bg(k.ink(0.05))))
                     .on_click(move |_, _, cx| {
                         let id = id.clone();
                         this.update(cx, |t, cx| t.apply(&id, cx))
@@ -266,7 +269,7 @@ impl ThemePicker {
                     .rounded(radius::sm())
                     .overflow_hidden()
                     .border_1()
-                    .border_color(if selected { k.ink(0.5) } else { k.ink(0.1) })
+                    .border_color(k.ink(0.085))
                     .child(crate::view::slide_picture(
                         &theme,
                         entry.kind,
@@ -293,7 +296,7 @@ impl ThemePicker {
                     Icon::new(KairoIcon::Check)
                         .size_4()
                         .flex_none()
-                        .text_color(k.accent(kairo_ui_kit::tokens::Step::S400)),
+                        .text_color(k.accent(kairo_ui_kit::tokens::Step::S300)),
                 )
             })
             .into_any_element()
@@ -351,7 +354,6 @@ impl Render for ThemePicker {
             let current = screen.as_ref().map(|s| s.id.clone());
             let options = outputs.clone();
             Button::new(ids::SCREEN)
-                .cursor_pointer()
                 .ghost()
                 .small()
                 .dropdown_caret(true)

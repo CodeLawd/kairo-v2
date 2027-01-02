@@ -8,7 +8,7 @@ use kairo_ui_kit::components::PopoverTriggerExt;
 use std::time::Duration;
 
 use gpui_kit::base::TestSupportExt;
-use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants};
+use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_kit::component::{Disableable, Icon, Sizable, h_flex, v_flex};
@@ -22,7 +22,7 @@ use kairo_domain::services::{
     service_text_export,
 };
 use kairo_ui_kit::components::modal::{MovableDialog, MovableDialogEvent};
-use kairo_ui_kit::tokens::{Step, TextStep, text};
+use kairo_ui_kit::tokens::{Step, TextStep, radius, text};
 use kairo_ui_kit::{KairoIcon, KairoThemeExt};
 
 use super::widgets::{primary_button, secondary_button, window_layer};
@@ -349,51 +349,39 @@ impl ServicePanel {
         } else {
             format!("Review — {label} · {}", active.speaker)
         };
+        // Still: a pulse here redrew the page sixty times a second, all service.
         let dot = div()
             .size(px(7.))
             .flex_shrink_0()
             .rounded_full()
-            .bg(if paused {
-                k.text(TextStep::T500)
-            } else {
-                k.destructive
-            });
-        // Recording breathes; paused holds still.
-        let dot = if paused {
-            dot.into_any_element()
-        } else {
-            kairo_ui_kit::motion::animate(
-                dot,
-                "service-recording-dot",
-                kairo_ui_kit::motion::PULSE,
-                cx,
-            )
-        };
+            .when(paused, |d| {
+                d.border_1().border_color(k.text(TextStep::T500))
+            })
+            .when(!paused, |d| d.bg(k.danger_text));
         h_flex()
             .min_w_0()
             .flex_1()
             .items_center()
-            .gap_2()
+            .gap_1()
             .child(
                 // The recording at a glance; a click opens its review.
                 h_flex()
                     .id(ids::REVIEW)
                     .test_support()
+                    .role(gpui_kit::Role::Button)
                     .aria_label(format!(
-                        "{} — review",
+                        "{}, {elapsed}. Review {label}",
                         if paused { "Paused" } else { "Recording" }
                     ))
                     .tooltip(super::widgets::tip(review))
-                    .h_8()
+                    .h_7()
                     .min_w_0()
                     .flex_1()
                     .items_center()
                     .gap_2()
-                    .px_3()
-                    .rounded_full()
-                    .bg(k.surface_tertiary)
-                    .cursor_pointer()
-                    .hover(|s| s.bg(k.surface_elevated))
+                    .px_2()
+                    .rounded(radius::base())
+                    .hover(|s| s.bg(k.ink(0.07)))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.open_review(id.clone(), window, cx)
                     }))
@@ -401,40 +389,21 @@ impl ServicePanel {
                     .child(
                         div()
                             .flex_shrink_0()
-                            .font_family(text::MONO_FAMILY)
                             .text_size(text::XS.size)
                             .font_weight(FontWeight::MEDIUM)
-                            .text_color(if paused {
-                                k.text(TextStep::T500)
+                            .text_color(k.text(if paused {
+                                TextStep::T500
                             } else {
-                                k.text_primary
-                            })
+                                TextStep::T300
+                            }))
                             .child(elapsed),
-                    )
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(text::XS.size)
-                            .text_color(k.text(TextStep::T400))
-                            .child(label),
                     ),
             )
             .child(
                 Button::new(ids::END)
-                    .cursor_pointer()
-                    .custom(
-                        ButtonCustomVariant::new(cx)
-                            .color(k.tints.red)
-                            .foreground(k.danger_text)
-                            .hover(k.tints.red.opacity(2.0))
-                            .active(k.tints.red.opacity(2.0)),
-                    )
-                    // Solid fill: the custom variant paints its colour at 20%.
-                    .bg(k.tints.red)
+                    .ghost()
                     .small()
-                    .icon(Icon::new(KairoIcon::Stop).size_3())
-                    .label("End")
+                    .label("End…")
                     .accessibility_label("End service")
                     .tooltip("End and save this service")
                     .disabled(self.busy)
@@ -506,7 +475,7 @@ impl ServicePanel {
                     ))
                     .child(field(
                         "Sermon notes",
-                        Button::new("service-plan").cursor_pointer()
+                        Button::new("service-plan")
                             .outline()
                             .small()
                             .w_full()
@@ -558,7 +527,7 @@ impl ServicePanel {
                     .modal_footer(cx)
                     .justify_between()
                     .child(
-                        Button::new(ids::DISCARD_LINK).cursor_pointer()
+                        Button::new(ids::DISCARD_LINK)
                             .ghost()
                             .xsmall()
                             .label("Discard service")
@@ -605,21 +574,6 @@ impl ServicePanel {
                         .items_start()
                         .gap_3()
                         .child(
-                            div()
-                                .flex()
-                                .flex_none()
-                                .items_center()
-                                .justify_center()
-                                .size_9()
-                                .rounded_full()
-                                .bg(k.tints.red)
-                                .child(
-                                    Icon::new(KairoIcon::Trash2)
-                                        .size_4()
-                                        .text_color(k.danger_text),
-                                ),
-                        )
-                        .child(
                             v_flex()
                                 .min_w_0()
                                 .flex_1()
@@ -661,16 +615,7 @@ impl ServicePanel {
                     )
                     .child(
                         Button::new(ids::DISCARD)
-                            .cursor_pointer()
-                            .custom(
-                                ButtonCustomVariant::new(cx)
-                                    .color(k.destructive)
-                                    .foreground(k.white)
-                                    .hover(k.destructive.opacity(0.85))
-                                    .active(k.destructive.opacity(0.85)),
-                            )
-                            // Solid fill: the custom variant paints its colour at 20%.
-                            .bg(k.destructive)
+                            .danger()
                             // The same size as Cancel beside it.
                             .kairo_size()
                             .label(if busy { "Discarding…" } else { "Discard service" })
@@ -731,7 +676,6 @@ impl ServicePanel {
                     .px_2p5()
                     .py_1p5()
                     .rounded_md()
-                    .cursor_pointer()
                     .text_size(text::LABEL.size)
                     .font_weight(FontWeight::MEDIUM)
                     .when(selected, |s| {
@@ -786,7 +730,6 @@ impl ServicePanel {
                             .children(recap)
                             .child(
                                 Button::new("service-export")
-                                    .cursor_pointer()
                                     .ghost()
                                     .xsmall()
                                     .label("Export")
@@ -796,7 +739,6 @@ impl ServicePanel {
                             )
                             .child(
                                 Button::new("service-json")
-                                    .cursor_pointer()
                                     .ghost()
                                     .xsmall()
                                     .label("JSON")
@@ -834,7 +776,6 @@ impl ServicePanel {
             .child(
                 div().absolute().top_3().right_3().child(
                     Button::new("service-review-close")
-                        .cursor_pointer()
                         .ghost()
                         .xsmall()
                         .icon(Icon::new(KairoIcon::X).size(px(14.)))
@@ -863,7 +804,6 @@ impl ServicePanel {
                         format!("/dashboard/sermons/{id}")
                     });
                 Button::new("service-recap")
-                    .cursor_pointer()
                     .ghost()
                     .xsmall()
                     .label("Recap published")
@@ -878,7 +818,6 @@ impl ServicePanel {
             UploadStatus::Failed => {
                 let id = record.id.clone();
                 let mut button = Button::new("service-recap")
-                    .cursor_pointer()
                     .ghost()
                     .xsmall()
                     .label("Recap not sent — Retry")
@@ -948,7 +887,6 @@ impl ServicePanel {
                             )
                             .child(
                                 Button::new("service-scan")
-                                    .cursor_pointer()
                                     .ghost()
                                     .xsmall()
                                     .label("Scan speech")
@@ -985,7 +923,7 @@ impl ServicePanel {
                                         .mt_2p5()
                                         .gap_3()
                                         .items_center()
-                                        .text_size(text::MICRO.size)
+                                        .text_size(text::LABEL.size)
                                         .text_color(k.text(TextStep::T500))
                                         .child(capitalize(nugget.origin.as_str()))
                                         .child("·")
@@ -996,7 +934,6 @@ impl ServicePanel {
                                                 "nugget-copy-{}",
                                                 nugget.id
                                             )))
-                                            .cursor_pointer()
                                             .ghost()
                                             .xsmall()
                                             .label("Copy")
@@ -1011,7 +948,6 @@ impl ServicePanel {
                                                 "nugget-remove-{}",
                                                 nugget.id
                                             )))
-                                            .cursor_pointer()
                                             .ghost()
                                             .xsmall()
                                             .label("Remove")
@@ -1047,7 +983,7 @@ impl ServicePanel {
                                     div()
                                         .flex_shrink_0()
                                         .font_family(text::MONO_FAMILY)
-                                        .text_size(text::MICRO.size)
+                                        .text_size(text::LABEL.size)
                                         .text_color(k.text(TextStep::T600))
                                         .child(format_local_time(s.timestamp, true)),
                                 )

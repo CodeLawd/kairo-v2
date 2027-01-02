@@ -32,12 +32,12 @@
  {
   "name": "ArrowDown",
   "file": "arrow_down",
-  "source": "hugeicons:ArrowDown01Icon"
+  "source": "kairo:ArrowDown"
  },
  {
   "name": "ArrowUp",
   "file": "arrow_up",
-  "source": "hugeicons:ArrowUp01Icon"
+  "source": "kairo:ArrowUp"
  },
  {
   "name": "Bible",
@@ -282,17 +282,17 @@
  {
   "name": "Loader",
   "file": "loader",
-  "source": "hugeicons:Loading01Icon"
+  "source": "kairo:Loader"
  },
  {
   "name": "Loader2",
   "file": "loader",
-  "source": "hugeicons:Loading01Icon"
+  "source": "kairo:Loader"
  },
  {
   "name": "Lock",
   "file": "lock",
-  "source": "hugeicons:LockIcon"
+  "source": "kairo:Lock"
  },
  {
   "name": "LogOut",

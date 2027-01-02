@@ -363,11 +363,7 @@ impl LibrarySection {
         } else if landed {
             (Some(k.surface_elevated), k.text_primary)
         } else if selected {
-            if self.context_selection {
-                (Some(k.sidebar_pick_sources), k.text_primary)
-            } else {
-                (Some(k.row_fill(false)), k.row_text(false))
-            }
+            (Some(k.row_selected()), k.text_primary)
         } else {
             (None, k.text(TextStep::T400))
         };
@@ -388,7 +384,7 @@ impl LibrarySection {
             div()
                 .flex_shrink_0()
                 .text_size(text::MICRO.size)
-                .text_color(k.text(TextStep::T600))
+                .text_color(k.text(TextStep::T500))
                 .child(grouped(count))
                 .into_any_element()
         };
@@ -426,7 +422,7 @@ impl LibrarySection {
             .child(
                 Icon::new(KairoIcon::Library.fill())
                     .size_3()
-                    .text_color(k.hue(kind.hue())),
+                    .text_color(k.text(TextStep::T500)),
             )
             .child(div().min_w_0().flex_1().truncate().child(name.clone()))
             .child(trailing)
@@ -516,7 +512,6 @@ impl Render for LibrarySection {
             .active(k.surface_tertiary);
         let add: AnyElement = if self.add_items.is_empty() {
             Button::new("library-new")
-                .cursor_pointer()
                 .custom(plus_variant)
                 .icon(Icon::new(KairoIcon::Plus).size_3())
                 .xsmall()
@@ -532,7 +527,6 @@ impl Render for LibrarySection {
             let entity = cx.entity();
             let items = self.add_items.clone();
             Button::new("library-add")
-                .cursor_pointer()
                 .custom(plus_variant)
                 .icon(Icon::new(KairoIcon::Plus).size_3())
                 .xsmall()

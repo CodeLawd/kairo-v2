@@ -26,11 +26,13 @@ use kairo_domain::overlay::{
 };
 use kairo_domain::overlay_boxes::ResizeHandle;
 use kairo_domain::overlay_elements::{MAX_OVERLAY_ELEMENTS, overlay_element_label};
-use kairo_domain::overlay_outputs::{content_kind_label, is_rendered_kind};
+use kairo_domain::overlay_outputs::{
+    OverlayLayer, content_kind_label, is_rendered_kind, overlay_layer_label,
+};
 use kairo_domain::theme_library::{built_in_themes_for_kind, output_uses_theme, themes_for_kind};
 use kairo_scene::color::css_with_opacity;
 use kairo_ui_kit::components::{SegmentOption, SegmentedControl, section_heading};
-use kairo_ui_kit::tokens::{Step, TextStep, radius, text};
+use kairo_ui_kit::tokens::{Step, TextStep, metrics, radius, text};
 use kairo_ui_kit::{KairoIcon, KairoThemeExt};
 
 use crate::backend::MediaKind;
@@ -427,7 +429,6 @@ impl ThemeEditor {
                 .map(|t| (t.id.to_owned(), t.name.to_owned(), t.theme.clone()))
                 .collect();
             Button::new(ids::NEW)
-                .cursor_pointer()
                 .ghost()
                 .xsmall()
                 .icon(Icon::new(KairoIcon::Plus))
@@ -459,7 +460,7 @@ impl ThemeEditor {
             .w(px(sidebar_width))
             .h_full()
             .min_h_0()
-            .bg(k.surface_secondary)
+            .bg(k.sidebar_list)
             .border_r_1()
             .border_color(k.surface_line)
             .child(div().flex_none().p_2p5().pb_1p5().child(kinds))
@@ -538,10 +539,24 @@ impl ThemeEditor {
                     }),
                 )
                 .separator()
-                .item(PopupMenuItem::new("Delete").on_click(move |_, window, cx| {
-                    e3.update(cx, |this, cx| this.remove(&i3, window, cx))
-                }))
+                .item(
+                    PopupMenuItem::new("Delete…").on_click(move |_, window, cx| {
+                        e3.update(cx, |this, cx| this.remove(&i3, window, cx))
+                    }),
+                )
             }
+        };
+        let in_use = self
+            .settings
+            .overlay
+            .outputs
+            .iter()
+            .any(|o| is_rendered_kind(o.kind) && output_uses_theme(o, &item.id, item.kind));
+        let mark = match (is_default, in_use) {
+            (true, true) => Some("Default, in use"),
+            (true, false) => Some("Default"),
+            (false, true) => Some("In use"),
+            (false, false) => None,
         };
         let group = SharedString::from(format!("tile-{}", item.id));
         let context = menu.clone();
@@ -562,13 +577,19 @@ impl ThemeEditor {
                 name.clone()
             })
             .aria_selected(selected)
+            .tab_index(0)
             .group(group.clone())
             .relative()
-            .rounded(radius::md())
-            .p_1p5()
-            .when(selected, |d| d.bg(k.row_fill(false)))
-            .when(!selected, |d| d.hover(|s| s.bg(k.surface_tertiary)))
-            .cursor_pointer()
+            .rounded(radius::base())
+            .border_1()
+            .border_color(gpui_kit::transparent_black())
+            .p(px(5.))
+            .when(selected, |d| d.bg(k.row_selected()))
+            .when(!selected, |d| {
+                d.hover(move |s| s.bg(k.ink(0.05)))
+                    .active(move |s| s.bg(k.ink(0.10)))
+            })
+            .focus_visible(move |s| s.border_color(k.focus_ring()))
             .on_click(select)
             .context_menu(move |m, _, _| context(m, is_default))
             .child(
@@ -577,11 +598,7 @@ impl ThemeEditor {
                     .overflow_hidden()
                     .rounded(radius::sm())
                     .border_1()
-                    .border_color(if selected {
-                        k.accent(Step::S500)
-                    } else {
-                        k.surface_line
-                    })
+                    .border_color(k.ink(0.085))
                     .child(slide_picture(
                         &theme,
                         self.kind,
@@ -600,8 +617,10 @@ impl ThemeEditor {
                     .text_size(text::XS.size)
                     .child(
                         div()
+                            .flex_1()
                             .min_w_0()
                             .truncate()
+                            .when(selected, |d| d.font_weight(FontWeight::MEDIUM))
                             .text_color(if selected {
                                 k.text_primary
                             } else {
@@ -609,16 +628,12 @@ impl ThemeEditor {
                             })
                             .child(format!("{index}. {name}")),
                     )
-                    .children(is_default.then(|| {
+                    .children(mark.map(|words| {
                         div()
                             .flex_none()
-                            .rounded(radius::sm())
-                            .bg(k.surface_tertiary)
-                            .px_1p5()
                             .text_size(text::LABEL.size)
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(k.text(TextStep::T300))
-                            .child("Default")
+                            .text_color(k.text(TextStep::T400))
+                            .child(words)
                     })),
             )
             .child(
@@ -626,11 +641,13 @@ impl ThemeEditor {
                     .absolute()
                     .top_2p5()
                     .right_2p5()
-                    .opacity(0.0)
-                    .group_hover(group, |s| s.opacity(1.0))
+                    .rounded(radius::base())
+                    .bg(k.surface_secondary)
+                    .when(!selected, |d| {
+                        d.opacity(0.0).group_hover(group, |s| s.opacity(1.0))
+                    })
                     .child(
                         Button::new(SharedString::from(ids::tile_menu(&item.id)))
-                            .cursor_pointer()
                             .ghost()
                             .xsmall()
                             .icon(Icon::new(KairoIcon::MoreHorizontal))
@@ -814,19 +831,29 @@ impl ThemeEditor {
                 .test_support()
                 .role(Role::Button)
                 .aria_label(label.clone())
+                .aria_selected(selected)
+                .tab_index(0)
                 .h_7()
                 .w_full()
                 .gap_2()
                 .px_2()
-                .rounded(radius::md())
+                .rounded(radius::sm())
+                .border_1()
+                .border_color(gpui_kit::transparent_black())
+                .focus_visible(move |s| s.border_color(k.focus_ring()))
                 .text_size(text::XS.size)
-                .cursor_pointer()
                 .when(selected, |d| {
-                    d.bg(k.row_fill(keys)).text_color(k.row_text(keys))
+                    d.bg(if keys {
+                        k.row_fill(true)
+                    } else {
+                        k.row_selected()
+                    })
+                    .text_color(k.row_text(keys))
                 })
                 .when(!selected, |d| {
                     d.text_color(k.text(TextStep::T300))
-                        .hover(|s| s.bg(k.surface_tertiary))
+                        .hover(move |s| s.bg(k.ink(0.05)))
+                        .active(move |s| s.bg(k.ink(0.10)))
                 })
                 .on_click(move |_, window, cx| {
                     editor.update(cx, |this, cx| {
@@ -904,23 +931,13 @@ impl ThemeEditor {
         rows.push(row(
             canvas::REFERENCE,
             text_icon(),
-            if kind == OverlayContentKind::Lyrics {
-                "Section label"
-            } else {
-                "Reference"
-            }
-            .into(),
+            overlay_layer_label(kind, OverlayLayer::Reference).into(),
             !theme.reference.show,
         ));
         rows.push(row(
             canvas::VERSE,
             text_icon(),
-            if kind == OverlayContentKind::Lyrics {
-                "Lyrics"
-            } else {
-                "Verse"
-            }
-            .into(),
+            overlay_layer_label(kind, OverlayLayer::Verse).into(),
             false,
         ));
         for el in theme.elements.iter().rev().filter(|e| !e.above_text) {
@@ -949,7 +966,7 @@ fn heading(
 ) -> AnyElement {
     h_flex()
         .flex_none()
-        .h_8()
+        .h(metrics::section_header_height())
         .justify_between()
         .pl_3()
         .pr_1p5()
@@ -981,7 +998,6 @@ impl ThemeEditor {
         let blank = {
             let editor = editor.clone();
             Button::new(ids::EMPTY_BLANK)
-                .cursor_pointer()
                 .small()
                 .label("Blank")
                 .on_click(move |_, window, cx| {
@@ -991,7 +1007,6 @@ impl ThemeEditor {
         let templates = built_in_themes_for_kind(kind).into_iter().map(|t| {
             let (editor, name, theme) = (editor.clone(), t.name.to_owned(), t.theme.clone());
             Button::new(SharedString::from(ids::template(t.id)))
-                .cursor_pointer()
                 .small()
                 .label(t.name)
                 .on_click(move |_, window, cx| {
@@ -1022,7 +1037,6 @@ impl ThemeEditor {
                        run: fn(&mut ThemeEditor, &mut Context<ThemeEditor>)| {
             let editor = editor.clone();
             Button::new(id)
-                .cursor_pointer()
                 .ghost()
                 .small()
                 .icon(Icon::new(icon))
@@ -1064,9 +1078,9 @@ impl ThemeEditor {
         };
         h_flex()
             .flex_none()
-            .h(px(44.))
+            .h(metrics::panel_header_height())
             .gap_2()
-            .px_4()
+            .px_3p5()
             .border_b_1()
             .border_color(k.surface_line)
             .child(
@@ -1433,7 +1447,6 @@ impl ThemeEditor {
         let button =
             |id: &'static str, icon: KairoIcon, label: &'static str, tip: String, off: bool| {
                 Button::new(id)
-                    .cursor_pointer()
                     .ghost()
                     .with_size(gpui_kit::component::Size::Medium)
                     // An icon-only Kit button is a fixed square; padding on top of
@@ -1486,7 +1499,6 @@ impl ThemeEditor {
                     // ProPresenter draws it; a Kit dropdown caret would sit
                     // against the far edge.
                     Button::new(ids::ADD_SHAPE)
-                        .cursor_pointer()
                         .ghost()
                         .with_size(gpui_kit::component::Size::Medium)
                         .h_10()
@@ -1533,12 +1545,15 @@ impl ThemeEditor {
                                             .test_support()
                                             .role(Role::Button)
                                             .aria_label(tile.label.clone())
+                                            .tab_index(0)
+                                            .border_1()
+                                            .border_color(gpui_kit::transparent_black())
+                                            .focus_visible(move |s| s.border_color(k.focus_ring()))
                                             .size_8()
                                             .flex()
                                             .items_center()
                                             .justify_center()
                                             .rounded(radius::md())
-                                            .cursor_pointer()
                                             .hover(|s| s.bg(k.surface_menu_hover))
                                             .on_click(move |_, window, cx| {
                                                 let pick = pick.clone();
@@ -1647,11 +1662,10 @@ impl ThemeEditor {
                     .aria_label("Add to slide")
                     .gap_1()
                     .p_1()
-                    .rounded(radius::xl())
+                    .rounded(radius::lg())
                     .bg(k.surface_tertiary)
                     .border_1()
-                    .border_color(k.ink(0.08))
-                    .shadow_md()
+                    .border_color(k.ink(0.085))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(add_text)
                     .child(divider())
@@ -1710,23 +1724,33 @@ impl ThemeEditor {
                 } else {
                     gpui_kit::Toggled::False
                 })
+                .tab_index(0)
                 .h_6()
                 .gap_1()
-                .px_2p5()
-                .rounded_full()
+                .px_2()
+                .rounded(radius::sm())
+                .border_1()
+                .border_color(k.ink(0.085))
+                .focus_visible(move |s| s.border_color(k.focus_ring()))
                 .text_size(text::LABEL.size)
-                .when(on, |d| d.bg(k.neutral(Step::S200)).text_color(k.surface))
+                .when(on, |d| d.bg(k.row_selected()).text_color(k.text_primary))
                 .when(!on, |d| {
-                    d.bg(k.surface_tertiary).text_color(k.text(TextStep::T300))
+                    d.text_color(k.text(TextStep::T400))
+                        .hover(move |s| s.bg(k.ink(0.05)))
+                        .active(move |s| s.bg(k.ink(0.10)))
                 })
                 // Locked: a press from assistive technology does nothing, as the pointer does.
                 .when(locked, |d| d.on_click(|_, _, _| {}))
                 .when(!locked, |d| {
-                    d.cursor_pointer().on_click(move |_, _, cx| {
+                    d.on_click(move |_, _, cx| {
                         editor.update(cx, |this, cx| this.toggle_output(&id, cx))
                     })
                 })
-                .children(on.then(|| Icon::new(KairoIcon::Check).size_2p5()))
+                .children(on.then(|| {
+                    Icon::new(KairoIcon::Check)
+                        .size_3()
+                        .text_color(k.accent(Step::S300))
+                }))
                 .child(output.name.clone())
         });
         let readout = self
@@ -1756,7 +1780,7 @@ impl ThemeEditor {
             .gap_3()
             .px_3()
             .py_1()
-            .bg(k.surface_secondary)
+            .bg(k.surface)
             .border_t_1()
             .border_color(k.surface_line)
             .child(
@@ -1810,7 +1834,7 @@ impl ThemeEditor {
             .w(px(ASIDE_PX))
             .h_full()
             .min_h_0()
-            .bg(k.surface_secondary)
+            .bg(k.surface)
             .border_l_1()
             .border_color(k.surface_line)
             .child(div().flex_1().min_h_0().child(body))
@@ -1824,7 +1848,6 @@ impl ThemeEditor {
                     .border_color(k.surface_line)
                     .child(
                         Button::new(ids::RESET)
-                            .cursor_pointer()
                             .small()
                             .flex_1()
                             .icon(Icon::new(KairoIcon::RotateCcw))
@@ -1837,7 +1860,6 @@ impl ThemeEditor {
                     )
                     .child(
                         Button::new(ids::SAVE)
-                            .cursor_pointer()
                             .small()
                             .primary()
                             .flex_1()

@@ -17,9 +17,9 @@ pub enum KairoIcon {
     AlignLeft,
     /// `hugeicons TextAlignRightIcon`
     AlignRight,
-    /// `hugeicons ArrowDown01Icon`
+    /// `kairo ArrowDown`
     ArrowDown,
-    /// `hugeicons ArrowUp01Icon`
+    /// `kairo ArrowUp`
     ArrowUp,
     /// `Kairo Bible`
     Bible,
@@ -109,9 +109,9 @@ pub enum KairoIcon {
     ListChecks,
     /// `hugeicons ListMusicIcon`
     ListMusic,
-    /// `hugeicons Loading01Icon`
+    /// `kairo Loader`
     Loader,
-    /// `hugeicons LockIcon`
+    /// `kairo Lock`
     Lock,
     /// `hugeicons Logout01Icon`
     LogOut,

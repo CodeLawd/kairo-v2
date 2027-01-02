@@ -1,9 +1,8 @@
 //! Kairo's design system on GPUI Kit: tokens, theme, fonts, icons, motion
 //! and the shared controls every operator screen uses.
 //!
-//! `../kairo-presenter/DESIGN.md` is the interface contract; the token values
-//! come from its `index.css` and `tailwind.config.js`. Raw colours live only
-//! in [`tokens`].
+//! `DESIGN.md` at the repository root is the interface contract. Raw colours
+//! live only in [`tokens`].
 //!
 //! Start an app with [`init`] after `gpui_kit::init`, and pass
 //! [`KairoAssets`] to the application so the icons load.
@@ -33,6 +32,13 @@ pub use tokens::{Appearance, Hue, KairoColors};
 /// with the rail's left border across every workspace.
 pub struct LiveRailWidth(pub f32);
 impl gpui_kit::Global for LiveRailWidth {}
+
+/// The key press being handled is the system repeating a held key. GPUI's
+/// window-wide keystroke observers are not told, so the shell notes it here
+/// and the observer takes it.
+#[derive(Clone, Copy, Default)]
+pub struct KeyHeld(pub bool);
+impl gpui_kit::Global for KeyHeld {}
 
 /// The Live Rail is folded to a thin strip, on every page that shows it.
 #[derive(Clone, Copy, Default)]

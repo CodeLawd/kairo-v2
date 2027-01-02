@@ -239,7 +239,7 @@ fn apply_tokens(theme: &mut Theme, k: &KairoColors) {
     let hover = k.accent(Step::S600);
     let active = k.accent(Step::S700);
     let fg = k.text_primary;
-    let muted_fg = k.neutral(Step::S400);
+    let muted_fg = k.text(TextStep::T500);
 
     c.background = k.surface;
     c.foreground = fg;
@@ -251,7 +251,7 @@ fn apply_tokens(theme: &mut Theme, k: &KairoColors) {
     } else {
         k.surface_border
     };
-    c.ring = accent;
+    c.ring = k.focus_ring();
     c.caret = fg;
     c.selection = k.accent(Step::S500).opacity(0.35);
     c.overlay = k.scrim();
@@ -287,11 +287,12 @@ fn apply_tokens(theme: &mut Theme, k: &KairoColors) {
     c.button_secondary_hover = k.surface_elevated;
     c.button_secondary_active = k.surface_elevated;
     c.button_secondary_foreground = fg;
-    // `variant="destructive"`: the red tint with red text, not a solid red.
-    c.button_danger = k.tints.red;
-    c.button_danger_hover = k.tints.red;
-    c.button_danger_active = k.tints.red;
-    c.button_danger_foreground = k.destructive;
+    // Red fill is only for what is live: a destructive button is a neutral
+    // one with red words.
+    c.button_danger = k.surface_tertiary;
+    c.button_danger_hover = k.surface_elevated;
+    c.button_danger_active = k.surface_elevated;
+    c.button_danger_foreground = k.danger_text;
 
     c.danger = k.destructive;
     c.danger_hover = k.destructive;
@@ -300,9 +301,9 @@ fn apply_tokens(theme: &mut Theme, k: &KairoColors) {
     c.success = k.success_text;
     c.success_foreground = k.white;
 
-    c.link = accent;
-    c.link_hover = hover;
-    c.link_active = active;
+    c.link = k.accent(Step::S300);
+    c.link_hover = k.accent(Step::S200);
+    c.link_active = k.accent(Step::S200);
 
     c.list = k.surface;
     c.list_hover = k.surface_tertiary;

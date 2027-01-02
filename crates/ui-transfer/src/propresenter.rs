@@ -681,13 +681,15 @@ impl ProPresenterChooser {
                     .test_support()
                     .role(Role::Button)
                     .aria_label(SharedString::from(format!("Import from {}", source.name)))
+                    .tab_index(0)
+                    .focus_visible(|row| row.border_1().border_color(k.focus_ring()))
+                    .active(|row| row.bg(k.ink(0.1)))
                     .w_full()
                     .gap_3()
                     .px_3p5()
                     .py_2p5()
-                    .cursor_pointer()
                     .when(i > 0, |row| row.border_t_1().border_color(k.surface_line))
-                    .hover(|row| row.bg(k.surface_line))
+                    .hover(|row| row.bg(k.ink(0.05)))
                     .child(app_icon(source, 32., cx))
                     .child(
                         v_flex()
@@ -819,7 +821,7 @@ impl Render for ProPresenterChooser {
                             Button::new(ids::FOLDER)
                                 .small()
                                 .mt_2()
-                                .label("Choose folder")
+                                .label("Choose folder…")
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.switch(app.clone(), true, cx)
                                 })),

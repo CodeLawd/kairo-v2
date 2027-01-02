@@ -3,6 +3,7 @@
 
 use crate::brand::{KairoLockup, KairoMark, MarkSize};
 use crate::components::dialogs::{self, messages};
+use crate::components::status;
 use crate::components::{
     AddItem, CodeField, DragPill, Frost, FrostedPanel, LibraryKind, LibraryRow, LibrarySection,
     LibrarySectionEvent, Marquee, MarqueeBand, MarqueeStep, MovableDialog, MovableDialogEvent,
@@ -308,9 +309,9 @@ fn section(
         .child(
             div()
                 .text_size(text::LABEL.size)
-                .font_weight(gpui_kit::FontWeight::BOLD)
-                .text_color(k.text(TextStep::T400))
-                .child(title.to_uppercase()),
+                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                .text_color(k.text(TextStep::T300))
+                .child(title),
         )
 }
 
@@ -418,6 +419,15 @@ impl Render for Gallery {
             )
             .child(
                 h_flex()
+                    .gap_4()
+                    .child(status::live_badge(cx))
+                    .child(status::next_tag(cx))
+                    .child(status::key_cap("Space", cx))
+                    .child(status::sending(cx))
+                    .child(status::not_sent(cx)),
+            )
+            .child(
+                h_flex()
                     .flex_wrap()
                     .gap_2()
                     .children(Hue::ALL.map(|h| swatch(h.name(), k.hue(h), &k))),
@@ -500,52 +510,20 @@ impl Render for Gallery {
                 h_flex()
                     .gap_2()
                     .flex_wrap()
-                    .child(
-                        Button::new("btn-primary")
-                            .cursor_pointer()
-                            .primary()
-                            .label("Go live"),
-                    )
-                    .child(
-                        Button::new("btn-outline")
-                            .cursor_pointer()
-                            .outline()
-                            .label("Outline"),
-                    )
-                    .child(
-                        Button::new("btn-secondary")
-                            .cursor_pointer()
-                            .secondary()
-                            .label("Secondary"),
-                    )
-                    .child(
-                        Button::new("btn-ghost")
-                            .cursor_pointer()
-                            .ghost()
-                            .label("Ghost"),
-                    )
-                    .child(
-                        Button::new("btn-danger")
-                            .cursor_pointer()
-                            .danger()
-                            .label("Clear output"),
-                    )
-                    .child(
-                        Button::new("btn-link")
-                            .cursor_pointer()
-                            .link()
-                            .label("Open Screens"),
-                    )
+                    .child(Button::new("btn-primary").primary().label("Go live"))
+                    .child(Button::new("btn-outline").outline().label("Outline"))
+                    .child(Button::new("btn-secondary").secondary().label("Secondary"))
+                    .child(Button::new("btn-ghost").ghost().label("Ghost"))
+                    .child(Button::new("btn-danger").danger().label("Clear output"))
+                    .child(Button::new("btn-link").link().label("Open Screens"))
                     .child(
                         Button::new("btn-disabled")
-                            .cursor_pointer()
                             .primary()
                             .label("Disabled")
                             .disabled(true),
                     )
                     .child(
                         Button::new("btn-loading")
-                            .cursor_pointer()
                             .secondary()
                             .label("Saving")
                             .loading(true),
@@ -556,41 +534,21 @@ impl Render for Gallery {
                     .gap_2()
                     .child(
                         Button::new("btn-xs")
-                            .cursor_pointer()
                             .secondary()
                             .label("Extra small")
                             .xsmall(),
                     )
-                    .child(
-                        Button::new("btn-sm")
-                            .cursor_pointer()
-                            .secondary()
-                            .label("Small")
-                            .small(),
-                    )
-                    .child(
-                        Button::new("btn-md")
-                            .cursor_pointer()
-                            .secondary()
-                            .label("Default"),
-                    )
-                    .child(
-                        Button::new("btn-lg")
-                            .cursor_pointer()
-                            .secondary()
-                            .label("Large")
-                            .large(),
-                    )
+                    .child(Button::new("btn-sm").secondary().label("Small").small())
+                    .child(Button::new("btn-md").secondary().label("Default"))
+                    .child(Button::new("btn-lg").secondary().label("Large").large())
                     .child(
                         Button::new("btn-icon")
-                            .cursor_pointer()
                             .ghost()
                             .icon(Icon::new(KairoIcon::Settings))
                             .tooltip("Settings"),
                     )
                     .child(
                         Button::new("btn-icon-sm")
-                            .cursor_pointer()
                             .ghost()
                             .small()
                             .icon(Icon::new(KairoIcon::Plus))
@@ -907,34 +865,18 @@ impl Render for Gallery {
                         .bg(k.surface_rail)
                         .rounded(radius::md())
                         .child(
-                            RailItem::new(
-                                "rail-operator",
-                                KairoIcon::Radio,
-                                "Operator",
-                                Hue::Green,
-                            )
-                            .active(true),
+                            RailItem::new("rail-operator", KairoIcon::Radio, "Operator")
+                                .active(true),
                         )
                         .child(RailItem::new(
                             "rail-scripture",
                             KairoIcon::Bible,
                             "Scripture",
-                            Hue::Blue,
                         ))
-                        .child(RailItem::new(
-                            "rail-lyrics",
-                            KairoIcon::Music2,
-                            "Lyrics",
-                            Hue::Violet,
-                        ))
+                        .child(RailItem::new("rail-lyrics", KairoIcon::Music2, "Lyrics"))
                         .child(
-                            RailItem::new(
-                                "rail-theme",
-                                KairoIcon::Palette,
-                                "Theme Editor",
-                                Hue::Pink,
-                            )
-                            .open(true),
+                            RailItem::new("rail-theme", KairoIcon::Palette, "Theme Editor")
+                                .open(true),
                         ),
                 )
                 .child(
@@ -994,7 +936,6 @@ impl Render for Gallery {
                     .gap_2()
                     .child(
                         Button::new("ask-discard")
-                            .cursor_pointer()
                             .secondary()
                             .label("Discard changes")
                             .on_click(cx.listener(|this, _, window, cx| {
@@ -1003,7 +944,6 @@ impl Render for Gallery {
                     )
                     .child(
                         Button::new("ask-trash")
-                            .cursor_pointer()
                             .secondary()
                             .label("Move track to Trash")
                             .on_click(cx.listener(|this, _, window, cx| {
@@ -1012,7 +952,6 @@ impl Render for Gallery {
                     )
                     .child(
                         Button::new("ask-download")
-                            .cursor_pointer()
                             .secondary()
                             .label("Download translation")
                             .on_click(cx.listener(|this, _, window, cx| {
@@ -1029,7 +968,6 @@ impl Render for Gallery {
                     )
                     .child(
                         Button::new("ask-media")
-                            .cursor_pointer()
                             .secondary()
                             .label("Delete backgrounds")
                             .on_click(cx.listener(|this, _, window, cx| {
@@ -1038,7 +976,6 @@ impl Render for Gallery {
                     )
                     .child(
                         Button::new("show-alert")
-                            .cursor_pointer()
                             .secondary()
                             .label("Display taken")
                             .on_click(|_, window, cx| {
@@ -1051,7 +988,6 @@ impl Render for Gallery {
                     )
                     .child(
                         Button::new("open-movable")
-                            .cursor_pointer()
                             .secondary()
                             .label("Open Settings window")
                             .on_click(
@@ -1088,7 +1024,6 @@ impl Render for Gallery {
         let motion_section = section("motion", "Motion", &k)
             .child(
                 Button::new("motion-replay")
-                    .cursor_pointer()
                     .self_start()
                     .secondary()
                     .small()
@@ -1157,7 +1092,6 @@ impl Render for Gallery {
                             .child("Drag the title bar. Escape closes.")
                             .child(
                                 Button::new("settings-done")
-                                    .cursor_pointer()
                                     .primary()
                                     .label("Done")
                                     .mt_3()

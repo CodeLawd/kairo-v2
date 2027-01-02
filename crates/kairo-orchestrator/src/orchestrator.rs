@@ -1218,7 +1218,9 @@ impl Orchestrator {
         )
     }
 
-    pub async fn approve_suggestion(&self, id: &str) {
+    /// Presents a waiting card. False when no card has this id, so the
+    /// operator is never told a verse is live that was not sent.
+    pub async fn approve_suggestion(&self, id: &str) -> bool {
         self.operator_took_over().await;
         let mut state = self.inner.state.lock().await;
         if let Some(suggestion) = state.pending(id).cloned() {
@@ -1227,14 +1229,16 @@ impl Orchestrator {
             drop(state);
             self.inner.services.usage.track("scripture_manual");
             self.present_scripture(suggestion, None, None).await;
-            return;
+            return true;
         }
         drop(state);
         // A manual search card from the scripture service.
-        if let Some(manual) = self.inner.services.scripture.pending_suggestion(id) {
-            self.inner.services.usage.track("scripture_manual");
-            self.present_scripture(manual, None, None).await;
-        }
+        let Some(manual) = self.inner.services.scripture.pending_suggestion(id) else {
+            return false;
+        };
+        self.inner.services.usage.track("scripture_manual");
+        self.present_scripture(manual, None, None).await;
+        true
     }
 
     /// A verse the operator added to a row (its ‹ and › buttons). It joins

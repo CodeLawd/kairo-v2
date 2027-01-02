@@ -14,7 +14,7 @@
 
 use kairo_ui_kit::ControlSize;
 use kairo_ui_kit::components::EmptyState;
-use kairo_ui_kit::components::section_heading;
+use kairo_ui_kit::components::status;
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -33,7 +33,7 @@ use gpui_kit::{
 use kairo_domain::web::{
     WEB_FRAME_HEIGHT, WEB_FRAME_WIDTH, WebBookmark, WebSettings, display_address, web_address,
 };
-use kairo_ui_kit::tokens::{TextStep, radius, text};
+use kairo_ui_kit::tokens::{TextStep, metrics, radius, text};
 use kairo_ui_kit::{KairoIcon, KairoThemeExt};
 
 // ─── The core's side ───────────────────────────────────────────────────────
@@ -355,6 +355,8 @@ pub struct WebPage {
     focus: FocusHandle,
     follow: bool,
     error: Option<String>,
+    /// The page on its way to the screens.
+    sending: Option<String>,
     /// The first navigation after a load we started is that load.
     loading: bool,
     adaptive: Option<bool>,
@@ -431,6 +433,7 @@ impl WebPage {
             focus: cx.focus_handle(),
             follow: true,
             error: None,
+            sending: None,
             loading: false,
             adaptive: None,
             active: false,
@@ -476,6 +479,10 @@ impl WebPage {
     }
     pub fn is_live(&self) -> bool {
         self.live.is_some() && self.live.as_deref() == self.current()
+    }
+    /// The page on its way to the screens.
+    pub fn sending(&self) -> Option<&str> {
+        self.sending.as_deref()
     }
     pub fn error(&self) -> Option<&str> {
         self.error.as_deref()
@@ -527,7 +534,9 @@ impl WebPage {
     /// `put`: shows `url` on screens, or takes the page down.
     pub fn put(&mut self, url: Option<String>, cx: &mut Context<Self>) {
         self.error = None;
+        self.sending = url.clone();
         self.hide_pointer();
+        let sent = url.clone();
         let (tx, rx) = futures_channel::oneshot::channel();
         self.backend.set_web(
             url,
@@ -539,12 +548,16 @@ impl WebPage {
             let result = rx
                 .await
                 .unwrap_or_else(|_| Err("The request was dropped.".into()));
-            if let Err(error) = result {
-                let _ = this.update(cx, |t, cx| {
+            let _ = this.update(cx, |t, cx| {
+                // A later page may be on its way by now.
+                if t.sending == sent {
+                    t.sending = None;
+                }
+                if let Err(error) = result {
                     t.error = Some(error);
-                    cx.notify();
-                });
-            }
+                }
+                cx.notify();
+            });
         })
         .detach();
         cx.notify();
@@ -792,6 +805,9 @@ impl WebPage {
 
 // ─── Drawing ───────────────────────────────────────────────────────────────
 
+/// The live frame's width, px.
+const FRAME: f32 = 2.0;
+
 impl WebPage {
     fn render_bookmarks(&self, cx: &mut Context<Self>) -> AnyElement {
         let k = *cx.kairo();
@@ -800,65 +816,20 @@ impl WebPage {
         let bookmarked = self.bookmarked();
         let top = {
             let this = this.clone();
-            h_flex()
-                .id(ids::BOOKMARK_THIS)
-                .test_support()
-                .role(Role::Button)
-                .aria_label(if bookmarked {
-                    "Remove bookmark"
-                } else {
-                    "Bookmark this page"
-                })
-                .gap_3()
-                .px_3()
-                .py_2p5()
-                .rounded(radius::lg())
-                .bg(k.surface_tertiary)
-                // No page: a press from assistive technology does nothing, as the pointer does.
-                .when(current.is_none(), |d| d.opacity(0.5).on_click(|_, _, _| {}))
-                .when(current.is_some(), |d| {
-                    d.cursor_pointer()
-                        .hover(|s| s.bg(k.surface_elevated))
-                        .on_click(move |_, _, cx| this.update(cx, |t, cx| t.toggle_bookmark(cx)))
-                })
-                .child(
-                    div()
-                        .size_8()
-                        .flex_none()
-                        .rounded(radius::md())
-                        .bg(k.accent[5])
-                        .text_color(k.on_accent)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(Icon::new(KairoIcon::BookmarkSimple.weight(bookmarked)).size_4()),
-                )
-                .child(
-                    v_flex()
-                        .min_w_0()
-                        .child(
-                            div()
-                                .text_size(text::SM.size)
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(if bookmarked {
-                                    "Remove bookmark"
-                                } else {
-                                    "Bookmark this page"
-                                }),
-                        )
-                        .child(
-                            div()
-                                .when(current.is_some(), |d| d.truncate())
-                                .text_size(text::LABEL.size)
-                                .text_color(k.text(TextStep::T400))
-                                .child(
-                                    current
-                                        .as_deref()
-                                        .map(display_address)
-                                        .unwrap_or_else(|| "Open a page to save it".into()),
-                                ),
-                        ),
-                )
+            let label = if bookmarked {
+                "Remove bookmark"
+            } else {
+                "Bookmark this page"
+            };
+            Button::new(ids::BOOKMARK_THIS)
+                .outline()
+                .small()
+                .w_full()
+                .icon(Icon::new(KairoIcon::BookmarkSimple.weight(bookmarked)))
+                .label(label)
+                .disabled(current.is_none())
+                .when(current.is_none(), |b| b.tooltip("Open a page to save it"))
+                .on_click(move |_, _, cx| this.update(cx, |t, cx| t.toggle_bookmark(cx)))
         };
         let rows: Vec<AnyElement> = self
             .settings
@@ -871,21 +842,40 @@ impl WebPage {
                     (this.clone(), this.clone(), b.url.clone(), b.id.clone());
                 h_flex()
                     .group("web-bookmark")
-                    .rounded(radius::md())
-                    .when(selected, |d| d.bg(k.row_fill(false)))
-                    .when(!selected, |d| d.hover(|s| s.bg(k.surface_menu_hover)))
+                    .rounded(radius::base())
+                    // The frame is always there, so going live moves nothing.
+                    .border_2()
+                    .border_color(if on_screens {
+                        k.live_edge
+                    } else {
+                        gpui_kit::transparent_black()
+                    })
+                    .map(|d| {
+                        if on_screens {
+                            d.bg(k.live_tint())
+                        } else if selected {
+                            d.bg(k.row_selected())
+                        } else {
+                            d.hover(move |s| s.bg(k.ink(0.05)))
+                        }
+                    })
                     .child(
                         h_flex()
                             .id(SharedString::from(ids::bookmark(&b.id)))
                             .test_support()
                             .role(Role::Button)
                             .aria_label(b.name.clone())
+                            .aria_selected(selected)
+                            .tab_index(0)
+                            .rounded(radius::sm())
+                            .border_1()
+                            .border_color(gpui_kit::transparent_black())
+                            .focus_visible(move |s| s.border_color(k.focus_ring()))
                             .flex_1()
                             .min_w_0()
                             .gap_2()
-                            .px_2()
-                            .py_1p5()
-                            .cursor_pointer()
+                            .px_1p5()
+                            .py_1()
                             .on_click(move |_, window, cx| {
                                 let url = url.clone();
                                 open.update(cx, |t, cx| t.open(&url, true, window, cx))
@@ -902,7 +892,8 @@ impl WebPage {
                                     .child(
                                         div()
                                             .truncate()
-                                            .text_size(text::SM.size)
+                                            .text_size(text::XS.size)
+                                            .font_weight(FontWeight::MEDIUM)
                                             .child(b.name.clone()),
                                     )
                                     .child(
@@ -913,18 +904,17 @@ impl WebPage {
                                             .child(display_address(&b.url)),
                                     ),
                             )
-                            .when(on_screens, |d| {
-                                d.child(div().size_1p5().flex_none().rounded_full().bg(k.live))
-                            }),
+                            .when(on_screens, |d| d.child(status::live_badge(cx))),
                     )
                     .child(
                         div()
                             .mr_1()
-                            .invisible()
-                            .group_hover("web-bookmark", |s| s.visible())
+                            // The open page's row keeps it, for the keyboard.
+                            .when(!selected, |d| {
+                                d.invisible().group_hover("web-bookmark", |s| s.visible())
+                            })
                             .child(
                                 Button::new(SharedString::from(ids::remove(&b.id)))
-                                    .cursor_pointer()
                                     .ghost()
                                     .xsmall()
                                     .icon(Icon::new(KairoIcon::X))
@@ -946,17 +936,11 @@ impl WebPage {
             ))
             .h_full()
             .min_h_0()
-            .bg(k.surface_secondary)
+            .bg(k.sidebar_list)
             .border_r_1()
             .border_color(k.surface_line)
-            .child(div().flex_none().px_3().pt_3().child(top))
-            .child(
-                section_heading("Bookmarks", cx)
-                    .flex_none()
-                    .px_4()
-                    .pt_4()
-                    .pb_1p5(),
-            )
+            .child(status::panel_header("Bookmarks", cx))
+            .child(div().flex_none().px_3().pb_2().child(top))
             .child(
                 v_flex()
                     .id("web-bookmarks")
@@ -980,6 +964,7 @@ impl WebPage {
 
     fn render_bar(&self, cx: &mut Context<Self>) -> AnyElement {
         let this = cx.entity();
+        let k = *cx.kairo();
         let nav = |id: &'static str,
                    icon: KairoIcon,
                    label: &'static str,
@@ -987,7 +972,6 @@ impl WebPage {
                    f: fn(&mut WebPage, &mut Window, &mut Context<WebPage>)| {
             let this = this.clone();
             Button::new(id)
-                .cursor_pointer()
                 .ghost()
                 .small()
                 .icon(Icon::new(icon))
@@ -998,9 +982,11 @@ impl WebPage {
         };
         h_flex()
             .flex_none()
+            .h(metrics::panel_header_height())
             .gap_1()
-            .px_4()
-            .pt_3()
+            .px_3()
+            .border_b_1()
+            .border_color(k.ink(0.085))
             .child(nav(
                 ids::BACK,
                 KairoIcon::ChevronLeft,
@@ -1031,7 +1017,7 @@ impl WebPage {
                     .min_w_0()
                     .child(
                         Input::new(&self.address)
-                            .kairo_size()
+                            .compact_size()
                             .small()
                             .aria_label("Web address"),
                     ),
@@ -1042,7 +1028,11 @@ impl WebPage {
     fn render_preview(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let k = *cx.kairo();
         let area = self.area.get();
-        let (aw, ah) = (f32::from(area.size.width), f32::from(area.size.height));
+        // The live frame is outside the page, so the page keeps its size.
+        let (aw, ah) = (
+            (f32::from(area.size.width) - FRAME * 2.0).max(0.0),
+            (f32::from(area.size.height) - FRAME * 2.0).max(0.0),
+        );
         let exact = self.adaptive == Some(true);
         let (bw, bh) = if exact { exact_box((aw, ah)) } else { (aw, ah) };
         if bw > 0.0 {
@@ -1080,18 +1070,18 @@ impl WebPage {
                             .right_0()
                             .top(px(top))
                             .border_t_2()
-                            .border_color(k.live)
+                            .border_color(k.control_accent)
                             .child(
                                 div()
                                     .absolute()
                                     .right_2()
                                     .top_1p5()
                                     .rounded(radius::sm())
-                                    .bg(k.live)
+                                    .bg(k.control_accent)
                                     .px_1p5()
                                     .py_0p5()
-                                    .text_size(text::MICRO.size)
-                                    .text_color(k.white)
+                                    .text_size(text::LABEL.size)
+                                    .text_color(k.on_accent)
                                     .child("Screens show down to here"),
                             )
                     }))
@@ -1103,7 +1093,7 @@ impl WebPage {
             .flex_1()
             .min_h_0()
             .gap_2()
-            .p_4()
+            .p_3()
             .child(
                 div()
                     .flex_1()
@@ -1120,12 +1110,16 @@ impl WebPage {
                         div()
                             .relative()
                             .flex_none()
-                            .w(px(bw))
-                            .h(px(bh))
+                            .w(px(bw + FRAME * 2.0))
+                            .h(px(bh + FRAME * 2.0))
                             .overflow_hidden()
-                            .rounded(radius::lg())
-                            .bg(k.surface_secondary)
-                            .when(live, |d| d.border_2().border_color(k.live))
+                            .rounded(radius::base())
+                            .border(px(FRAME))
+                            .border_color(if live {
+                                k.live_edge
+                            } else {
+                                gpui_kit::transparent_black()
+                            })
                             .child(body),
                     ),
             )
@@ -1146,21 +1140,28 @@ impl WebPage {
     fn render_controls(&self, cx: &mut Context<Self>) -> AnyElement {
         let k = *cx.kairo();
         let this = cx.entity();
+        let sending = self.sending.as_ref().filter(|_| !self.is_live());
         let status: AnyElement = match &self.live {
             Some(url) => h_flex()
-                .gap_1p5()
-                .child(div().size_1p5().rounded_full().bg(k.live))
+                .min_w_0()
+                .gap_2()
+                .child(status::live_badge(cx))
                 .child(
                     div()
+                        .min_w_0()
+                        .truncate()
                         .text_color(k.text(TextStep::T200))
-                        .child("On screens:"),
+                        .child(display_address(url)),
                 )
-                .child(div().truncate().child(display_address(url)))
                 .into_any_element(),
-            None => div()
-                .child("Nothing from the web on screens")
-                .into_any_element(),
+            None => div().child("No page is live").into_any_element(),
         };
+        // Beside what is live, which stays true until the new page takes over.
+        let status = h_flex()
+            .min_w_0()
+            .gap_2()
+            .child(status)
+            .children(sending.map(|_| status::sending(cx)));
         let live = self.live.is_some();
         let is_live = self.is_live();
         let (f, p, r, d, s) = (
@@ -1176,8 +1177,10 @@ impl WebPage {
             .justify_between()
             .gap_x_3()
             .gap_y_2()
-            .px_4()
-            .pb_3()
+            .px_3()
+            .py_2()
+            .border_t_1()
+            .border_color(k.ink(0.085))
             .child(
                 div()
                     .id(ids::STATUS)
@@ -1192,7 +1195,8 @@ impl WebPage {
                 h_flex()
                     .min_w_0()
                     .flex_wrap()
-                    .gap_2()
+                    .gap_x_4()
+                    .gap_y_2()
                     .text_size(text::XS.size)
                     .text_color(k.text(TextStep::T400))
                     .child(
@@ -1223,30 +1227,26 @@ impl WebPage {
                                         p.update(cx, |t, cx| t.set_show_pointer(on, cx))
                                     }),
                             )
-                            .child(Icon::new(KairoIcon::MousePointer).size_3p5())
-                            .child("Pointer"),
+                            .child("Show pointer"),
                     )
                     .when(live, |row| {
                         row.child(
                             Button::new(ids::RELOAD_SCREENS)
-                                .cursor_pointer()
                                 .small()
                                 .label("Reload screens")
                                 .on_click(move |_, _, cx| r.update(cx, |t, _| t.reload_screens())),
                         )
                         .child(
                             Button::new(ids::TAKE_DOWN)
-                                .cursor_pointer()
                                 .small()
-                                .when(is_live, |b| b.danger())
-                                .label("Take down")
+                                .when(is_live, |b| b.outline().text_color(k.danger_text))
+                                .label("Clear")
                                 .on_click(move |_, _, cx| d.update(cx, |t, cx| t.take_down(cx))),
                         )
                     })
                     .when(!is_live, |row| {
                         row.child(
                             Button::new(ids::SHOW)
-                                .cursor_pointer()
                                 .small()
                                 .primary()
                                 .label("Show on screens")
@@ -1290,7 +1290,7 @@ impl Render for WebPage {
                             .test_support()
                             .role(Role::Alert)
                             .flex_none()
-                            .px_5()
+                            .px_3p5()
                             .pt_2()
                             .text_size(text::XS.size)
                             .text_color(k.danger_text)

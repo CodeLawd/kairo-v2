@@ -7,6 +7,7 @@
 use kairo_ui_kit::ControlSize;
 use kairo_ui_kit::components::modal::OverlaySurface;
 use kairo_ui_kit::components::section_heading;
+use kairo_ui_kit::components::status::key_cap;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -28,13 +29,13 @@ use kairo_domain::lyrics::{
     LyricsOnlinePreview, LyricsOnlineResult, LyricsSong, LyricsSongSection,
 };
 use kairo_ui_kit::motion;
-use kairo_ui_kit::tokens::{Appearance, TextStep, radius, text};
+use kairo_ui_kit::tokens::{TextStep, radius, text};
 use kairo_ui_kit::{KairoIcon, KairoThemeExt};
 
 use crate::backend::{LyricsAnswer, LyricsBackend, LyricsCall, OnlineSource};
 use crate::model::{Lyrics, ask};
 use crate::rows::{self, MIN_ONLINE_QUERY, QuickHit, QuickIndex};
-use crate::view::review_notice_element;
+use crate::view::{pressable, review_notice_element};
 
 /// Element ids, for tests.
 pub mod ids {
@@ -663,23 +664,23 @@ impl QuickOpen {
                 let song = &lyrics.songs()[hit.song];
                 (
                     song.title.clone(),
-                    "LYRICS".to_owned(),
+                    "Lyrics".to_owned(),
                     hit.matched_lyric.as_ref().map(|l| l.trim().to_owned()),
                     false,
                 )
             }
             Row::Entry(entry) => (
                 entry.title.clone(),
-                entry.scope.badge().to_uppercase(),
+                entry.scope.badge().to_owned(),
                 None,
                 false,
             ),
             Row::Online(r) => (
                 r.title.clone(),
                 if r.existing_song_id.is_some() {
-                    "IN LIBRARY".to_owned()
+                    "In library".to_owned()
                 } else {
-                    r.provider.as_str().to_uppercase()
+                    rows::provider_label(r.provider).to_owned()
                 },
                 r.snippet
                     .as_ref()
@@ -697,36 +698,6 @@ impl QuickOpen {
             ROW_HEIGHT
         };
         let click = cx.entity();
-        let dark = k.appearance == Appearance::Dark;
-        let row_border = if dark {
-            k.white.opacity(0.06)
-        } else {
-            k.panel_border.opacity(0.55)
-        };
-        let row_hover_bg = if dark {
-            k.white.opacity(0.06)
-        } else {
-            k.surface_tertiary.opacity(0.55)
-        };
-        let title_fg = if dark {
-            k.white.opacity(0.95)
-        } else {
-            k.text_primary
-        };
-        let tag_fg = if dark {
-            if active {
-                k.white.opacity(0.78)
-            } else {
-                k.white.opacity(0.50)
-            }
-        } else {
-            k.text(TextStep::T500)
-        };
-        let snippet_fg = if dark {
-            k.white.opacity(0.72)
-        } else {
-            k.text(TextStep::T400)
-        };
         v_flex()
             .w_full()
             .when(first_web, |d| {
@@ -738,13 +709,16 @@ impl QuickOpen {
                         .px_4()
                         .pb_1()
                         .child(section_heading("From the web", cx))
-                        .child(div().text_size(text::MICRO.size).text_color(tag_fg).child(
-                            if web_count == 1 {
-                                "1 match".to_owned()
-                            } else {
-                                format!("{web_count} matches")
-                            },
-                        )),
+                        .child(
+                            div()
+                                .text_size(text::LABEL.size)
+                                .text_color(k.text(TextStep::T500))
+                                .child(if web_count == 1 {
+                                    "1 match".to_owned()
+                                } else {
+                                    format!("{web_count} matches")
+                                }),
+                        ),
                 )
             })
             .child(
@@ -753,19 +727,23 @@ impl QuickOpen {
                     .test_support()
                     .role(Role::Button)
                     .aria_label(SharedString::from(title.clone()))
+                    .aria_selected(active)
                     .w_full()
                     .h(px(row_h))
                     .items_center()
                     .gap_3()
                     .px_4()
                     .border_b_1()
-                    .border_color(row_border)
-                    .cursor_pointer()
+                    .border_color(k.ink(0.085))
                     .map(|d| {
                         if active {
-                            d.bg(k.row_fill(focused))
+                            d.bg(if focused {
+                                k.control_accent
+                            } else {
+                                k.row_selected()
+                            })
                         } else {
-                            d.hover(move |s| s.bg(row_hover_bg))
+                            d.hover(|s| s.bg(k.ink(0.05))).active(|s| s.bg(k.ink(0.1)))
                         }
                     })
                     .on_click(move |event, _, cx| {
@@ -791,14 +769,14 @@ impl QuickOpen {
                                     } else {
                                         FontWeight::NORMAL
                                     })
-                                    .text_color(on_solid.unwrap_or(title_fg))
+                                    .text_color(on_solid.unwrap_or(k.text_primary))
                                     .child(title),
                             )
                             .children(snippet.map(|s| {
                                 div()
                                     .truncate()
-                                    .text_size(text::MICRO.size)
-                                    .text_color(on_solid.unwrap_or(snippet_fg))
+                                    .text_size(text::LABEL.size)
+                                    .text_color(on_solid.unwrap_or(k.text(TextStep::T400)))
                                     .child(format!("“{s}”"))
                             })),
                     )
@@ -806,11 +784,7 @@ impl QuickOpen {
                         div()
                             .flex_none()
                             .text_size(text::XS.size)
-                            .text_color(on_solid.unwrap_or(if importing {
-                                k.accent(kairo_ui_kit::tokens::Step::S400)
-                            } else {
-                                tag_fg
-                            }))
+                            .text_color(on_solid.unwrap_or(k.text(TextStep::T500)))
                             .child(if importing {
                                 "Importing…".to_owned()
                             } else {
@@ -839,10 +813,10 @@ impl QuickOpen {
                     } else {
                         &r.artist
                     },
-                    r.provider.as_str()
+                    rows::provider_label(r.provider)
                 );
                 let content: AnyElement = if self.preview_loading {
-                    preview_skeleton(k, cx)
+                    muted_line(k, "Loading the lyrics…")
                 } else if let Some(p) = &self.preview {
                     v_flex()
                         .mt_3()
@@ -869,13 +843,7 @@ impl QuickOpen {
                             .text_color(k.text(TextStep::T500))
                             .child(Icon::new(KairoIcon::Globe).size_2p5())
                             .child(meta)
-                            .when(r.existing_song_id.is_some(), |d| {
-                                d.child(
-                                    div()
-                                        .text_color(k.notice_text)
-                                        .child("· already in your library"),
-                                )
-                            }),
+                            .when(r.existing_song_id.is_some(), |d| d.child("· In library")),
                     )
                     .child(content)
                     .into_any_element()
@@ -930,7 +898,7 @@ impl QuickOpen {
             "Add to playlist".into()
         };
         let open_label = match &row {
-            Row::Online(r) if self.importing.as_deref() == Some(r.id.as_str()) => "Importing",
+            Row::Online(r) if self.importing.as_deref() == Some(r.id.as_str()) => "Importing…",
             Row::Online(r) if rows::lyrics_unavailable(r) => "Open source",
             Row::Online(_) => "Import & open",
             Row::Local(_) | Row::Entry(_) => "Open",
@@ -959,7 +927,6 @@ impl QuickOpen {
                     .child(section_heading("Lyrics preview", cx))
                     .child(
                         Button::new("lyrics-quick-open-preview-close")
-                            .cursor_pointer()
                             .ghost()
                             .xsmall()
                             .icon(Icon::new(KairoIcon::X))
@@ -1000,7 +967,6 @@ impl QuickOpen {
                     .border_color(k.panel_border)
                     .child(
                         Button::new(ids::ADD)
-                            .cursor_pointer()
                             .secondary()
                             .small()
                             .icon(Icon::new(if added {
@@ -1017,7 +983,6 @@ impl QuickOpen {
                     )
                     .child(
                         Button::new(ids::EDIT)
-                            .cursor_pointer()
                             .secondary()
                             .small()
                             .icon(Icon::new(KairoIcon::Pencil))
@@ -1029,7 +994,6 @@ impl QuickOpen {
                     )
                     .child(
                         Button::new(ids::OPEN)
-                            .cursor_pointer()
                             .primary()
                             .small()
                             .label(open_label)
@@ -1061,7 +1025,7 @@ fn muted_line(k: kairo_ui_kit::KairoColors, line: &str) -> AnyElement {
     div()
         .mt_6()
         .text_size(text::XS.size)
-        .text_color(k.text(TextStep::T600))
+        .text_color(k.text(TextStep::T500))
         .child(line.to_owned())
         .into_any_element()
 }
@@ -1079,10 +1043,10 @@ pub(crate) fn section_block(
     v_flex()
         .child(
             div()
-                .text_size(text::MICRO.size)
+                .text_size(text::LABEL.size)
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(k.text(TextStep::T600))
-                .child(label.to_uppercase()),
+                .text_color(k.text(TextStep::T500))
+                .child(label),
         )
         .child(
             v_flex()
@@ -1121,63 +1085,20 @@ impl Render for QuickOpen {
                 .test_support()
                 .flex_1()
                 .min_h_32()
-                .px_3p5()
-                .py_4()
-                .gap_3()
-                .child(
-                    h_flex()
-                        .items_center()
-                        .gap_2p5()
-                        .px_3()
-                        .py_2p5()
-                        .rounded(radius::md())
-                        .bg(k.accent(kairo_ui_kit::tokens::Step::S500).opacity(0.10))
-                        .border_1()
-                        .border_color(k.accent(kairo_ui_kit::tokens::Step::S500).opacity(0.28))
-                        .child(
-                            div()
-                                .size_7()
-                                .flex_none()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .rounded_full()
-                                .bg(k.accent(kairo_ui_kit::tokens::Step::S500).opacity(0.18))
-                                .text_color(k.accent(kairo_ui_kit::tokens::Step::S400))
-                                .child(Icon::new(KairoIcon::Loader).size_3p5()),
-                        )
-                        .child(
-                            v_flex()
-                                .min_w_0()
-                                .flex_1()
-                                .gap_0p5()
-                                .child(
-                                    div()
-                                        .truncate()
-                                        .text_size(text::SM.size)
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(k.text_primary)
-                                        .child(format!(
-                                            "Searching online for “{}”…",
-                                            self.query.trim()
-                                        )),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(text::LABEL.size)
-                                        .text_color(k.text(TextStep::T400))
-                                        .child("Finding lyrics and formatting sections"),
-                                ),
-                        ),
-                )
-                .child(search_skeleton_rows(k, 3, cx))
+                .items_center()
+                .justify_center()
+                .px_6()
+                .text_center()
+                .text_size(text::XS.size)
+                .text_color(k.text(TextStep::T400))
+                .child(format!("Searching online for “{}”…", self.query.trim()))
                 .into_any_element()
         } else {
             let detail = self.online_error.clone().unwrap_or_else(|| {
                 if self.can_search_web() {
-                    "Search the web below to find and import lyrics into your library.".into()
+                    "Press Enter to look for it online.".into()
                 } else {
-                    "Type at least 3 characters to search lyrics online.".into()
+                    "Type at least 3 characters to search online.".into()
                 }
             });
             v_flex()
@@ -1191,18 +1112,6 @@ impl Render for QuickOpen {
                 .text_center()
                 .child(
                     div()
-                        .size_10()
-                        .rounded_full()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .bg(k.surface_tertiary)
-                        .text_color(k.text(TextStep::T400))
-                        .child(Icon::new(KairoIcon::Music2).size_5()),
-                )
-                .child(
-                    div()
-                        .mt_3()
                         .text_size(text::SM.size)
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(k.text_primary)
@@ -1227,88 +1136,47 @@ impl Render for QuickOpen {
             && self.online.is_empty())
         .then(|| {
             let e = entity.clone();
-            let accent = k.accent(kairo_ui_kit::tokens::Step::S500);
             h_flex()
                 .id(ids::SEARCH_WEB)
                 .test_support()
                 .role(Role::Button)
                 .aria_label(format!("Search the web for “{}”", self.query.trim()))
                 .aria_keyshortcuts("Meta+Enter")
-                .mx_2p5()
-                .my_2()
-                .gap_2p5()
-                .items_center()
-                .px_3()
-                .py_2()
-                .rounded(radius::md())
-                .bg(accent.opacity(0.10))
-                .border_1()
-                .border_color(accent.opacity(0.32))
-                .hover(|s| s.bg(accent.opacity(0.18)))
-                .active(|s| s.opacity(0.84))
-                .cursor_pointer()
-                .on_click(move |_, _, cx| e.update(cx, |this, cx| this.search_web(cx)))
-                .child(
-                    div()
-                        .size_7()
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(radius::sm())
-                        .bg(accent.opacity(0.18))
-                        .text_color(k.accent(kairo_ui_kit::tokens::Step::S400))
-                        .child(Icon::new(KairoIcon::Globe).size_3p5()),
-                )
-                .child(
-                    v_flex()
-                        .min_w_0()
-                        .flex_1()
-                        .gap_0p5()
-                        .child(
-                            div()
-                                .truncate()
-                                .text_size(text::SM.size)
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(k.text_primary)
-                                .child(format!("Search online for “{}”", self.query.trim())),
-                        )
-                        .child(
-                            div()
-                                .truncate()
-                                .text_size(text::MICRO.size)
-                                .text_color(k.text(TextStep::T400))
-                                .child(if rows_n == 0 {
-                                    "Press Enter to search lyrics on the web"
-                                } else {
-                                    "Not seeing it? Find & import lyrics from the web"
-                                }),
-                        ),
-                )
-                .child(kbd(k, if rows_n == 0 { "↵" } else { "⌘↵" }))
-        });
-        let searching_more = (self.online_searching && rows_n > 0).then(|| {
-            let accent = k.accent(kairo_ui_kit::tokens::Step::S500);
-            v_flex()
-                .mx_2p5()
+                .map(|d| pressable(d, k))
+                .flex_none()
+                .mx_2()
                 .my_2()
                 .gap_2()
-                .p_2p5()
-                .rounded(radius::md())
-                .bg(accent.opacity(0.08))
-                .border_1()
-                .border_color(accent.opacity(0.25))
+                .items_center()
+                .px_2()
+                .py_1p5()
+                .rounded(radius::base())
+                .hover(|s| s.bg(k.ink(0.05)))
+                .on_click(move |_, _, cx| e.update(cx, |this, cx| this.search_web(cx)))
                 .child(
-                    h_flex()
-                        .items_center()
-                        .gap_2()
-                        .text_size(text::LABEL.size)
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(k.accent(kairo_ui_kit::tokens::Step::S400))
-                        .child(Icon::new(KairoIcon::Loader).size_3())
-                        .child(format!("Searching online for “{}”…", self.query.trim())),
+                    Icon::new(KairoIcon::Globe)
+                        .size_3p5()
+                        .text_color(k.text(TextStep::T500)),
                 )
-                .child(search_skeleton_rows(k, 2, cx))
+                .child(
+                    div()
+                        .min_w_0()
+                        .flex_1()
+                        .truncate()
+                        .text_size(text::XS.size)
+                        .text_color(k.text_primary)
+                        .child(format!("Search online for “{}”", self.query.trim())),
+                )
+                .child(key_cap(if rows_n == 0 { "↵" } else { "⌘↵" }, cx))
+        });
+        let searching_more = (self.online_searching && rows_n > 0).then(|| {
+            div()
+                .flex_none()
+                .px_4()
+                .py_2p5()
+                .text_size(text::LABEL.size)
+                .text_color(k.text(TextStep::T400))
+                .child(format!("Searching online for “{}”…", self.query.trim()))
         });
         let online_err = self
             .online_error
@@ -1316,66 +1184,36 @@ impl Render for QuickOpen {
             .filter(|_| rows_n > 0)
             .map(|err| {
                 let retry = entity.clone();
-                motion::animate(
-                    h_flex()
-                        .mx_2p5()
-                        .mb_2()
-                        .items_center()
-                        .justify_between()
-                        .gap_2()
-                        .px_3()
-                        .py_2()
-                        .rounded(radius::md())
-                        .bg(k.tints.red)
-                        .child(
-                            div()
-                                .min_w_0()
-                                .flex_1()
-                                .text_size(text::LABEL.size)
-                                .text_color(k.danger_text_soft)
-                                .child(err.clone()),
-                        )
-                        .when(self.can_search_web(), |d| {
-                            d.child(
-                                Button::new("lyrics-quick-open-retry-web")
-                                    .cursor_pointer()
-                                    .ghost()
-                                    .xsmall()
-                                    .label("Try again")
-                                    .on_click(move |_, _, cx| {
-                                        retry.update(cx, |this, cx| this.search_web(cx))
-                                    }),
-                            )
-                        }),
-                    "quick-open-error-shake",
-                    motion::OB_SHAKE,
-                    cx,
-                )
-            });
-        let searching_pill = self.online_searching.then(|| {
-            motion::animate(
                 h_flex()
-                    .flex_none()
+                    .mx_2p5()
+                    .mb_2()
                     .items_center()
-                    .gap_1()
-                    .px_2()
-                    .py_0p5()
-                    .rounded_full()
-                    .bg(k.accent(kairo_ui_kit::tokens::Step::S500).opacity(0.14))
-                    .text_size(text::MICRO.size)
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(k.accent(kairo_ui_kit::tokens::Step::S400))
-                    .child(Icon::new(KairoIcon::Loader).size_3())
-                    .child("Searching web…"),
-                "quick-open-searching-pill",
-                motion::PULSE,
-                cx,
-            )
-        });
+                    .justify_between()
+                    .gap_2()
+                    .px_1p5()
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .text_size(text::LABEL.size)
+                            .text_color(k.danger_text)
+                            .child(err.clone()),
+                    )
+                    .when(self.can_search_web(), |d| {
+                        d.child(
+                            Button::new("lyrics-quick-open-retry-web")
+                                .ghost()
+                                .xsmall()
+                                .label("Try again")
+                                .on_click(move |_, _, cx| {
+                                    retry.update(cx, |this, cx| this.search_web(cx))
+                                }),
+                        )
+                    })
+            });
         let clear = (!self.query.is_empty()).then(|| {
             let e = entity.clone();
             Button::new(ids::CLEAR)
-                .cursor_pointer()
                 .ghost()
                 .xsmall()
                 .icon(Icon::new(KairoIcon::X))
@@ -1386,7 +1224,6 @@ impl Render for QuickOpen {
         let close_btn = {
             let e = entity.clone();
             Button::new("lyrics-quick-open-close")
-                .cursor_pointer()
                 .ghost()
                 .xsmall()
                 .icon(Icon::new(KairoIcon::X))
@@ -1395,7 +1232,7 @@ impl Render for QuickOpen {
                 .on_click(move |_, _, cx| e.update(cx, |this, cx| this.close(cx)))
         };
         let backdrop = entity.clone();
-        let chrome_bg = k.surface_secondary;
+
         let divider_border = k.panel_border;
         let muted_fg = k.text(TextStep::T500);
         let hover_fg = k.text_primary;
@@ -1416,7 +1253,6 @@ impl Render for QuickOpen {
                     .items_center()
                     .gap_2()
                     .px_3p5()
-                    .bg(chrome_bg)
                     .border_b_1()
                     .border_color(divider_border)
                     .child(
@@ -1427,13 +1263,12 @@ impl Render for QuickOpen {
                                 .prefix(Icon::new(KairoIcon::Search).size_4()),
                         ),
                     )
-                    .children(searching_pill)
                     .children(clear)
                     .child(close_btn),
             )
             .when(!self.entries.is_empty(), |d| {
                 let entity = entity.clone();
-                let accent_fg = k.accent(kairo_ui_kit::tokens::Step::S400);
+                let accent_fg = k.accent(kairo_ui_kit::tokens::Step::S300);
                 d.child(
                     h_flex()
                         .flex_none()
@@ -1441,7 +1276,6 @@ impl Render for QuickOpen {
                         .justify_center()
                         .gap_5()
                         .py_2p5()
-                        .bg(chrome_bg)
                         .border_b_1()
                         .border_color(divider_border)
                         .children(SearchScope::ALL.into_iter().map(|scope| {
@@ -1456,7 +1290,6 @@ impl Render for QuickOpen {
                                 .role(Role::Tab)
                                 .aria_label(label)
                                 .aria_selected(active)
-                                .cursor_pointer()
                                 .items_center()
                                 .justify_center()
                                 .gap_1()
@@ -1474,7 +1307,7 @@ impl Render for QuickOpen {
                                 .child(Icon::new(scope.icon().fill()).size(px(22.)))
                                 .child(
                                     div()
-                                        .text_size(text::MICRO.size)
+                                        .text_size(text::LABEL.size)
                                         .font_weight(if active {
                                             FontWeight::SEMIBOLD
                                         } else {
@@ -1500,13 +1333,17 @@ impl Render for QuickOpen {
                             .justify_center()
                             .gap_6()
                             .h(px(34.))
-                            .bg(chrome_bg)
                             .border_t_1()
                             .border_color(divider_border)
                             .text_size(text::XS.size)
                             .text_color(muted_fg)
-                            .child("⌘↵ Add to Playlist")
-                            .child("↵ Open"),
+                            .child(
+                                h_flex()
+                                    .gap_1p5()
+                                    .child(key_cap("⌘↵", cx))
+                                    .child("Add to playlist"),
+                            )
+                            .child(h_flex().gap_1p5().child(key_cap("↵", cx)).child("Open")),
                     ),
             );
         // One reversible transition for the scrim, panel and preview. Fading
@@ -1552,7 +1389,6 @@ fn preview_section_card(k: kairo_ui_kit::KairoColors, section: &LyricsSongSectio
             div()
                 .w(px(2.))
                 .flex_none()
-                .rounded_full()
                 .bg(kairo_ui_kit::tokens::section_color(rows::section_kind(
                     section.kind,
                 ))),
@@ -1564,120 +1400,5 @@ fn preview_section_card(k: kairo_ui_kit::KairoColors, section: &LyricsSongSectio
                 .py_0p5()
                 .child(section_block(k, section)),
         )
-        .into_any_element()
-}
-
-fn preview_skeleton(k: kairo_ui_kit::KairoColors, cx: &gpui_kit::App) -> AnyElement {
-    let block = |widths: &[f32]| {
-        v_flex()
-            .gap_1p5()
-            .rounded(radius::md())
-            .bg(k.surface.opacity(0.6))
-            .border_1()
-            .border_color(k.panel_border)
-            .px_3()
-            .py_2p5()
-            .child(
-                div()
-                    .h(px(10.))
-                    .w(px(64.))
-                    .rounded(radius::sm())
-                    .bg(k.surface_tertiary),
-            )
-            .children(widths.iter().map(|w| {
-                div()
-                    .h(px(12.))
-                    .w(gpui_kit::relative(*w))
-                    .rounded(radius::sm())
-                    .bg(k.surface_tertiary.opacity(0.7))
-            }))
-    };
-    motion::animate(
-        v_flex()
-            .mt_3()
-            .gap_2p5()
-            .child(
-                h_flex()
-                    .items_center()
-                    .gap_1p5()
-                    .text_size(text::LABEL.size)
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(k.accent(kairo_ui_kit::tokens::Step::S400))
-                    .child(Icon::new(KairoIcon::Loader).size_3())
-                    .child("Loading and reviewing lyrics…"),
-            )
-            .child(block(&[0.85, 0.72, 0.90, 0.60]))
-            .child(block(&[0.78, 0.88, 0.65])),
-        "quick-open-preview-skeleton",
-        motion::PULSE,
-        cx,
-    )
-}
-
-fn search_skeleton_rows(
-    k: kairo_ui_kit::KairoColors,
-    count: usize,
-    cx: &gpui_kit::App,
-) -> AnyElement {
-    let widths: [(f32, f32); 3] = [(0.58, 0.36), (0.46, 0.30), (0.64, 0.40)];
-    motion::animate(
-        v_flex().gap_1p5().children((0..count).map(|i| {
-            let (tw, aw) = widths[i % widths.len()];
-            h_flex()
-                .items_center()
-                .gap_2p5()
-                .px_2p5()
-                .py_2()
-                .rounded(radius::md())
-                .bg(k.surface.opacity(0.5))
-                .border_1()
-                .border_color(k.panel_border.opacity(0.6))
-                .child(
-                    div()
-                        .size_7()
-                        .flex_none()
-                        .rounded(radius::sm())
-                        .bg(k.surface_tertiary),
-                )
-                .child(
-                    v_flex()
-                        .min_w_0()
-                        .flex_1()
-                        .gap_1p5()
-                        .child(
-                            div()
-                                .h(px(12.))
-                                .w(gpui_kit::relative(tw))
-                                .rounded(radius::sm())
-                                .bg(k.surface_tertiary),
-                        )
-                        .child(
-                            div()
-                                .h(px(10.))
-                                .w(gpui_kit::relative(aw))
-                                .rounded(radius::sm())
-                                .bg(k.surface_tertiary.opacity(0.65)),
-                        ),
-                )
-        })),
-        ("quick-open-search-skeleton", count),
-        motion::PULSE,
-        cx,
-    )
-}
-
-pub(crate) fn kbd(k: kairo_ui_kit::KairoColors, keys: &str) -> AnyElement {
-    div()
-        .flex_none()
-        .rounded(radius::sm())
-        .bg(k.surface_tertiary)
-        .border_1()
-        .border_color(k.panel_border)
-        .px_1p5()
-        .py_0p5()
-        .text_size(text::MICRO.size)
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(k.text(TextStep::T300))
-        .child(keys.to_owned())
         .into_any_element()
 }

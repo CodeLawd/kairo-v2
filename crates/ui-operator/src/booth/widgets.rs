@@ -10,7 +10,7 @@ use gpui_kit::{
     Styled, Window, anchored, deferred, div, point, prelude::FluentBuilder, px,
 };
 use kairo_ui_kit::ControlSize;
-use kairo_ui_kit::tokens::{TextStep, radius, text};
+use kairo_ui_kit::tokens::{TextStep, text};
 use kairo_ui_kit::{KairoIcon, KairoThemeExt};
 
 pub use kairo_ui_kit::components::section_heading as eyebrow;
@@ -25,21 +25,20 @@ pub fn icon_button(
     let k = cx.kairo();
     let label = label.into();
     Button::new(id)
-        .cursor_pointer()
         .custom(
             ButtonCustomVariant::new(cx)
-                .foreground(k.text(TextStep::T500))
+                .foreground(k.text(TextStep::T400))
                 .hover(k.surface_elevated)
                 .active(k.surface_elevated),
         )
         .xsmall()
-        .icon(Icon::new(icon).size_3())
+        .icon(Icon::new(icon).size_3p5())
         .accessibility_label(label.clone())
         .tooltip(label)
 }
 
-/// A row's own action, shown on hover over a busy row: brighter and a
-/// size up from [`icon_button`] so it reads against the row's hover fill.
+/// A row's own action: a size up from [`icon_button`], with a hover that
+/// reads against the row's own hover fill.
 pub fn row_action_button(
     id: impl Into<ElementId>,
     icon: KairoIcon,
@@ -49,11 +48,9 @@ pub fn row_action_button(
     let k = cx.kairo();
     let label = label.into();
     Button::new(id)
-        .cursor_pointer()
         .custom(
             ButtonCustomVariant::new(cx)
-                .color(k.surface)
-                .foreground(k.text(TextStep::T200))
+                .foreground(k.text(TextStep::T400))
                 // Tinted from the text colour: the row's own hover fill is
                 // `surface_elevated`, so that would not show.
                 .hover(k.text_primary.opacity(0.16))
@@ -71,11 +68,7 @@ pub fn primary_button(
     label: impl Into<SharedString>,
     _cx: &App,
 ) -> Button {
-    Button::new(id)
-        .cursor_pointer()
-        .primary()
-        .kairo_size()
-        .label(label.into())
+    Button::new(id).primary().kairo_size().label(label.into())
 }
 
 /// The neutral secondary button (`btn-secondary`).
@@ -84,11 +77,7 @@ pub fn secondary_button(
     label: impl Into<SharedString>,
     _cx: &App,
 ) -> Button {
-    Button::new(id)
-        .cursor_pointer()
-        .secondary()
-        .kairo_size()
-        .label(label.into())
+    Button::new(id).secondary().kairo_size().label(label.into())
 }
 
 /// A titled group (`Section` in `ProgramPanels.tsx`): the title and its
@@ -118,12 +107,10 @@ pub fn section(
         .child(
             div()
                 .when(!flat, |this| {
-                    this.rounded(radius::md())
-                        .bg(k.surface_secondary)
-                        .border_1()
-                        .border_color(k.panel_border)
-                        .overflow_hidden()
-                        .px_3()
+                    // A hairline under the heading, not a box in a box.
+                    this.border_t_1()
+                        .border_color(k.ink(0.085))
+                        .px_0p5()
                         .py_2p5()
                 })
                 .when(flat, |this| this.px_0p5().pb_2())
@@ -135,7 +122,8 @@ pub fn section(
 pub fn hint(copy: impl Into<SharedString>, cx: &App) -> Div {
     let k = cx.kairo();
     div()
-        .text_size(text::MICRO.size)
+        .text_size(text::LABEL.size)
+        .line_height(text::LABEL.line_height)
         .text_color(k.text(TextStep::T500))
         .child(copy.into())
 }

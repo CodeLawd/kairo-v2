@@ -34,7 +34,7 @@ use kairo_domain::program::{
     format_clock, idle_timer, next_time_of_day, screen_timer_def, timer_readout,
     timer_readout_object, timer_running,
 };
-use kairo_ui_kit::tokens::{Step, TextStep, text};
+use kairo_ui_kit::tokens::{Step, TextStep, radius, text};
 use kairo_ui_kit::{KairoIcon, KairoThemeExt};
 
 use super::queue::QueuePanel;
@@ -195,52 +195,47 @@ impl Render for Toolbox {
             .role(gpui_kit::Role::TabList)
             .aria_label("Presentation tools")
             .flex_shrink_0()
-            .items_stretch()
-            .bg(k.neutral(Step::S900))
-            .border_b_1()
-            .border_color(k.surface_line)
-            .children(ToolTab::ALL.into_iter().enumerate().map(|(i, tab)| {
+            .mx_3()
+            .mt_3()
+            .p(px(1.))
+            .rounded(radius::base())
+            .border_1()
+            .border_color(k.ink(0.085))
+            .bg(k.surface)
+            .children(ToolTab::ALL.into_iter().map(|tab| {
                 let selected = tab == active;
-                let icon = match tab {
-                    ToolTab::Search => KairoIcon::Bible,
-                    ToolTab::Audio => KairoIcon::Music2,
-                    ToolTab::Timers => KairoIcon::Clock,
-                    ToolTab::Messages => KairoIcon::MessageSquare,
-                    ToolTab::Show => KairoIcon::Layers,
-                    ToolTab::Live => KairoIcon::Video,
-                };
-                v_flex()
+                h_flex()
                     .id(SharedString::from(ids::tab(tab.id())))
                     .test_support()
                     .role(gpui_kit::Role::Tab)
                     .aria_label(tab.label())
                     .aria_selected(selected)
-                    .tooltip(super::widgets::tip(tab.label().to_owned()))
-                    .h(px(44.))
+                    .tab_index(0)
+                    .focus_visible(move |s| s.border_1().border_color(k.focus_ring()))
+                    .h(px(26.))
                     .min_w_0()
-                    .flex_1()
-                    .items_center()
+                    .flex_auto()
                     .justify_center()
-                    .gap_0p5()
-                    .relative()
-                    .cursor_pointer()
-                    .when(i > 0, |s| s.border_l_1())
-                    .border_color(k.neutral(Step::S800))
-                    .text_size(text::MICRO.size)
+                    .rounded(radius::sm())
+                    .text_size(text::LABEL.size)
                     .font_weight(FontWeight::MEDIUM)
                     .map(|s| {
                         if selected {
-                            s.bg(k.accent(Step::S500)).text_color(k.on_accent)
+                            s.bg(if k.appearance.is_dark() {
+                                k.surface_elevated
+                            } else {
+                                k.surface_line
+                            })
+                            .text_color(k.text_primary)
                         } else {
                             s.text_color(k.text(TextStep::T400))
-                                .hover(|s| s.bg(k.neutral(Step::S800)).text_color(k.text_primary))
+                                .hover(|s| s.bg(k.ink(0.05)).text_color(k.text_primary))
                         }
                     })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.booth.update(cx, |b, cx| b.set_tab(tab, cx))
                     }))
-                    .child(Icon::new(icon).size(px(14.)))
-                    .child(div().max_w_full().truncate().px_0p5().child(tab.label()))
+                    .child(div().max_w_full().truncate().px_1().child(tab.label()))
             }));
         let body: AnyElement = match active {
             ToolTab::Search => self.queue.clone().into_any_element(),
@@ -679,7 +674,6 @@ impl TimersPanel {
             .py_3()
             .child(
                 Button::new(SharedString::from(ids::timer_toggle(&def.id)))
-                    .cursor_pointer()
                     .ghost()
                     .xsmall()
                     .icon(
@@ -710,7 +704,6 @@ impl TimersPanel {
                     .id(SharedString::from(format!("timer-summary-{}", def.id)))
                     .min_w_0()
                     .flex_1()
-                    .cursor_pointer()
                     .on_click(cx.listener({
                         let id = id.clone();
                         move |this, _, window, cx| this.toggle(&id, window, cx)
@@ -762,7 +755,6 @@ impl TimersPanel {
             )
             .child(
                 Button::new(SharedString::from(ids::timer_screens(&def.id)))
-                    .cursor_pointer()
                     .custom(
                         ButtonCustomVariant::new(cx)
                             .color(if up {
@@ -905,7 +897,6 @@ impl TimersPanel {
                             h_flex().items_center().gap_3().child(label("Type")).child(
                                 div().flex_1().min_w_0().child(
                                     Button::new("timer-kind")
-                                        .cursor_pointer()
                                         .outline()
                                         .small()
                                         .w_full()
@@ -989,7 +980,6 @@ impl TimersPanel {
                                         )
                                         .child(
                                             Button::new("timer-ampm")
-                                                .cursor_pointer()
                                                 .outline()
                                                 .small()
                                                 // As tall as the fields beside it.
@@ -1055,7 +1045,6 @@ impl TimersPanel {
                         .gap_2()
                         .child(
                             Button::new("timer-edit-design")
-                                .cursor_pointer()
                                 .ghost()
                                 .xsmall()
                                 .icon(Icon::new(KairoIcon::Edit2).size(px(11.)))
@@ -1071,7 +1060,6 @@ impl TimersPanel {
                         .when(can_remove, |this| {
                             this.child(
                                 Button::new(SharedString::from(ids::timer_delete(&def.id)))
-                                    .cursor_pointer()
                                     .ghost()
                                     .xsmall()
                                     .icon(
@@ -1126,16 +1114,15 @@ impl Render for TimersPanel {
             "Clock",
             Some(
                 Button::new(ids::CLOCK)
-                    .cursor_pointer()
                     .custom(
                         ButtonCustomVariant::new(cx)
                             .color(if clock_on {
-                                k.neutral(Step::S200)
+                                k.live_tint()
                             } else {
                                 k.surface_tertiary
                             })
                             .foreground(if clock_on {
-                                k.surface
+                                k.live_text
                             } else {
                                 k.text(TextStep::T300)
                             })
@@ -1144,13 +1131,12 @@ impl Render for TimersPanel {
                     )
                     // Solid fill: the custom variant paints its colour at 20%.
                     .bg(if clock_on {
-                        k.neutral(Step::S200)
+                        k.live_tint()
                     } else {
                         k.surface_tertiary
                     })
                     .xsmall()
-                    .rounded_full()
-                    .label(if clock_on { "On screens" } else { "Show" })
+                    .label(if clock_on { "Live" } else { "Show" })
                     .accessibility_label("Clock on screens")
                     .selected(clock_on)
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -1194,17 +1180,17 @@ impl Render for TimersPanel {
                             .justify_between()
                             .gap_2()
                             .rounded_md()
-                            .bg(k.tints.red)
+                            .bg(k.live_tint())
                             .px_2p5()
                             .py_1p5()
                             .text_size(text::XS.size)
-                            .text_color(k.danger_text_soft)
+                            .text_color(k.text_primary)
                             .child(div().min_w_0().child(message))
                             .child(
                                 icon_button(
                                     ids::STAGE_DOWN,
                                     KairoIcon::X,
-                                    "Take the stage message down",
+                                    "Clear the stage message",
                                     cx,
                                 )
                                 .on_click(cx.listener(
@@ -1262,23 +1248,16 @@ impl Render for TimersPanel {
                                     })),
                             ),
                     )
-                    .child(
-                        v_flex()
-                            .overflow_hidden()
-                            .rounded(kairo_ui_kit::tokens::radius::md())
-                            .bg(k.surface_secondary)
-                            .border_1()
-                            .border_color(k.panel_border)
-                            .children(rows.into_iter().enumerate().map(|(i, row)| {
-                                div()
-                                    .when(i > 0, |s| s.border_t_1().border_color(k.panel_border))
-                                    .child(row)
-                            })),
-                    )
+                    .child(v_flex().border_y_1().border_color(k.surface_line).children(
+                        rows.into_iter().enumerate().map(|(i, row)| {
+                            div()
+                                .when(i > 0, |s| s.border_t_1().border_color(k.surface_line))
+                                .child(row)
+                        }),
+                    ))
                     .child(
                         h_flex().child(
                             Button::new("timers-design")
-                                .cursor_pointer()
                                 .ghost()
                                 .xsmall()
                                 .icon(Icon::new(KairoIcon::Layers).size(px(11.)))
@@ -1449,7 +1428,6 @@ impl MessagesPanel {
         h_flex()
             .id(SharedString::from(ids::message(id)))
             .test_support()
-            .group("message-row")
             .items_center()
             .gap_2()
             .when(live, |this| {
@@ -1460,7 +1438,7 @@ impl MessagesPanel {
                         .size(px(6.))
                         .flex_shrink_0()
                         .rounded_full()
-                        .bg(k.live),
+                        .bg(k.live_edge),
                 )
             })
             .child(
@@ -1478,31 +1456,26 @@ impl MessagesPanel {
             )
             .when(saved && !live, |this| {
                 this.child(
-                    div()
-                        .opacity(0.)
-                        .group_hover("message-row", |s| s.opacity(1.))
-                        .child(
-                            icon_button(
-                                SharedString::from(format!("message-delete-{id}")),
-                                KairoIcon::Trash2,
-                                "Delete message",
-                                cx,
-                            )
-                            .on_click(cx.listener(
-                                move |this, _, _, cx| {
-                                    let id = forget.clone();
-                                    patch_presentation(&this.booth, cx, |p| {
-                                        p.messages.retain(|m| m.id != id)
-                                    })
-                                },
-                            )),
-                        ),
+                    div().child(
+                        icon_button(
+                            SharedString::from(format!("message-delete-{id}")),
+                            KairoIcon::Trash2,
+                            "Delete message",
+                            cx,
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            let id = forget.clone();
+                            patch_presentation(&this.booth, cx, |p| {
+                                p.messages.retain(|m| m.id != id)
+                            })
+                        })),
+                    ),
                 )
             })
             .child(if live {
                 secondary_button(
                     SharedString::from(format!("message-down-{id}")),
-                    "Take down",
+                    "Clear",
                     cx,
                 )
                 .xsmall()
@@ -1547,7 +1520,6 @@ impl MessagesPanel {
                 let seg = |label: &'static str, value: TopOrBottom, booth: Entity<Booth>| {
                     let on = position == value;
                     Button::new(SharedString::from(format!("message-position-{label}")))
-                        .cursor_pointer()
                         .xsmall()
                         .when(on, |b| b.primary())
                         .when(!on, |b| b.ghost())
@@ -1935,7 +1907,7 @@ impl Render for PropsPanel {
                 .tooltip(super::widgets::tip(if empty && !on {
                     "Empty — click to add something".to_owned()
                 } else if on {
-                    "Take down".to_owned()
+                    "Clear".to_owned()
                 } else {
                     "Show".to_owned()
                 }))
@@ -1946,9 +1918,8 @@ impl Render for PropsPanel {
                 .rounded(kairo_ui_kit::tokens::radius::md())
                 .bg(k.surface_secondary)
                 .border_1()
-                .border_color(if on { k.live } else { k.panel_border })
+                .border_color(if on { k.live_edge } else { k.panel_border })
                 .hover(|s| s.bg(k.surface_tertiary.opacity(0.65)))
-                .cursor_pointer()
                 .when(empty && !on, |s| s.opacity(0.65))
                 .on_click(cx.listener(move |this, _, _, cx| this.toggle(&id, cx)))
                 .child(
@@ -1998,22 +1969,22 @@ impl Render for PropsPanel {
                                 h_flex()
                                     .items_center()
                                     .gap_1()
-                                    .child(div().size(px(6.)).rounded_full().bg(k.live))
+                                    .child(div().size(px(6.)).rounded_full().bg(k.live_edge))
                                     .child(
                                         div()
-                                            .text_size(text::MICRO.size)
+                                            .text_size(text::LABEL.size)
                                             .font_weight(FontWeight::MEDIUM)
-                                            .text_color(k.live)
-                                            .child("On screens"),
+                                            .text_color(k.live_text)
+                                            .child("Live"),
                                     ),
                             )
                         })
                         .when(empty && !on, |this| {
                             this.child(
                                 div()
-                                    .text_size(text::MICRO.size)
+                                    .text_size(text::LABEL.size)
                                     .text_color(k.text(TextStep::T500))
-                                    .child("Empty — click to edit"),
+                                    .child("Empty"),
                             )
                         }),
                 )
@@ -2043,7 +2014,7 @@ impl Render for PropsPanel {
                     let (a, b, c, d) = (pid.clone(), pid.clone(), pid.clone(), pid.clone());
                     let e = pid.clone();
                     menu.item(item(
-                        if on { "Take down" } else { "Show" },
+                        if on { "Clear" } else { "Show" },
                         Box::new(move |this, _, cx| {
                             program(
                                 &this.booth,
@@ -2091,7 +2062,6 @@ impl Render for PropsPanel {
                     .when(active.len() > 1, |this| {
                         this.child(
                             Button::new(ids::PROPS_DOWN)
-                                .cursor_pointer()
                                 .ghost()
                                 .xsmall()
                                 .label("Take all down")
@@ -2479,7 +2449,6 @@ impl VideoPanel {
                             .aria_label(label)
                             .aria_toggled_bool(selected)
                             .flex_1()
-                            .cursor_pointer()
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 let mut next = base.clone();
                                 next.layout = layout;
@@ -2495,7 +2464,7 @@ impl VideoPanel {
                                     .bg(k.surface_tertiary)
                                     .border(if selected { px(2.) } else { px(1.) })
                                     .border_color(if selected {
-                                        k.accent(Step::S500)
+                                        k.focus_ring()
                                     } else {
                                         k.surface_border
                                     })
@@ -2529,7 +2498,7 @@ impl VideoPanel {
                                     .mt_1()
                                     .truncate()
                                     .text_center()
-                                    .text_size(text::MICRO.size)
+                                    .text_size(text::LABEL.size)
                                     .font_weight(if selected {
                                         FontWeight::SEMIBOLD
                                     } else {
@@ -2603,7 +2572,7 @@ impl Render for VideoPanel {
                     .items_center()
                     .justify_center()
                     .when(state.camera.is_some(), |s| {
-                        s.bg(k.tints.live).text_color(k.live)
+                        s.bg(k.tints.live).text_color(k.live_text)
                     })
                     .when(state.camera.is_none(), |s| {
                         s.bg(k.surface_tertiary).text_color(k.text(TextStep::T400))
@@ -2644,14 +2613,13 @@ impl Render for VideoPanel {
                         .size_2()
                         .flex_shrink_0()
                         .rounded_full()
-                        .bg(k.live),
+                        .bg(k.live_edge),
                 )
             });
         let picker =
             |id: &'static str, label: String, aria: &'static str, items: Vec<(String, String)>| {
                 let panel = panel.clone();
                 Button::new(id)
-                    .cursor_pointer()
                     .outline()
                     .small()
                     .w_full()
@@ -2707,18 +2675,9 @@ impl Render for VideoPanel {
                     )))
                     .child(if state.camera.is_some() {
                         Button::new(ids::CAMERA_OFF)
-                            .cursor_pointer()
-                            .custom(
-                                ButtonCustomVariant::new(cx)
-                                    .color(k.live)
-                                    .foreground(k.white)
-                                    .hover(k.live.opacity(0.9))
-                                    .active(k.live.opacity(0.9)),
-                            )
-                            // Solid fill: the custom variant paints its colour at 20%.
-                            .bg(k.live)
+                            .secondary()
                             .small()
-                            .label("Take off")
+                            .label("Clear")
                             .on_click(cx.listener(|this, _, _, cx| {
                                 program(
                                     &this.booth,
@@ -2864,14 +2823,14 @@ impl Render for SoundPanel {
                                         .min_w(px(32.))
                                         .flex_shrink_0()
                                         .text_right()
-                                        .text_size(text::MICRO.size)
+                                        .text_size(text::LABEL.size)
                                         .font_family(text::MONO_FAMILY)
                                         .text_color(k.text(TextStep::T400))
                                         .child(volume_pct),
                                 ),
                         )
                         .child(
-                            Button::new("sound-output").cursor_pointer()
+                            Button::new("sound-output")
                                 .outline()
                                 .small()
                                 .w_full()

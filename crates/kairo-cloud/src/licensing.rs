@@ -63,7 +63,7 @@ const CLOCK_TOLERANCE: f64 = 60.0;
 const MAX_GRACE: f64 = 14.0 * 86_400.0;
 const REFRESH_INTERVAL: Duration = Duration::from_secs(86_400);
 const ACTIVATE_FIRST: &str =
-    "Activate this computer in Account → Licence & Devices before using this feature.";
+    "Activate this computer in Account → Licence and devices before using this feature.";
 
 fn now_seconds() -> f64 {
     (now_ms() / 1000.0).floor()

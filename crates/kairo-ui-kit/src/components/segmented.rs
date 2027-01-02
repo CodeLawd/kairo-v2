@@ -102,7 +102,7 @@ impl SegmentedControl {
         self
     }
 
-    /// Smaller padding and 11px text, for more than four options
+    /// Smaller padding and text, for more than four options
     /// (`LabeledSegmented` in `theme/fields.tsx`).
     pub fn compact(mut self, compact: bool) -> Self {
         self.compact = compact;
@@ -181,6 +181,8 @@ impl RenderOnce for SegmentedControl {
             .aria_label(self.label.clone())
             .rounded(crate::tokens::radius::md())
             .bg(self.track.unwrap_or(k.surface))
+            .border_1()
+            .border_color(k.ink(0.085))
             .p_0p5()
             .children(options.iter().enumerate().map(|(ix, option)| {
                 let selected = self.selected.as_ref() == Some(&option.key);
@@ -227,7 +229,13 @@ impl RenderOnce for SegmentedControl {
                     .cursor_default()
                     .map(|this| {
                         if selected {
-                            this.bg(k.surface_elevated).text_color(k.text_primary)
+                            // White on a white strip would not show in light.
+                            this.bg(if k.appearance.is_dark() {
+                                k.surface_elevated
+                            } else {
+                                k.surface_line
+                            })
+                            .text_color(k.text_primary)
                         } else {
                             this.text_color(k.text(TextStep::T500))
                                 // One step only: hover must not read as the selection.

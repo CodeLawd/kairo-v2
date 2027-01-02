@@ -63,32 +63,32 @@ pub fn coach_tour(id: CoachTourId) -> &'static [CoachStep] {
         step(
             WORKSPACES,
             "Your workspaces",
-            "Scripture, Lyrics, Documents and Themes live here.",
+            "Bible, Lyrics, Slides and the rest are here.",
         ),
         step(
             TRANSCRIPT_START,
             "Start listening",
-            "Hit Start when the message begins. Kairo transcribes the sermon live.",
+            "Press Start when the message begins. Kairo writes down what it hears.",
         ),
         step(
             DETECTED,
             "Detected verses",
-            "Verses the preacher reads land here as slides. Click one to send it live.",
+            "Verses the preacher reads appear here. Click one to send it live.",
         ),
         step(
             AUTOMATION,
             "Automation",
-            "When it’s sure of a single verse, Kairo puts it on screen after a short countdown you can cancel.",
+            "When Kairo is sure of a verse, it goes live after a short countdown you can cancel.",
         ),
         step(
             LIVE_PREVIEW,
             "What the room sees",
-            "This preview always shows what’s on screen right now.",
+            "This preview shows what is live.",
         ),
         step(
             HEADER_LIVE,
             "Your safety net",
-            "Clear takes text and backgrounds off the screen instantly.",
+            "Clear takes text and backgrounds off the screens at once.",
         ),
         step(
             HEADER_SCREENS,
@@ -307,7 +307,7 @@ impl Render for CoachTour {
             .when(self.steps.len() > 1, |el| {
                 el.child(
                     div()
-                        .text_size(px(11.))
+                        .text_size(text::LABEL.size)
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(k.text(TextStep::T500))
                         .child(format!("{} of {}", self.index + 1, self.steps.len())),
@@ -316,7 +316,7 @@ impl Render for CoachTour {
             .child(
                 div()
                     .mt_1()
-                    .text_size(px(15.))
+                    .text_size(text::SM.size)
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(k.text_primary)
                     .child(step.title),
@@ -324,7 +324,7 @@ impl Render for CoachTour {
             .child(
                 div()
                     .mt_1()
-                    .text_size(text::SM.size)
+                    .text_size(text::XS.size)
                     .text_color(k.text(TextStep::T400))
                     .child(step.body),
             )
@@ -342,14 +342,13 @@ impl Render for CoachTour {
                             false,
                             cx.listener(|_, _, _, cx| cx.emit(CoachDone)),
                         )
-                        .text_size(px(12.))
+                        .text_size(text::LABEL.size)
                         .into_any_element()
                     } else {
                         div().into_any_element()
                     })
                     .child(
                         gpui_kit::component::button::Button::new(ids::NEXT)
-                            .cursor_pointer()
                             .primary()
                             .xsmall()
                             .label(if last { "Got it" } else { "Next" })

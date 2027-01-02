@@ -25,7 +25,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, Textar
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
-use gpui_kit::component::{Icon, Sizable, h_flex, v_flex};
+use gpui_kit::component::{Icon, Selectable, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
     AnyElement, App, AppContext, Context, Entity, EventEmitter, Focusable, FontWeight, Hsla,
@@ -48,9 +48,9 @@ use kairo_domain::overlay_elements::{
 use kairo_domain::overlay_outputs::{OverlayLayer, overlay_layer_label};
 use kairo_domain::overlay_shapes::overlay_shape;
 use kairo_ui_kit::components::{
-    NumberField, NumberFieldChanged, NumberModel, SegmentOption, SegmentedControl,
+    NumberField, NumberFieldChanged, NumberModel, SegmentOption, SegmentedControl, section_heading,
 };
-use kairo_ui_kit::tokens::{TextStep, radius, text};
+use kairo_ui_kit::tokens::{TextStep, metrics, radius, text};
 use kairo_ui_kit::{KairoIcon, KairoThemeExt};
 
 use crate::backend::MediaKind;
@@ -354,12 +354,13 @@ impl Render for ColorField {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let k = *cx.kairo();
         h_flex()
-            .h_8()
-            .gap_2()
-            .px_2()
-            .rounded(radius::md())
+            .h_7()
+            .gap_1()
+            .pl_1()
+            .pr_2()
+            .rounded(radius::base())
             .bg(k.surface_tertiary)
-            .text_size(text::SM.size)
+            .text_size(text::XS.size)
             .child(
                 ColorPicker::new(&self.picker)
                     .accessibility_label(format!("{} swatch", self.label)),
@@ -367,7 +368,7 @@ impl Render for ColorField {
             .child(
                 div().flex_1().min_w_0().child(
                     Input::new(&self.hex)
-                        .kairo_size()
+                        .compact_size()
                         .appearance(false)
                         .small()
                         .aria_label(if self.free {
@@ -384,7 +385,7 @@ impl Render for ColorField {
                     .gap_0p5()
                     .child(
                         Input::new(p)
-                            .kairo_size()
+                            .compact_size()
                             .appearance(false)
                             .small()
                             .aria_label(format!("{} opacity", self.label)),
@@ -668,24 +669,31 @@ impl ThemeInspector {
             self.sliders.insert(key.to_owned(), s.clone());
             s
         };
-        v_flex()
+        div()
             .id(SharedString::from(ids::field(key)))
             .test_support()
             .min_w_0()
-            .gap_1()
-            .child(
+            .child(row(
+                label,
                 h_flex()
-                    .justify_between()
-                    .text_size(text::LABEL.size)
-                    .text_color(k.text(TextStep::T500))
+                    .gap_2()
                     .child(
                         div()
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(label.to_owned()),
+                            .flex_1()
+                            .min_w_0()
+                            .child(Slider::new(&state).accessibility_label(label.to_owned())),
                     )
-                    .child(shown),
-            )
-            .child(Slider::new(&state).accessibility_label(label.to_owned()))
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(px(40.))
+                            .text_right()
+                            .text_size(text::LABEL.size)
+                            .text_color(k.text(TextStep::T400))
+                            .child(shown),
+                    ),
+                cx,
+            ))
             .into_any_element()
     }
 
@@ -695,7 +703,8 @@ impl ThemeInspector {
         let this = cx.entity();
         div()
             .flex_none()
-            .p_3()
+            .px_3p5()
+            .py_2()
             .border_b_1()
             .border_color(cx.kairo().surface_line)
             .child(
@@ -725,8 +734,8 @@ impl ThemeInspector {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let bg = theme.background.clone();
-        let mut col = v_flex().gap_4();
-        col = col.child(labelled(
+        let mut col = v_flex().gap_2().pt_3();
+        col = col.child(row(
             "Type",
             select(
                 ids::BG_TYPE,
@@ -773,10 +782,7 @@ impl ThemeInspector {
                 window,
                 cx,
             );
-            let mut row =
-                h_flex()
-                    .gap_4()
-                    .child(labelled(if gradient { "From" } else { "Color" }, from, cx));
+            col = col.child(row(if gradient { "From" } else { "Color" }, from, cx));
             if gradient {
                 let to = self.color(
                     "bg.color2",
@@ -793,9 +799,8 @@ impl ThemeInspector {
                     window,
                     cx,
                 );
-                row = row.child(labelled("To", to, cx));
+                col = col.child(row("To", to, cx));
             }
-            col = col.child(row);
         }
         if gradient {
             let angle = bg.angle_deg.unwrap_or(0.0);
@@ -885,7 +890,7 @@ impl ThemeInspector {
     ) -> AnyElement {
         let this = cx.entity();
         let on = Rc::new(on);
-        labelled(
+        row(
             "Fit",
             SegmentedControl::new(SharedString::from(ids::field(key)), "Fit")
                 .fit()
@@ -917,7 +922,6 @@ impl ThemeInspector {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let k = *cx.kairo();
         let set = Rc::new(set);
         let get = Rc::new(get);
         let this = cx.entity();
@@ -926,7 +930,6 @@ impl ThemeInspector {
             let key = format!("{scope}.adjust");
             a.adjusted().then(|| {
                 Button::new(ids::ADJUST_RESET)
-                    .cursor_pointer()
                     .ghost()
                     .xsmall()
                     .label("Reset")
@@ -981,15 +984,13 @@ impl ThemeInspector {
                 |a, v| a.blur_px = v,
             ),
         ];
-        let mut col = v_flex().gap_4().child(
-            h_flex()
-                .justify_between()
-                .child(field_label("Adjustments", cx))
-                .children(reset),
-        );
+        let mut col = v_flex().gap_2().child(heading(
+            "Adjustments",
+            reset.map(IntoElement::into_any_element),
+            cx,
+        ));
         for (name, label, value, range, shown, pick) in rows {
             let (set, get) = (set.clone(), get.clone());
-            let _ = k;
             col = col.child(self.slider(
                 &format!("{scope}.{name}"),
                 label,
@@ -1043,41 +1044,35 @@ impl ThemeInspector {
         let this = cx.entity();
 
         // The layer and, for the reference, whether it shows.
-        let mut head = section("layer", cx).child(
-            div()
-                .text_size(text::SM.size)
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(overlay_layer_label(
-                    kind,
-                    if is_reference {
-                        OverlayLayer::Reference
-                    } else {
-                        OverlayLayer::Verse
-                    },
-                )),
-        );
-        if is_reference {
+        let show = is_reference.then(|| {
             let this = this.clone();
-            head = head.child(
-                Checkbox::new(ids::SHOW_REFERENCE)
-                    .checked(theme.reference.show)
-                    .label(format!("Show {}", reference_label.to_lowercase()))
-                    .on_click(move |on, _, cx| {
-                        let on = *on;
-                        this.update(cx, |t, cx| {
-                            t.edit(
-                                "text.show",
-                                move |th| {
-                                    let mut n = th.clone();
-                                    n.reference.show = on;
-                                    n
-                                },
-                                cx,
-                            )
-                        });
-                    }),
-            );
-        }
+            Checkbox::new(ids::SHOW_REFERENCE)
+                .checked(theme.reference.show)
+                .label(format!("Show {}", reference_label.to_lowercase()))
+                .on_click(move |on, _, cx| {
+                    let on = *on;
+                    this.update(cx, |t, cx| {
+                        t.edit(
+                            "text.show",
+                            move |th| {
+                                let mut n = th.clone();
+                                n.reference.show = on;
+                                n
+                            },
+                            cx,
+                        )
+                    });
+                })
+                .into_any_element()
+        });
+        let name = overlay_layer_label(
+            kind,
+            if is_reference {
+                OverlayLayer::Reference
+            } else {
+                OverlayLayer::Verse
+            },
+        );
 
         // Font, weight and size, decoration and spacing, capitalization.
         let font = self.font_picker(layer, &style.font_family, cx);
@@ -1121,23 +1116,6 @@ impl ThemeInspector {
                 cx,
             ),
         );
-        let type_section = section("type", cx)
-            .child(font)
-            .child(
-                h_flex()
-                    .gap_2()
-                    .child(div().flex_1().min_w_0().child(weight))
-                    .child(div().w(px(104.)).child(size)),
-            )
-            .child(
-                h_flex()
-                    .justify_between()
-                    .gap_2()
-                    .child(deco)
-                    .child(spacing),
-            )
-            .child(row("Capitalization", caps, cx));
-
         let color = self.color(
             "text.color",
             "Text color",
@@ -1149,8 +1127,6 @@ impl ThemeInspector {
             window,
             cx,
         );
-        let color_section = section("color", cx).child(row("Text color", color, cx));
-
         let sizing = if is_reference {
             row(
                 "Position",
@@ -1198,14 +1174,30 @@ impl ThemeInspector {
                 cx,
             )
         };
-        let sizing_section = section("sizing", cx).child(sizing).when(automatic, |s| {
-            s.child(
-                div()
-                    .text_size(text::LABEL.size)
-                    .text_color(k.text(TextStep::T400))
-                    .child("Size follows the box. Enter a size to switch to manual sizing."),
-            )
-        });
+        let type_section = section("type", heading(name, show, cx), cx)
+            .child(row("Font", font, cx))
+            .child(row("Weight", weight, cx))
+            .child(row("Size", size, cx))
+            .child(sizing)
+            .when(automatic, |s| {
+                s.child(
+                    div()
+                        .text_size(text::LABEL.size)
+                        .text_color(k.text(TextStep::T400))
+                        .child("Size follows the box. Enter a size to switch to manual sizing."),
+                )
+            })
+            .child(row("Text color", color, cx))
+            .child(row("Capitalization", caps, cx))
+            .child(row(
+                "Style",
+                h_flex()
+                    .justify_between()
+                    .gap_2()
+                    .child(deco)
+                    .child(spacing),
+                cx,
+            ));
 
         let h_align = icon_group(
             "h",
@@ -1247,11 +1239,13 @@ impl ThemeInspector {
             ),
             cx,
         );
-        let align_section = section("align", cx).child(h_align).child(v_align);
+        let align_section = section("align", heading("Alignment", None, cx), cx)
+            .child(row("Horizontal", h_align, cx))
+            .child(row("Vertical", v_align, cx));
 
         // Shadow.
         let shadow = style.shadow.clone();
-        let mut shadow_section = section("shadow", cx).child({
+        let shadow_switch = {
             let this = this.clone();
             Checkbox::new(ids::SHADOW)
                 .checked(shadow.enabled)
@@ -1266,7 +1260,8 @@ impl ThemeInspector {
                         )
                     });
                 })
-        });
+        };
+        let mut shadow_section = section("shadow", switch_heading(shadow_switch), cx);
         if shadow.enabled {
             let x = self.number(
                 "shadow.x",
@@ -1316,7 +1311,7 @@ impl ThemeInspector {
 
         // Stroke.
         let outline = style.outline.clone();
-        let mut stroke_section = section("stroke", cx).child({
+        let stroke_switch = {
             let this = this.clone();
             Checkbox::new(ids::STROKE)
                 .checked(outline.enabled)
@@ -1331,9 +1326,10 @@ impl ThemeInspector {
                         )
                     });
                 })
-        });
+        };
+        let mut stroke_section = section("stroke", switch_heading(stroke_switch), cx);
         if outline.enabled {
-            let position = labelled(
+            let position = row(
                 "Position",
                 select(
                     "theme-stroke-position",
@@ -1397,22 +1393,14 @@ impl ThemeInspector {
                 cx,
             );
             stroke_section = stroke_section
-                .child(
-                    h_flex()
-                        .gap_2()
-                        .items_end()
-                        .child(div().flex_1().min_w_0().child(position))
-                        .child(div().w(px(104.)).child(width)),
-                )
+                .child(width)
+                .child(position)
                 .child(row("Style", style_select, cx))
                 .child(row("Color", color, cx));
         }
 
         v_flex()
-            .child(head)
             .child(type_section)
-            .child(color_section)
-            .child(sizing_section)
             .child(align_section)
             .child(shadow_section)
             .child(stroke_section)
@@ -1470,7 +1458,6 @@ impl ThemeInspector {
         };
         let this = cx.entity();
         let presets = Button::new(ids::SIZE_PRESETS)
-            .cursor_pointer()
             .ghost()
             .xsmall()
             .icon(Icon::new(KairoIcon::ChevronDown))
@@ -1501,14 +1488,13 @@ impl ThemeInspector {
         h_flex()
             .id(ids::SIZE)
             .test_support()
-            .h_8()
-            .pl_2()
-            .rounded(radius::md())
+            .h_7()
+            .rounded(radius::base())
             .bg(k.surface_tertiary)
             .child(
                 div().flex_1().min_w_0().child(
                     Input::new(&input)
-                        .kairo_size()
+                        .compact_size()
                         .appearance(false)
                         .small()
                         .aria_label("Size"),
@@ -1541,7 +1527,7 @@ impl ThemeInspector {
             .h_7()
             .gap_0p5()
             .p_0p5()
-            .rounded(radius::md())
+            .rounded(radius::base())
             .bg(k.surface_tertiary)
             .children(
                 [
@@ -1563,10 +1549,9 @@ impl ThemeInspector {
                     let active = value == deco;
                     let this = this.clone();
                     Button::new(SharedString::from(ids::decoration(key)))
-                        .cursor_pointer()
                         .xsmall()
-                        .when(active, |b| b.primary())
-                        .when(!active, |b| b.ghost())
+                        .ghost()
+                        .selected(active)
                         .label(glyph)
                         .toggled(active)
                         .accessibility_label(label)
@@ -1620,7 +1605,6 @@ impl ThemeInspector {
             })
             .button_trigger(
                 Button::new("theme-spacing-trigger")
-                    .cursor_pointer()
                     .xsmall()
                     .ghost()
                     .icon(Icon::new(KairoIcon::Settings))
@@ -1685,7 +1669,7 @@ impl ThemeInspector {
         let full = layout.position == OverlayLayoutPosition::Full;
 
         // Placement.
-        let mut placement = v_flex().gap_3();
+        let mut placement = v_flex().gap_2();
         if self.placement_open {
             let presets = [
                 (OverlayLayoutPosition::LowerThird, "Lower third"),
@@ -1697,14 +1681,13 @@ impl ThemeInspector {
                 .flex_wrap()
                 .gap_1()
                 .p_0p5()
-                .rounded(radius::lg())
+                .rounded(radius::base())
                 .bg(k.surface)
                 .children(presets.into_iter().map(|(position, label)| {
                     let this = this.clone();
                     let active = layout.position == position;
                     div().w(relative_half()).child(
                         Button::new(SharedString::from(ids::preset(position.as_str())))
-                            .cursor_pointer()
                             .small()
                             .w_full()
                             .when(active, |b| b.toggled(true))
@@ -1723,10 +1706,9 @@ impl ThemeInspector {
                             }),
                     )
                 }));
-            placement = placement.child(labelled("Position", grid, cx));
-            let mut sliders = h_flex().gap_2();
+            placement = placement.child(stacked("Position", grid, cx));
             if !full {
-                sliders = sliders.child(div().flex_1().child(self.slider(
+                placement = placement.child(self.slider(
                     "layout.width",
                     "Width",
                     layout.max_width_pct,
@@ -1738,9 +1720,9 @@ impl ThemeInspector {
                     |t, v| apply_layout_preset(t, t.layout.position, Some(v)),
                     window,
                     cx,
-                )));
+                ));
             }
-            sliders = sliders.child(div().flex_1().child(self.slider(
+            placement = placement.child(self.slider(
                 "layout.padding",
                 "Padding",
                 layout.padding_px,
@@ -1756,17 +1738,16 @@ impl ThemeInspector {
                 },
                 window,
                 cx,
-            )));
-            placement = placement.child(sliders);
+            ));
         }
 
         // The selected text box.
-        let mut boxed = v_flex().gap_3();
+        let mut boxed = v_flex().gap_2();
         if self.box_open {
             let switch = h_flex()
                 .gap_1()
                 .p_0p5()
-                .rounded(radius::lg())
+                .rounded(radius::base())
                 .bg(k.surface)
                 .children([VERSE, REFERENCE].into_iter().map(|id| {
                     let label = overlay_layer_label(
@@ -1781,7 +1762,6 @@ impl ThemeInspector {
                     let active = layer == id;
                     div().flex_1().child(
                         Button::new(SharedString::from(ids::layer_switch(id)))
-                            .cursor_pointer()
                             .small()
                             .w_full()
                             .when(active, |b| b.toggled(true))
@@ -1859,7 +1839,7 @@ impl ThemeInspector {
         }
 
         // The backdrop.
-        let mut backdrop = v_flex().gap_3();
+        let mut backdrop = v_flex().gap_2();
         if self.backdrop_open {
             let (hex, opacity) = panels::parse_color_parts(&layout.backdrop_color);
             let color = self.color(
@@ -1886,14 +1866,13 @@ impl ThemeInspector {
             backdrop = backdrop.child(
                 div()
                     .when(!layout.backdrop_box, |d| d.opacity(0.4).occlude())
-                    .child(labelled("Color", color, cx)),
+                    .child(row("Color", color, cx)),
             );
         }
         let eye = {
             let this = this.clone();
             let on = layout.backdrop_box;
             Button::new(ids::BACKDROP_EYE)
-                .cursor_pointer()
                 .ghost()
                 .xsmall()
                 .icon(Icon::new(if on {
@@ -1919,7 +1898,6 @@ impl ThemeInspector {
         };
 
         v_flex()
-            .gap_5()
             .child(self.collapsible(
                 "placement",
                 "Placement",
@@ -1959,9 +1937,11 @@ impl ThemeInspector {
         let k = *cx.kairo();
         let this = cx.entity();
         v_flex()
-            .gap_3()
+            .border_b_1()
+            .border_color(k.ink(0.085))
             .child(
                 h_flex()
+                    .h(metrics::section_header_height())
                     .gap_2()
                     .child(
                         h_flex()
@@ -1969,10 +1949,16 @@ impl ThemeInspector {
                             .test_support()
                             .role(Role::Button)
                             .aria_label(title)
+                            .aria_expanded(open)
+                            .tab_index(0)
                             .flex_1()
+                            .h_full()
                             .min_w_0()
                             .gap_1p5()
-                            .cursor_pointer()
+                            .rounded(radius::sm())
+                            .border_1()
+                            .border_color(gpui_kit::transparent_black())
+                            .focus_visible(move |s| s.border_color(k.focus_ring()))
                             .on_click(move |_, _, cx| {
                                 this.update(cx, |t, cx| {
                                     match key {
@@ -1991,19 +1977,13 @@ impl ThemeInspector {
                                     KairoIcon::ChevronRight
                                 })
                                 .size_3()
-                                .text_color(k.text(TextStep::T600)),
+                                .text_color(k.text(TextStep::T500)),
                             )
-                            .child(
-                                div()
-                                    .text_size(text::XS.size)
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(k.text(TextStep::T300))
-                                    .child(title),
-                            ),
+                            .child(section_heading(title, cx)),
                     )
                     .children(trailing),
             )
-            .when(open, |d| d.child(body))
+            .when(open, |d| d.child(div().pb_3().child(body)))
             .into_any_element()
     }
 
@@ -2015,7 +1995,6 @@ impl ThemeInspector {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let k = *cx.kairo();
         let this = cx.entity();
         let media = is_media_element(el.kind);
         let line = element_is_line(el);
@@ -2026,10 +2005,9 @@ impl ThemeInspector {
             let (dup, del, done) = (this.clone(), this.clone(), this.clone());
             let (id_dup, id_del) = (id.clone(), id.clone());
             v_flex()
-                .gap_3()
+                .items_start()
                 .child(
                     Button::new(ids::DONE)
-                        .cursor_pointer()
                         .ghost()
                         .xsmall()
                         .label("← Theme settings")
@@ -2041,33 +2019,21 @@ impl ThemeInspector {
                 )
                 .child(
                     h_flex()
+                        .w_full()
+                        .h(metrics::panel_header_height())
                         .justify_between()
                         .child(
-                            v_flex()
-                                .child(
-                                    div()
-                                        .text_size(text::SM.size)
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .child(if media {
-                                            "Edit element"
-                                        } else if el.kind == OverlayElementKind::Text {
-                                            "Edit text"
-                                        } else {
-                                            "Edit shape"
-                                        }),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(text::XS.size)
-                                        .text_color(k.text(TextStep::T400))
-                                        .child(label),
-                                ),
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(text::XS.size)
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(label),
                         )
                         .child(
                             h_flex()
                                 .child(
                                     Button::new(ids::DUPLICATE)
-                                        .cursor_pointer()
                                         .ghost()
                                         .small()
                                         .icon(Icon::new(KairoIcon::Copy))
@@ -2087,7 +2053,6 @@ impl ThemeInspector {
                                 )
                                 .child(
                                     Button::new(ids::DELETE)
-                                        .cursor_pointer()
                                         .ghost()
                                         .small()
                                         .icon(Icon::new(KairoIcon::Trash2))
@@ -2107,7 +2072,7 @@ impl ThemeInspector {
                 )
         };
 
-        let flips = h_flex().gap_2().children(
+        let flips = h_flex().gap_1().children(
             [
                 ("x", "Horizontal", KairoIcon::FlipHorizontal, el.flip_x),
                 ("y", "Vertical", KairoIcon::FlipVertical, el.flip_y),
@@ -2115,17 +2080,15 @@ impl ThemeInspector {
             .into_iter()
             .map(|(key, text_, icon, on)| {
                 let (this, id) = (this.clone(), id.clone());
-                div().flex_1().child(
+                div().child(
                     Button::new(SharedString::from(ids::flip(key)))
-                        .cursor_pointer()
+                        .ghost()
                         .small()
-                        .w_full()
                         .icon(Icon::new(icon))
-                        .label(text_)
                         .toggled(on)
-                        .when(on, |b| b.primary())
+                        .selected(on)
                         .accessibility_label(format!("Flip {}", text_.to_lowercase()))
-                        .tooltip(format!("Mirror {}", text_.to_lowercase()))
+                        .tooltip(format!("Flip {}", text_.to_lowercase()))
                         .on_click(move |_, _, cx| {
                             let id = id.clone();
                             this.update(cx, |t, cx| {
@@ -2186,17 +2149,14 @@ impl ThemeInspector {
             ),
         ];
         let align = h_flex()
-            .flex_wrap()
             .gap_1()
             .children(aligns.into_iter().map(|(key, text_, icon, a)| {
                 let (this, id) = (this.clone(), id.clone());
-                div().w(relative_third()).child(
+                div().child(
                     Button::new(SharedString::from(ids::element_align(key)))
-                        .cursor_pointer()
+                        .ghost()
                         .small()
-                        .w_full()
                         .icon(Icon::new(icon))
-                        .label(text_)
                         .accessibility_label(format!("Align {} to slide", text_.to_lowercase()))
                         .tooltip(format!("Align {} to slide", text_.to_lowercase()))
                         .on_click(move |_, _, cx| {
@@ -2213,11 +2173,7 @@ impl ThemeInspector {
                 )
             }));
 
-        let mut col = v_flex()
-            .gap_4()
-            .child(header)
-            .child(labelled("Flip", flips, cx))
-            .child(labelled("Align to slide", align, cx));
+        let mut col = section("element", header.into_any_element(), cx);
 
         if media {
             let kind = if el.kind == OverlayElementKind::Video {
@@ -2245,7 +2201,7 @@ impl ThemeInspector {
             ));
             if el.kind == OverlayElementKind::Video {
                 let (this, pid) = (this.clone(), id.clone());
-                col = col.child(labelled(
+                col = col.child(row(
                     "Playback",
                     SegmentedControl::new(
                         SharedString::from(ids::field("element.playback")),
@@ -2272,18 +2228,19 @@ impl ThemeInspector {
         if el.kind == OverlayElementKind::Shape
             && let Some(def) = overlay_shape(el.shape.as_deref())
         {
-            col = col.child(labelled("Shape", self.shape_menu(el, def.label, cx), cx));
+            col = col.child(row("Shape", self.shape_menu(el, def.label, cx), cx));
         }
 
         if el.kind == OverlayElementKind::Text {
             col = col.child(self.text_element(el, window, cx));
         }
 
+        let mut sections: Vec<AnyElement> = Vec::new();
         if !media {
             if !line && el.kind != OverlayElementKind::Text {
                 let fid = id.clone();
                 let oid = id.clone();
-                col = col.child(labelled(
+                col = col.child(row(
                     "Fill",
                     self.color(
                         "element.fill",
@@ -2311,7 +2268,6 @@ impl ThemeInspector {
                 let (this, sid) = (this.clone(), id.clone());
                 let eye_label = format!("{} {noun}", if stroke_on { "Hide" } else { "Show" });
                 Button::new(ids::STROKE_EYE)
-                    .cursor_pointer()
                     .ghost()
                     .xsmall()
                     .icon(Icon::new(if stroke_on {
@@ -2355,26 +2311,25 @@ impl ThemeInspector {
                 window,
                 cx,
             );
-            col = col.child(
+            let mut border = section(
+                "element-border",
+                heading(
+                    if line { "Line" } else { "Border" },
+                    Some(eye.into_any_element()),
+                    cx,
+                ),
+                cx,
+            )
+            .child(
                 v_flex()
                     .gap_2()
-                    .child(
-                        h_flex()
-                            .justify_between()
-                            .child(field_label(if line { "Line" } else { "Border" }, cx))
-                            .child(eye),
-                    )
-                    .child(
-                        v_flex()
-                            .gap_2()
-                            .when(!stroke_on, |d| d.opacity(0.4).occlude())
-                            .child(labelled("Color", color, cx))
-                            .child(width),
-                    ),
+                    .when(!stroke_on, |d| d.opacity(0.4).occlude())
+                    .child(row("Color", color, cx))
+                    .child(width),
             );
             if el.kind == OverlayElementKind::Rectangle {
                 let rid = id.clone();
-                col = col.child(self.number(
+                border = border.child(self.number(
                     "element.radius",
                     "Corner radius",
                     el.radius_px,
@@ -2385,10 +2340,11 @@ impl ThemeInspector {
                     cx,
                 ));
             }
+            sections.push(border.into_any_element());
         }
 
         let (rid, oid) = (id.clone(), id.clone());
-        col = col.child(self.number(
+        let rotation = self.number(
             "element.rotation",
             "Rotation",
             el.rotation_deg,
@@ -2397,8 +2353,8 @@ impl ThemeInspector {
             move |t, v| element_edit(t, &rid, |e| e.rotation_deg = v),
             window,
             cx,
-        ));
-        col = col.child(self.number(
+        );
+        let opacity = self.number(
             "element.opacity",
             "Opacity",
             kairo_domain::js::math_round(el.opacity * 100.0),
@@ -2407,7 +2363,7 @@ impl ThemeInspector {
             move |t, v| element_edit(t, &oid, |e| e.opacity = v / 100.0),
             window,
             cx,
-        ));
+        );
 
         let frame = el.frame.clone();
         let set = |id: String, field: fn(&mut kairo_domain::overlay::OverlayBox, f64)| {
@@ -2459,11 +2415,15 @@ impl ThemeInspector {
             window,
             cx,
         );
-        col = col.child(labelled(
-            "Position and size",
-            v_flex().gap_2().child(grid2(x, y)).child(grid2(w, h)),
-            cx,
-        ));
+        sections.push(
+            section("element-place", heading("Position and size", None, cx), cx)
+                .child(grid2(x, y))
+                .child(grid2(w, h))
+                .child(grid2(rotation, opacity))
+                .child(row("Align to slide", align, cx))
+                .child(row("Flip", flips, cx))
+                .into_any_element(),
+        );
 
         let arrange = {
             let (this, aid) = (this.clone(), id.clone());
@@ -2494,7 +2454,6 @@ impl ThemeInspector {
                 let (this, rid) = (this.clone(), id.clone());
                 div().flex_1().child(
                     Button::new(SharedString::from(ids::reorder(key)))
-                        .cursor_pointer()
                         .xsmall()
                         .w_full()
                         .label(text_)
@@ -2515,18 +2474,18 @@ impl ThemeInspector {
                 )
             }),
         );
-        col = col.child(
-            v_flex()
-                .gap_2()
-                .child(labelled("Arrange", arrange, cx))
-                .child(order),
+        sections.push(
+            section("element-order", heading("Arrange", None, cx), cx)
+                .child(arrange)
+                .child(order)
+                .into_any_element(),
         );
 
         if media {
             let aid = id.clone();
             let live = id.clone();
             // Per element, so another element's sliders never edit this one.
-            col = col.child(self.adjustments(
+            sections.push(self.adjustments(
                 &format!("element.{id}"),
                 Adjustments::of_element(el),
                 move |t| {
@@ -2548,7 +2507,7 @@ impl ThemeInspector {
                 cx,
             ));
         }
-        col.into_any_element()
+        v_flex().child(col).children(sections).into_any_element()
     }
 
     /// The Shape list: every catalog shape but the plain box shapes.
@@ -2601,7 +2560,7 @@ impl ThemeInspector {
         let words = div()
             .id(SharedString::from(ids::field("element.text")))
             .test_support()
-            .rounded(radius::md())
+            .rounded(radius::base())
             .bg(k.surface)
             .border_1()
             .border_color(k.ink(0.14))
@@ -2694,12 +2653,12 @@ impl ThemeInspector {
             })
         };
         v_flex()
-            .gap_4()
-            .child(labelled("Text", words, cx))
-            .child(labelled("Font", font, cx))
+            .gap_2()
+            .child(stacked("Text", words, cx))
+            .child(row("Font", font, cx))
             .child(grid2(size, weight))
-            .child(labelled("Text color", color, cx))
-            .child(labelled("Alignment", align, cx))
+            .child(row("Text color", color, cx))
+            .child(row("Alignment", align, cx))
             .into_any_element()
     }
 
@@ -2750,7 +2709,6 @@ impl ThemeInspector {
             })
             .button_trigger(
                 Button::new("theme-element-shape-trigger")
-                    .cursor_pointer()
                     .small()
                     .w_full()
                     .dropdown_caret(true)
@@ -2794,12 +2752,15 @@ impl ThemeInspector {
                                         .test_support()
                                         .role(Role::Button)
                                         .aria_label(tile.label.clone())
+                                        .tab_index(0)
+                                        .border_1()
+                                        .border_color(gpui_kit::transparent_black())
+                                        .focus_visible(move |s| s.border_color(k.focus_ring()))
                                         .size_8()
                                         .flex()
                                         .items_center()
                                         .justify_center()
                                         .rounded(radius::md())
-                                        .cursor_pointer()
                                         .hover(|s| s.bg(k.surface_menu_hover))
                                         .on_click(move |_, _, cx| {
                                             let Some(shape) = shape.clone() else {
@@ -2872,7 +2833,8 @@ impl Render for ThemeInspector {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .p_4()
+                    .px_3p5()
+                    .pb_4()
                     .child(body),
             )
             .into_any_element()
@@ -2885,10 +2847,6 @@ fn relative_half() -> gpui_kit::DefiniteLength {
     gpui_kit::relative(0.48)
 }
 
-fn relative_third() -> gpui_kit::DefiniteLength {
-    gpui_kit::relative(0.31)
-}
-
 fn choice(value: &str, label: &str) -> Choice {
     Choice {
         value: value.to_owned(),
@@ -2896,29 +2854,40 @@ fn choice(value: &str, label: &str) -> Choice {
     }
 }
 
-fn field_label(label: &str, cx: &App) -> AnyElement {
-    div()
-        .text_size(text::LABEL.size)
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(cx.kairo().text(TextStep::T500))
+/// A label over its control, where the control needs the full width.
+fn stacked(label: &str, control: impl IntoElement, cx: &App) -> AnyElement {
+    v_flex()
+        .min_w_0()
+        .gap_1()
+        .text_size(text::XS.size)
+        .text_color(cx.kairo().text(TextStep::T400))
         .child(label.to_owned())
+        .child(control)
         .into_any_element()
 }
 
-/// A label over its control (`FieldLabel`).
-fn labelled(label: &str, control: impl IntoElement, cx: &App) -> AnyElement {
-    v_flex()
-        .min_w_0()
-        .flex_1()
-        .gap_1()
-        .child(field_label(label, cx))
-        .child(control)
+/// The 30 px line that names a section.
+fn heading(label: &'static str, trailing: Option<AnyElement>, cx: &App) -> AnyElement {
+    h_flex()
+        .h(metrics::section_header_height())
+        .justify_between()
+        .child(section_heading(label, cx))
+        .children(trailing)
+        .into_any_element()
+}
+
+/// A section named by the checkbox that turns it on.
+fn switch_heading(switch: Checkbox) -> AnyElement {
+    h_flex()
+        .h(metrics::section_header_height())
+        .child(switch)
         .into_any_element()
 }
 
 /// A label on the left and its control on the right (`Row`).
 fn row(label: &str, control: impl IntoElement, cx: &App) -> AnyElement {
     h_flex()
+        .min_h_7()
         .gap_2()
         .child(
             div()
@@ -2933,14 +2902,15 @@ fn row(label: &str, control: impl IntoElement, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// One inspector section, split from the next by a full-width line.
-fn section(key: &str, cx: &App) -> gpui_kit::Stateful<gpui_kit::Div> {
+/// One inspector section under its heading, split from the next by a line.
+fn section(key: &str, heading: AnyElement, cx: &App) -> gpui_kit::Stateful<gpui_kit::Div> {
     v_flex()
         .id(SharedString::from(ids::section(key)))
-        .gap_2p5()
-        .py_3p5()
-        .border_t_1()
-        .border_color(cx.kairo().surface_line)
+        .gap_2()
+        .pb_3()
+        .border_b_1()
+        .border_color(cx.kairo().ink(0.085))
+        .child(heading)
 }
 
 fn grid2(a: AnyElement, b: AnyElement) -> AnyElement {
@@ -2998,9 +2968,8 @@ impl ThemeInspector {
             })
             .trigger(
                 Button::new(ids::FONT)
-                    .cursor_pointer()
                     .small()
-                    .h_8()
+                    .h_7()
                     .w_full()
                     .font_family(trigger_face)
                     .label(current)
@@ -3026,13 +2995,10 @@ impl ThemeInspector {
                         .px_2p5()
                         .py_1p5()
                         .rounded(radius::md())
-                        .cursor_pointer()
-                        .when(same, |d| {
-                            d.bg(k.surface_tertiary).text_color(k.text_primary)
-                        })
+                        .when(same, |d| d.bg(k.row_selected()).text_color(k.text_primary))
                         .when(!same, |d| {
                             d.text_color(k.text(TextStep::T200))
-                                .hover(|s| s.bg(k.white.opacity(0.07)).text_color(k.text_primary))
+                                .hover(|s| s.bg(k.ink(0.07)).text_color(k.text_primary))
                         })
                         .on_hover(move |hovered, _, cx| {
                             if *hovered {
@@ -3072,7 +3038,7 @@ impl ThemeInspector {
                                     d.child(
                                         Icon::new(KairoIcon::Check)
                                             .size_3p5()
-                                            .text_color(k.accent(kairo_ui_kit::tokens::Step::S400)),
+                                            .text_color(k.accent(kairo_ui_kit::tokens::Step::S300)),
                                     )
                                 }),
                         )
@@ -3102,7 +3068,7 @@ impl ThemeInspector {
                         div()
                             .px_2p5()
                             .py_1()
-                            .text_size(text::MICRO.size)
+                            .text_size(text::LABEL.size)
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(k.text(TextStep::T500))
                             .child(*group)
@@ -3131,7 +3097,7 @@ impl ThemeInspector {
                         div()
                             .px_2p5()
                             .py_1()
-                            .text_size(text::MICRO.size)
+                            .text_size(text::LABEL.size)
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(k.text(TextStep::T500))
                             .child("Custom")
@@ -3171,9 +3137,8 @@ fn select(
         .unwrap_or_else(|| value.to_owned());
     let value = value.to_owned();
     Button::new(id)
-        .cursor_pointer()
         .small()
-        .h_8()
+        .h_7()
         .w_full()
         .label(current)
         .dropdown_caret(true)
@@ -3217,7 +3182,7 @@ fn icon_group(
         .h_7()
         .gap_0p5()
         .p_0p5()
-        .rounded(radius::md())
+        .rounded(radius::base())
         .bg(k.surface_tertiary)
         .children(options.iter().map(|(v, name, icon)| {
             let active = *v == value;
@@ -3225,12 +3190,11 @@ fn icon_group(
             let next = (*v).to_owned();
             div().flex_1().child(
                 Button::new(SharedString::from(ids::align(&format!("{key}-{v}"))))
-                    .cursor_pointer()
                     .xsmall()
                     .w_full()
                     .icon(Icon::new(*icon))
-                    .when(active, |b| b.primary())
-                    .when(!active, |b| b.ghost())
+                    .ghost()
+                    .selected(active)
                     .toggled(active)
                     .accessibility_label(*name)
                     .tooltip(*name)
@@ -3253,7 +3217,7 @@ fn media_picker(
         .flex_none()
         .w(px(80.))
         .h(px(45.))
-        .rounded(radius::md())
+        .rounded(radius::sm())
         .overflow_hidden()
         .bg(gpui_kit::black())
         .flex()
@@ -3283,20 +3247,23 @@ fn media_picker(
     } else {
         panels::file_name(path).to_owned()
     };
-    labelled(
+    stacked(
         if video { "Video" } else { "Image" },
         h_flex()
             .id(ids::MEDIA)
             .test_support()
             .role(Role::Button)
             .aria_label(name.clone())
+            .tab_index(0)
             .w_full()
             .gap_3()
-            .p_1p5()
-            .rounded(radius::lg())
-            .bg(k.surface)
-            .cursor_pointer()
-            .hover(|s| s.bg(k.surface_tertiary))
+            .p_1()
+            .rounded(radius::base())
+            .border_1()
+            .border_color(k.ink(0.085))
+            .hover(move |s| s.bg(k.ink(0.05)))
+            .active(move |s| s.bg(k.ink(0.10)))
+            .focus_visible(move |s| s.border_color(k.focus_ring()))
             .on_click(move |_, w, cx| pick(w, cx))
             .child(thumb)
             .child(

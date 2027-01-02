@@ -46,6 +46,24 @@ pub fn maximum(container: Option<f32>) -> f32 {
     }
 }
 
+/// The room a page has for its sidebar and its work: the window less the
+/// navigation rail and the live panel. The shell keeps it.
+pub struct PageWidth(pub f32);
+
+impl Global for PageWidth {}
+
+impl PageWidth {
+    pub fn note(width: f32, cx: &mut App) {
+        if cx.try_global::<Self>().is_none_or(|w| w.0 != width) {
+            cx.set_global(Self(width));
+        }
+    }
+}
+
+fn room(container: Option<f32>, cx: &App) -> Option<f32> {
+    container.or_else(|| cx.try_global::<PageWidth>().map(|w| w.0))
+}
+
 /// The shared width.
 pub struct PageSidebar {
     preferred: f32,
@@ -70,20 +88,23 @@ impl PageSidebar {
             .map_or(DEFAULT, |s| s.preferred)
     }
 
-    /// The width a page draws beside a container `container` wide.
+    /// The width a page draws in `container`, or in the page's own room.
     pub fn width(container: Option<f32>, cx: &App) -> f32 {
-        Self::get(cx).min(maximum(container))
+        Self::get(cx).min(maximum(room(container, cx)))
     }
 
     /// Sets it for every page, kept on its range, and saved.
     pub fn set(next: f32, container: Option<f32>, cx: &mut App) {
-        let clamped = next.clamp(MIN, maximum(container));
+        let clamped = next.clamp(MIN, maximum(room(container, cx)));
         if !cx.has_global::<PageSidebar>() {
             cx.set_global(PageSidebar {
                 preferred: DEFAULT,
                 save: None,
                 drag: None,
             });
+        }
+        if cx.global::<PageSidebar>().preferred == clamped {
+            return;
         }
         let save = {
             let s = cx.global_mut::<PageSidebar>();
@@ -180,5 +201,20 @@ mod tests {
         assert_eq!(maximum(Some(700.0)), 340.0);
         assert_eq!(maximum(Some(300.0)), MIN);
         assert_eq!(maximum(None), MAX);
+    }
+
+    #[gpui_kit::test]
+    fn the_sidebar_gives_way_in_a_small_window(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| {
+            assert_eq!(PageSidebar::width(None, cx), DEFAULT);
+            PageWidth::note(508.0, cx);
+            assert_eq!(PageSidebar::width(None, cx), MIN);
+            PageWidth::note(828.0, cx);
+            assert_eq!(
+                PageSidebar::width(None, cx),
+                DEFAULT,
+                "the chosen width comes back with the room"
+            );
+        });
     }
 }

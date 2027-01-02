@@ -66,9 +66,9 @@ impl Section {
             Section::Overlay => "Verses on screen",
             Section::Scripture => "Scripture",
             Section::Audio => "Audio",
-            Section::Companion => "Remote Control",
-            Section::ApiKeys => "Licence & Devices",
-            Section::Shortcuts => "Keyboard Shortcuts",
+            Section::Companion => "Remote control",
+            Section::ApiKeys => "Licence and devices",
+            Section::Shortcuts => "Keyboard shortcuts",
             Section::Account => "Account",
         }
     }
@@ -90,7 +90,8 @@ impl Section {
     /// The sidebar glyph.
     pub fn icon(self) -> KairoIcon {
         match self {
-            Section::General | Section::Shortcuts => KairoIcon::SlidersHorizontal,
+            Section::General => KairoIcon::Settings,
+            Section::Shortcuts => KairoIcon::Keyboard,
             Section::Overlay => KairoIcon::MonitorPlay,
             Section::Scripture => KairoIcon::BookOpen,
             Section::Audio => KairoIcon::Mic,

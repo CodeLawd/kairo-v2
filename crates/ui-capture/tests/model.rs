@@ -40,10 +40,17 @@ fn plan_names_source_format_and_sound() {
 #[test]
 fn start_item_states() {
     let mut status = CaptureStatus::default();
-    assert_eq!(capture_label(&status, false), "Start Capture");
+    assert_eq!(capture_label(&status, false), "Start capture");
     assert_eq!(capture_label(&status, true), "Starting…");
     assert!(capture_disabled(&status, false, true), "unavailable");
+    assert!(capture_blocked(&status, false, true).is_some());
     status.available = true;
+    assert_eq!(capture_blocked(&status, false, true), None);
+    assert!(
+        capture_blocked(&status, false, false)
+            .unwrap()
+            .contains("Screens")
+    );
     assert!(!capture_disabled(&status, false, true));
     assert!(capture_disabled(&status, false, false), "no source");
     status.reason = Some("No recorder".into());
@@ -53,10 +60,15 @@ fn start_item_states() {
         capture_title(&status, "plan").as_deref(),
         Some("No recorder")
     );
+    assert_eq!(
+        capture_blocked(&status, false, true).as_deref(),
+        Some("No recorder")
+    );
     status.recording = true;
+    assert_eq!(capture_blocked(&status, false, true), None);
     status.source_name = Some("Main".into());
     assert!(!capture_disabled(&status, false, false));
-    assert_eq!(capture_label(&status, false), "Stop Capture");
+    assert_eq!(capture_label(&status, false), "Stop capture");
     assert_eq!(capture_label(&status, true), "Stopping…");
     assert_eq!(capture_title(&status, "plan").as_deref(), Some("Main"));
 }

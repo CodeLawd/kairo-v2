@@ -232,7 +232,7 @@ pub fn account_copy(
     if ready {
         return (
             "Activate this computer".into(),
-            "Turn on live transcription, scripture lookup and lyric tools for your church.".into(),
+            "Turns on live transcription, scripture lookup and lyric tools.".into(),
         );
     }
     if verifying {
@@ -252,7 +252,7 @@ pub fn account_copy(
     } else {
         (
             format!("Sign in to {PRODUCT_NAME}"),
-            "Welcome back. Your church’s library comes with you.".into(),
+            "Your church’s library comes with you.".into(),
         )
     }
 }

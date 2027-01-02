@@ -20,7 +20,7 @@ use gpui_kit::{
 use kairo_imagine::estimate_usd;
 use kairo_imagine::motion::{LOOPS, MotionPreset, PRESETS};
 use kairo_ui_kit::components::PopoverTriggerExt;
-use kairo_ui_kit::tokens::{Hue, TextStep, radius, text};
+use kairo_ui_kit::tokens::{TextStep, metrics, radius, text};
 use kairo_ui_kit::{KairoIcon, KairoThemeExt};
 
 use crate::backend::{
@@ -33,9 +33,11 @@ use crate::loader;
 /// The page's content column, centred in wider windows: four cards across.
 const MAX_W: f32 = 1184.;
 /// One line of prompt text.
-const PROMPT_LINE: f32 = 24.;
+const PROMPT_LINE: f32 = 21.;
 /// How long the Save button glows after saving.
 const SAVE_FLASH_SECS: f32 = 1.4;
+/// One pass of the camera move, then the preview rests where it began.
+const MOVE_PREVIEW_SECS: f32 = 24.;
 /// The conversation column and the prompt bar.
 const CHAT_W: f32 = 860.;
 /// An image in the conversation (16:9).
@@ -191,8 +193,6 @@ pub struct Template {
     pub prompt: &'static str,
     /// What the style does, shown on hover.
     pub description: &'static str,
-    /// The colour behind its preview while the art is painted.
-    pub hue: Hue,
 }
 
 /// Each style's preview is painted by `kairo_imagine::preview`.
@@ -202,56 +202,48 @@ pub const TEMPLATES: [Template; 8] = [
         title: "Worship background",
         description: "Soft, atmospheric scenes that sit behind lyrics without pulling focus.",
         prompt: "A calm, atmospheric worship background with soft light and depth, no text, with clear space for lyrics",
-        hue: Hue::Violet,
     },
     Template {
         key: "sermon",
         title: "Sermon series art",
         description: "Bold title art for a sermon or series, with room left for the title.",
         prompt: "Bold cinematic sermon series artwork with a strong composition and room for a title, no text",
-        hue: Hue::Orange,
     },
     Template {
         key: "scripture",
         title: "Scripture backdrop",
         description: "Quiet, low-contrast scenes that keep verses easy to read.",
         prompt: "A quiet, low-contrast backdrop that reads well behind scripture text, no text",
-        hue: Hue::Blue,
     },
     Template {
         key: "announcement",
         title: "Announcement",
         description: "Bright, friendly backdrops for notices, events and welcome slides.",
         prompt: "A bright, friendly background for church announcements with modern shapes, no text",
-        hue: Hue::Coral,
     },
     Template {
         key: "watercolor",
         title: "Watercolor",
         description: "Paints your idea in soft, flowing watercolor.",
         prompt: "In a soft watercolor painting style",
-        hue: Hue::Cyan,
     },
     Template {
         key: "stained-glass",
         title: "Stained glass",
         description: "Renders your idea as glowing stained glass.",
         prompt: "In a luminous stained glass style",
-        hue: Hue::Amber,
     },
     Template {
         key: "cinematic",
         title: "Cinematic light",
         description: "Adds dramatic light and soft rays for a cinematic feel.",
         prompt: "With dramatic cinematic lighting and soft volumetric rays",
-        hue: Hue::Indigo,
     },
     Template {
         key: "gradient",
         title: "Minimal gradient",
         description: "Turns your idea into a calm abstract gradient.",
         prompt: "As a minimal abstract gradient with subtle texture, no text",
-        hue: Hue::Green,
     },
 ];
 
@@ -664,22 +656,14 @@ impl ImaginePage {
     }
 
     /// The menu beside Save to Media: how the saved picture moves.
-    fn motion_button(
-        &self,
-        at: &str,
-        disabled: bool,
-        round: bool,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn motion_button(&self, at: &str, disabled: bool, cx: &mut Context<Self>) -> AnyElement {
         let page = cx.entity();
         let label = MotionPreset::by_key(self.motion).map_or("Still", |p| p.label);
         Button::new(SharedString::from(ids::motion(at)))
-            .cursor_pointer()
             .small()
             .ghost()
             .label(label)
             .dropdown_caret(true)
-            .when(round, |b| b.rounded_full())
             .tooltip("How it moves on screen. Depth makes one more image for parallax.")
             .disabled(disabled)
             .popover_trigger()
@@ -1310,18 +1294,23 @@ impl ImaginePage {
                     .role(Role::Tab)
                     .aria_label(label)
                     .aria_selected(picked)
+                    .tab_index(0)
                     .gap_1p5()
-                    .px_4()
-                    .py_1p5()
-                    .rounded_full()
-                    .text_size(text::SM.size)
+                    .px_3()
+                    .h(px(28.))
+                    .rounded(radius::base())
+                    .border_1()
+                    .border_color(gpui_kit::transparent_black())
+                    .focus_visible(move |s| s.border_color(k.focus_ring()))
+                    .text_size(text::XS.size)
                     .font_weight(FontWeight::MEDIUM)
                     .map(|d| {
                         if picked {
                             d.bg(k.surface_tertiary).text_color(k.text_primary)
                         } else {
-                            d.text_color(k.text(TextStep::T500))
-                                .hover(|s| s.text_color(k.text_primary).bg(k.surface_secondary))
+                            d.text_color(k.text(TextStep::T400))
+                                .hover(move |s| s.bg(k.ink(0.05)))
+                                .active(move |s| s.bg(k.ink(0.10)))
                         }
                     })
                     .on_click(move |_, _, cx| {
@@ -1341,7 +1330,7 @@ impl ImaginePage {
         h_flex()
             .flex_none()
             .px(px(PAD_X))
-            .pb_5()
+            .pb_3()
             .justify_between()
             .child(list)
             .child(
@@ -1356,20 +1345,19 @@ impl ImaginePage {
             .into_any_element()
     }
 
-    /// The page's heading: what this place is for, in one line, and the
-    /// promise that nothing leaves it unasked.
+    /// The page's heading, and the promise that nothing leaves it unasked.
     fn render_heading(&self, cx: &mut Context<Self>) -> AnyElement {
         let k = *cx.kairo();
         v_flex()
             .flex_none()
             .px(px(PAD_X))
-            .pt_10()
-            .pb_6()
-            .gap_1p5()
+            .pt_6()
+            .pb_4()
+            .gap_1()
             .child(
                 div()
-                    .text_size(text::XL3.size)
-                    .line_height(text::XL3.line_height)
+                    .text_size(text::XL.size)
+                    .line_height(text::XL.line_height)
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(k.text_primary)
                     .child("What will you make today?"),
@@ -1377,20 +1365,17 @@ impl ImaginePage {
             .child(
                 div()
                     .max_w(px(620.))
-                    .text_size(text::SM.size)
-                    .line_height(text::SM.line_height)
-                    .text_color(k.text(TextStep::T500))
-                    .child(
-                        "Describe an image or a slide deck, or start from a style. \
-                         Everything stays a draft here until you save it.",
-                    ),
+                    .text_size(text::XS.size)
+                    .line_height(text::XS.line_height)
+                    .text_color(k.text(TextStep::T400))
+                    .child("Everything stays a draft here until you save it."),
             )
             .into_any_element()
     }
 
     /// A gallery card: the picture in a rounded frame, its title and one
     /// line of detail under it. `overlays` sit inside the frame. The
-    /// frame lifts on hover and wears the accent ring when picked.
+    /// frame brightens on hover and wears the accent ring when picked.
     #[allow(clippy::too_many_arguments)]
     fn card(
         id: String,
@@ -1404,19 +1389,20 @@ impl ImaginePage {
         group: SharedString,
         k: &kairo_ui_kit::tokens::KairoColors,
     ) -> gpui_kit::Stateful<gpui_kit::Div> {
+        // Two pixels a side belong to the focus ring.
+        let (w, h) = (w - 4., h - 4.);
+        let ring = k.focus_ring();
         let frame = div()
             .relative()
             .w(px(w))
             .h(px(h))
             .overflow_hidden()
-            .rounded(radius::xl2())
+            .rounded(radius::base())
             .bg(k.surface_secondary)
             .border_1()
-            .border_color(k.surface_border)
+            .border_color(k.ink(0.085))
             .when(!picked, |d| {
-                d.group_hover(group.clone(), |s| {
-                    s.border_color(k.text(TextStep::T400)).shadow_lg()
-                })
+                d.group_hover(group.clone(), |s| s.border_color(k.text(TextStep::T400)))
             })
             .child(body)
             .children(overlays)
@@ -1425,20 +1411,20 @@ impl ImaginePage {
                     div()
                         .absolute()
                         .inset_0()
-                        .rounded(radius::xl2())
+                        .rounded(radius::base())
                         .border_2()
                         .border_color(k.control_accent),
                 )
                 .child(
                     div()
                         .absolute()
-                        .top_2p5()
-                        .right_2p5()
-                        .size(px(24.))
+                        .top_2()
+                        .right_2()
+                        .size(px(20.))
                         .flex()
                         .items_center()
                         .justify_center()
-                        .rounded_full()
+                        .rounded(radius::sm())
                         .bg(k.control_accent)
                         .text_color(k.on_accent)
                         .child(Icon::new(KairoIcon::Check).size_3p5()),
@@ -1449,10 +1435,15 @@ impl ImaginePage {
             .role(Role::Button)
             .aria_label(label)
             .aria_selected(picked)
+            .tab_index(0)
             .group(group)
-            .w(px(w))
+            .w(px(w + 4.))
             .flex_none()
-            .gap_2p5()
+            .rounded(radius::base())
+            .border_2()
+            .border_color(gpui_kit::transparent_black())
+            .focus_visible(move |s| s.border_color(ring))
+            .gap_1p5()
             .child(frame)
             .child(
                 v_flex()
@@ -1473,9 +1464,9 @@ impl ImaginePage {
                     .children(meta.map(|m| {
                         div()
                             .line_clamp(2)
-                            .text_size(text::XS.size)
-                            .line_height(text::XS.line_height)
-                            .text_color(k.text(TextStep::T500))
+                            .text_size(text::LABEL.size)
+                            .line_height(text::LABEL.line_height)
+                            .text_color(k.text(TextStep::T400))
                             .child(m)
                     })),
             )
@@ -1540,7 +1531,7 @@ impl ImaginePage {
         let secs = if cx.reduced_motion() {
             0.
         } else {
-            m.at.elapsed().as_secs_f32()
+            m.at.elapsed().as_secs_f32().min(MOVE_PREVIEW_SECS)
         };
         let (w, h) = (IMAGE_W, (IMAGE_W * 9. / 16.).floor());
         let (grow, ax, ay) = camera_at(preset.and_then(|p| p.camera), secs);
@@ -1585,7 +1576,7 @@ impl ImaginePage {
                     .w(px(w))
                     .h(px(h))
                     .overflow_hidden()
-                    .rounded(radius::xl2())
+                    .rounded(radius::base())
                     .bg(k.monitor())
                     .child(picture)
                     .children(atmosphere)
@@ -1595,10 +1586,10 @@ impl ImaginePage {
                             .top_2p5()
                             .left_2p5()
                             .gap_1p5()
-                            .px_2p5()
-                            .py_1()
-                            .rounded_full()
-                            .bg(gpui_kit::black().opacity(0.5))
+                            .px_1p5()
+                            .py_0p5()
+                            .rounded(radius::sm())
+                            .bg(k.scrim())
                             .text_size(text::LABEL.size)
                             .text_color(gpui_kit::white())
                             .child(Icon::new(KairoIcon::Play).size_3())
@@ -1623,9 +1614,8 @@ impl ImaginePage {
                     )
                     .child(
                         Button::new(SharedString::from(ids::moved_open(n)))
-                            .cursor_pointer()
                             .small()
-                            .rounded_full()
+                            .outline()
                             .ml_auto()
                             .label("Open Media")
                             .on_click(move |_, _, cx| {
@@ -1658,10 +1648,10 @@ impl ImaginePage {
                             .absolute()
                             .bottom_2p5()
                             .left_2p5()
-                            .px_2()
+                            .px_1p5()
                             .py_0p5()
-                            .rounded_full()
-                            .bg(gpui_kit::black().opacity(0.45))
+                            .rounded(radius::sm())
+                            .bg(k.scrim())
                             .text_size(text::LABEL.size)
                             .text_color(gpui_kit::white())
                             .child(match (saving, saved) {
@@ -1683,7 +1673,6 @@ impl ImaginePage {
                     SharedString::from(format!("loop-{key}")),
                     &k,
                 )
-                .cursor_pointer()
                 .on_click(move |_, _, cx| page.update(cx, |p, cx| p.save_loop(key, cx)))
                 .test_support()
                 .into_any_element()
@@ -1787,13 +1776,11 @@ impl ImaginePage {
                 format!("{meta} · Saved")
             };
             let mut overlays = vec![
-                // Delete: a round button over the picture on hover.
+                // Delete: always shown, so it does not depend on a pointer.
                 div()
                     .absolute()
                     .top_2()
                     .right_2()
-                    .opacity(0.)
-                    .group_hover(group.clone(), |s| s.opacity(1.))
                     .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| {
                         cx.stop_propagation()
                     })
@@ -1803,14 +1790,22 @@ impl ImaginePage {
                             .test_support()
                             .role(Role::Button)
                             .aria_label(format!("Delete {}", p.title))
-                            .size(px(30.))
+                            .tab_index(0)
+                            .size(px(28.))
                             .flex()
                             .items_center()
                             .justify_center()
-                            .rounded_full()
+                            .rounded(radius::base())
+                            .border_1()
+                            .border_color(gpui_kit::transparent_black())
                             .bg(k.scrim())
                             .text_color(k.white)
-                            .hover(|s| s.bg(k.destructive))
+                            .focus_visible(move |s| s.border_color(k.focus_ring()))
+                            .hover(move |s| s.bg(k.monitor()))
+                            .tooltip(|window, cx| {
+                                gpui_kit::component::tooltip::Tooltip::new("Delete…")
+                                    .build(window, cx)
+                            })
                             .child(Icon::new(KairoIcon::Trash2).size_4())
                             .on_click(move |_, _, cx| {
                                 let id = del_id.clone();
@@ -1852,8 +1847,6 @@ impl ImaginePage {
                                 .child(
                                     Button::new(SharedString::from(ids::card_keep(&p.id)))
                                         .small()
-                                        .ghost()
-                                        .rounded_full()
                                         .label("Cancel")
                                         .on_click(move |_, _, cx| {
                                             no.update(cx, |p, cx| {
@@ -1866,7 +1859,6 @@ impl ImaginePage {
                                     Button::new(SharedString::from(ids::card_confirm(&p.id)))
                                         .small()
                                         .danger()
-                                        .rounded_full()
                                         .icon(Icon::new(KairoIcon::Trash2))
                                         .label("Delete")
                                         .on_click(move |_, _, cx| {
@@ -1906,7 +1898,7 @@ impl ImaginePage {
         let page = cx.entity();
         EmptyState::new(ids::EMPTY, "No creations yet")
             .icon(KairoIcon::Images)
-            .body("Describe an image or a deck below, or start from a style. What you make appears here.")
+            .body("Describe an image or a deck below, or start from a style.")
             .action(
                 Button::new(ids::BROWSE_STYLES)
                     .small()
@@ -1980,19 +1972,15 @@ impl ImaginePage {
                             ),
                     ),
             )
-            // Cards slide under the composer rather than meeting it at an edge.
+            // Covers the strip under the composer, so no card shows below it.
             .child(
                 div()
                     .absolute()
                     .left_0()
                     .right_0()
                     .bottom_0()
-                    .h(px(120.))
-                    .bg(linear_gradient(
-                        180.,
-                        linear_color_stop(k.surface.opacity(0.), 0.),
-                        linear_color_stop(k.surface, 0.85),
-                    )),
+                    .h(px(40.))
+                    .bg(k.surface),
             )
             .into_any_element()
     }
@@ -2005,15 +1993,14 @@ impl ImaginePage {
         let (back, delete, confirm) = (cx.entity(), cx.entity(), cx.entity());
         let toolbar = h_flex()
             .flex_none()
-            .h(px(56.))
-            .px(px(PAD_X))
+            .h(metrics::panel_header_height())
+            .px_3()
             .gap_3()
             .justify_between()
             .border_b_1()
             .border_color(k.surface_line)
             .child(
                 Button::new(ids::BACK)
-                    .cursor_pointer()
                     .small()
                     .ghost()
                     .icon(Icon::new(KairoIcon::ChevronLeft))
@@ -2024,7 +2011,6 @@ impl ImaginePage {
             .when(project.is_some(), |d| {
                 d.child(if self.confirm_delete {
                     Button::new(ids::DELETE_CONFIRM)
-                        .cursor_pointer()
                         .small()
                         .danger()
                         .label("Delete every version")
@@ -2033,7 +2019,6 @@ impl ImaginePage {
                         })
                 } else {
                     Button::new(ids::DELETE)
-                        .cursor_pointer()
                         .small()
                         .ghost()
                         .icon(Icon::new(KairoIcon::Trash2))
@@ -2239,8 +2224,7 @@ impl ImaginePage {
             .is_some_and(|at| at.elapsed().as_secs_f32() < 2.5);
         let download = cx.entity();
         let canvas_saving = self.saving.as_deref() == Some(c.version.as_str());
-        let canvas_motion =
-            image.then(|| self.motion_button("canvas", saved || canvas_saving, false, cx));
+        let canvas_motion = image.then(|| self.motion_button("canvas", saved || canvas_saving, cx));
 
         let pages = c.slides.iter().enumerate().map(|(n, s)| {
             let page = cx.entity();
@@ -2254,9 +2238,14 @@ impl ImaginePage {
                 } else {
                     format!("Slide {}: {}", n + 1, s.title)
                 })
+                .aria_selected(picked)
+                .tab_index(0)
+                .rounded(radius::base())
+                .border_1()
+                .border_color(gpui_kit::transparent_black())
+                .focus_visible(move |s| s.border_color(k.focus_ring()))
                 .items_start()
                 .gap_2()
-                .cursor_pointer()
                 .on_click(move |_, _, cx| page.update(cx, |p, cx| p.select_page(n, cx)))
                 .child(
                     div()
@@ -2275,7 +2264,7 @@ impl ImaginePage {
                         .w(px(THUMB_W))
                         .h(px(THUMB_W * 9. / 16.))
                         .overflow_hidden()
-                        .rounded(radius::md())
+                        .rounded(radius::sm())
                         .border_2()
                         .border_color(if picked {
                             k.control_accent
@@ -2302,10 +2291,9 @@ impl ImaginePage {
             .relative()
             .w_full()
             .h(px((width * 9. / 16.).floor()))
-            .rounded(radius::lg())
+            .rounded(radius::base())
             .overflow_hidden()
             .bg(k.surface_display)
-            .shadow_lg()
             .child(
                 canvas(
                     move |bounds, window, _| {
@@ -2335,10 +2323,8 @@ impl ImaginePage {
             .gap_3()
             .child(
                 Button::new(ids::CANVAS_PREV)
-                    .cursor_pointer()
                     .small()
                     .ghost()
-                    .rounded_full()
                     .icon(Icon::new(KairoIcon::ChevronLeft))
                     .accessibility_label(format!("Previous {thing}"))
                     .tooltip(format!("Previous {thing}"))
@@ -2355,10 +2341,8 @@ impl ImaginePage {
             )
             .child(
                 Button::new(ids::CANVAS_NEXT)
-                    .cursor_pointer()
                     .small()
                     .ghost()
-                    .rounded_full()
                     .icon(Icon::new(KairoIcon::ChevronRight))
                     .accessibility_label(format!("Next {thing}"))
                     .tooltip(format!("Next {thing}"))
@@ -2369,9 +2353,9 @@ impl ImaginePage {
             v_flex()
                 .w_full()
                 .gap_1p5()
-                .p_4()
-                .rounded(radius::lg())
-                .bg(k.surface_secondary)
+                .pt_3()
+                .border_t_1()
+                .border_color(k.ink(0.085))
                 .child(
                     h_flex()
                         .gap_1p5()
@@ -2409,34 +2393,32 @@ impl ImaginePage {
             .child(
                 h_flex()
                     .flex_none()
-                    .h(px(56.))
-                    .pl_5()
-                    .pr_3()
+                    .h(metrics::panel_header_height())
+                    .px_3()
                     .gap_2()
                     .border_b_1()
                     .border_color(k.surface_line)
                     .child(
-                        v_flex()
+                        h_flex()
                             .flex_1()
                             .min_w_0()
+                            .gap_2()
                             .child(
                                 div()
+                                    .min_w_0()
                                     .truncate()
-                                    .text_size(text::SM.size)
-                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_size(text::XS.size)
+                                    .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(k.text_primary)
                                     .child(title),
                             )
                             .child(
                                 div()
+                                    .flex_none()
                                     .text_size(text::LABEL.size)
                                     .text_color(k.text(TextStep::T500))
                                     .child(if image {
-                                        format!(
-                                            "Image · version {} of {}",
-                                            c.page + 1,
-                                            c.slides.len()
-                                        )
+                                        format!("Version {} of {}", c.page + 1, c.slides.len())
                                     } else {
                                         format!("{} slides", c.slides.len())
                                     }),
@@ -2472,7 +2454,6 @@ impl ImaginePage {
                     .when(!image, |d| {
                         d.child(
                             Button::new(ids::CANVAS_TO_SLIDES)
-                                .cursor_pointer()
                                 .small()
                                 .when(!saved, |b| b.primary())
                                 .when(saved, |b| b.ghost())
@@ -2491,7 +2472,6 @@ impl ImaginePage {
                         )
                         .child(
                             Button::new(ids::CANVAS_PPTX)
-                                .cursor_pointer()
                                 .small()
                                 .ghost()
                                 .icon(Icon::new(match (self.downloading, fresh) {
@@ -2514,7 +2494,6 @@ impl ImaginePage {
                     .child(div().w(px(1.)).h(px(20.)).mx_1().bg(k.surface_line))
                     .child(
                         Button::new(ids::CANVAS_CLOSE)
-                            .cursor_pointer()
                             .small()
                             .ghost()
                             .icon(Icon::new(KairoIcon::XCircle))
@@ -2607,7 +2586,6 @@ impl ImaginePage {
             .is_some_and(|(k, at)| k == &key && at.elapsed().as_secs_f32() < 1.5);
         let page = cx.entity();
         Button::new(SharedString::from(ids::copy(&key)))
-            .cursor_pointer()
             .xsmall()
             .ghost()
             .icon(Icon::new(if copied {
@@ -2725,6 +2703,8 @@ impl ImaginePage {
                                 "Show the reasoning"
                             })
                             .aria_expanded(open)
+                            .tab_index(0)
+                            .focus_visible(move |s| s.text_color(k.focus_ring()))
                             .gap_1()
                             .text_size(text::XS.size)
                             .text_color(k.text(TextStep::T500))
@@ -2789,7 +2769,7 @@ impl ImaginePage {
                 .max_w(px(w))
                 .aspect_ratio(16. / 9.)
                 .overflow_hidden()
-                .rounded(radius::xl2())
+                .rounded(radius::base())
                 .bg(k.surface_secondary)
                 .child(loader::dot_field(t, k.text_primary))
                 .child(
@@ -2842,7 +2822,7 @@ impl ImaginePage {
             .gap_3()
             .p_2()
             .pr_4()
-            .rounded(radius::xl())
+            .rounded(radius::base())
             .border_1()
             .border_color(k.surface_border)
             .bg(k.surface_secondary)
@@ -2853,7 +2833,7 @@ impl ImaginePage {
                     .w(px(160.))
                     .h(px(90.))
                     .overflow_hidden()
-                    .rounded(radius::lg())
+                    .rounded(radius::sm())
                     .bg(k.surface_display)
                     .child(loader::dot_field(t, k.text_primary)),
             )
@@ -2869,7 +2849,7 @@ impl ImaginePage {
                             .child(
                                 Icon::new(KairoIcon::PhPresentation)
                                     .size_4()
-                                    .text_color(k.hue(Hue::Cyan)),
+                                    .text_color(k.text(TextStep::T400)),
                             )
                             .child(
                                 div()
@@ -2923,8 +2903,9 @@ impl ImaginePage {
             .filter(|t| *t < 1.);
         let (select, refine, save) = (cx.entity(), cx.entity(), cx.entity());
         let (id1, id2, id3) = (version.id.clone(), version.id.clone(), version.id.clone());
-        let pill = |b: Button| b.cursor_pointer().small().rounded_full();
-        let refine_button = pill(Button::new(SharedString::from(ids::refine(i))))
+        let refine_button = Button::new(SharedString::from(ids::refine(i)))
+            .small()
+            .ghost()
             .label("Refine")
             .icon(Icon::new(KairoIcon::Edit2))
             .tooltip("Make the next change from this version")
@@ -2938,18 +2919,20 @@ impl ImaginePage {
         let (place, done_tip, todo_tip) = if deck {
             (
                 "Slides",
-                "In Slides. Not on screen.",
+                "In Slides. Not live.",
                 "Add this deck to Slides. It won't go live.",
             )
         } else {
             (
                 "Media",
-                "In the media library. Not on screen.",
+                "In the media library. Not live.",
                 "Add to the media library. It won't go live.",
             )
         };
-        let motion_button = self.motion_button(&i.to_string(), saved || saving, true, cx);
-        let save_button = pill(Button::new(SharedString::from(ids::save(i))))
+        let motion_button = self.motion_button(&i.to_string(), saved || saving, cx);
+        let save_button = Button::new(SharedString::from(ids::save(i)))
+            .small()
+            .outline()
             .icon(Icon::new(match (saving, saved) {
                 (true, _) => KairoIcon::Loader,
                 (_, true) => KairoIcon::Check,
@@ -2977,7 +2960,7 @@ impl ImaginePage {
                     div()
                         .absolute()
                         .inset_0()
-                        .rounded(radius::xl2())
+                        .rounded(radius::base())
                         .border_2()
                         .border_color(k.control_accent),
                 )
@@ -3005,15 +2988,16 @@ impl ImaginePage {
                 .gap_3()
                 .p_2()
                 .pr_4()
-                .rounded(radius::xl())
+                .rounded(radius::base())
+                .tab_index(0)
                 .border_1()
+                .focus_visible(move |s| s.border_color(k.focus_ring()))
                 .border_color(if picked || open_now {
                     k.control_accent
                 } else {
                     k.surface_border
                 })
                 .bg(k.surface_secondary)
-                .cursor_pointer()
                 .hover(|s| s.bg(k.surface_tertiary))
                 .child(
                     div()
@@ -3021,7 +3005,7 @@ impl ImaginePage {
                         .w(px(160.))
                         .h(px(90.))
                         .overflow_hidden()
-                        .rounded(radius::lg())
+                        .rounded(radius::sm())
                         .bg(k.surface_display)
                         .child(
                             img(self.backend.image_path(&version.file))
@@ -3041,7 +3025,7 @@ impl ImaginePage {
                                 .child(
                                     Icon::new(KairoIcon::PhPresentation)
                                         .size_4()
-                                        .text_color(k.hue(Hue::Cyan)),
+                                        .text_color(k.text(TextStep::T400)),
                                 )
                                 .child(
                                     div()
@@ -3079,14 +3063,17 @@ impl ImaginePage {
                     .id(SharedString::from(ids::version(i)))
                     .role(Role::Button)
                     .aria_label(format!("Version {}: {}", i + 1, version.instruction))
+                    .tab_index(0)
+                    .border_2()
+                    .border_color(gpui_kit::transparent_black())
+                    .focus_visible(move |s| s.border_color(k.focus_ring()))
                     .relative()
                     .w_full()
                     .max_w(px(IMAGE_W))
                     .aspect_ratio(16. / 9.)
                     .overflow_hidden()
-                    .rounded(radius::xl2())
+                    .rounded(radius::base())
                     .bg(k.surface_display)
-                    .cursor_pointer()
                     .group(SharedString::from(format!("answer-{i}")))
                     .child(
                         img(self.backend.image_path(&version.file))
@@ -3100,11 +3087,11 @@ impl ImaginePage {
                             .top_2p5()
                             .right_2p5()
                             .gap_1()
-                            .px_2()
-                            .py_1()
-                            .rounded_full()
+                            .px_1p5()
+                            .py_0p5()
+                            .rounded(radius::sm())
                             .bg(k.scrim())
-                            .text_size(text::XS.size)
+                            .text_size(text::LABEL.size)
                             .text_color(k.white)
                             .opacity(0.)
                             .group_hover(SharedString::from(format!("answer-{i}")), |s| {
@@ -3145,9 +3132,9 @@ impl ImaginePage {
                     .max_w(px(IMAGE_W))
                     .flex_wrap()
                     .gap_2()
-                    .child(refine_button)
                     .child(save_button)
                     .when(!deck, |d| d.child(motion_button))
+                    .child(refine_button)
                     .child(
                         h_flex()
                             .flex_1()
@@ -3186,21 +3173,18 @@ impl ImaginePage {
                     .flex_none()
                     .gap_1p5()
                     .pl_1()
-                    .pr_1()
-                    .py_0p5()
-                    .rounded_full()
-                    .bg(k.surface_tertiary)
-                    .border_1()
-                    .border_color(k.surface_border)
+                    .pr_0p5()
+                    .rounded(radius::sm())
+                    .bg(k.ink(0.085))
                     .text_size(text::XS.size)
                     .text_color(k.text_primary)
                     .child(
                         div()
-                            .size(px(20.))
+                            .size(px(16.))
                             .flex_none()
                             .overflow_hidden()
-                            .rounded_full()
-                            .bg(k.hue(TEMPLATES[i].hue))
+                            .rounded(px(2.))
+                            .bg(k.surface_tertiary)
                             .children(
                                 thumb.map(|t| img(t).size_full().object_fit(ObjectFit::Cover)),
                             ),
@@ -3208,7 +3192,6 @@ impl ImaginePage {
                     .child(TEMPLATES[i].title)
                     .child(
                         Button::new(ids::STYLE_CLEAR)
-                            .cursor_pointer()
                             .xsmall()
                             .ghost()
                             .icon(Icon::new(KairoIcon::XCircle))
@@ -3225,15 +3208,12 @@ impl ImaginePage {
         let action = match running {
             // A stop square, drawn: the icon set's square reads as "x²".
             Some(job) => Button::new(ids::CANCEL)
-                .cursor_pointer()
                 .small()
                 .accessibility_label("Stop")
                 .tooltip("Stop")
-                .rounded_full()
                 .child(div().size(px(10.)).rounded(px(2.)).bg(k.text_primary))
                 .on_click(move |_, _, cx| send.update(cx, |p, cx| p.cancel(job, cx))),
             None => Button::new(ids::SEND)
-                .cursor_pointer()
                 .small()
                 .primary()
                 .icon(Icon::new(KairoIcon::ArrowUp))
@@ -3247,7 +3227,14 @@ impl ImaginePage {
                 } else {
                     "Generate (↵)"
                 })
-                .rounded_full()
+                // Beside an open preview the bar is too narrow for the word.
+                .when(self.canvas.is_none(), |b| {
+                    b.label(if project.is_some() {
+                        "Refine"
+                    } else {
+                        "Generate"
+                    })
+                })
                 .disabled(empty)
                 .on_click(move |_, window, cx| send.update(cx, |p, cx| p.submit(window, cx))),
         };
@@ -3257,11 +3244,10 @@ impl ImaginePage {
                 .id(ids::ATTACH_CLEAR.to_owned() + "-chip")
                 .flex_none()
                 .gap_1()
-                .pl_2()
-                .pr_1()
-                .py_0p5()
-                .rounded_full()
-                .bg(k.surface_tertiary)
+                .pl_1p5()
+                .pr_0p5()
+                .rounded(radius::sm())
+                .bg(k.ink(0.085))
                 .text_size(text::XS.size)
                 .text_color(k.text_primary)
                 .child(Icon::new(KairoIcon::FileText).size_3p5())
@@ -3275,7 +3261,6 @@ impl ImaginePage {
                 })
                 .child(
                     Button::new(ids::ATTACH_CLEAR)
-                        .cursor_pointer()
                         .xsmall()
                         .ghost()
                         .icon(Icon::new(KairoIcon::XCircle))
@@ -3292,10 +3277,8 @@ impl ImaginePage {
         let plus = {
             let attach = cx.entity();
             Button::new(ids::ATTACH)
-                .cursor_pointer()
                 .small()
                 .ghost()
-                .rounded_full()
                 .icon(Icon::new(KairoIcon::Plus))
                 .accessibility_label("Attach a document")
                 .tooltip("Attach a document (txt, md, pdf, docx)")
@@ -3325,7 +3308,7 @@ impl ImaginePage {
                         NEW_PROMPT
                     })
                     .appearance(false)
-                    .text_size(text::BASE.size)
+                    .text_size(text::SM.size)
                     .max_h(px(180.)),
             )
             .child(
@@ -3352,38 +3335,31 @@ impl ImaginePage {
         let multi = self.prompt_multi.is_some();
         let bar = v_flex()
             .w_full()
-            .rounded(px(if multi || !chips.is_empty() {
-                22.
-            } else {
-                999.
-            }))
-            .bg(k.surface_elevated)
+            .rounded(radius::xl2())
+            .bg(k.surface_secondary)
             .border_1()
             .border_color(k.surface_border)
-            .shadow_lg()
             .when(!chips.is_empty(), |bar| {
-                bar.child(h_flex().gap_2().pl_4().pt_2p5().children(chips))
+                bar.child(h_flex().gap_2().px_3().pt_2().children(chips))
             })
             .map(|bar| {
                 if multi {
-                    bar.child(div().flex().pl_5().pr_4().pt_3().child(field))
-                        .child(
-                            h_flex()
-                                .justify_between()
-                                .px_2()
-                                .pb_2()
-                                .pt_1()
-                                .child(plus)
-                                .child(controls),
-                        )
+                    bar.child(div().flex().px_3().pt_2().child(field)).child(
+                        h_flex()
+                            .justify_between()
+                            .px_2()
+                            .pb_2()
+                            .pt_1()
+                            .child(plus)
+                            .child(controls),
+                    )
                 } else {
                     bar.child(
                         h_flex()
-                            .h(px(52.))
+                            .h(px(48.))
                             .items_center()
                             .gap_1()
-                            .pl_2()
-                            .pr_1p5()
+                            .px_2()
                             .child(plus)
                             .child(field)
                             .child(controls),
@@ -3418,7 +3394,6 @@ impl ImaginePage {
             ImageModel::Sunburst => format!("Best · {}", self.quality.label()),
         };
         let button = Button::new(ids::OPTIONS)
-            .cursor_pointer()
             .small()
             .ghost()
             .label(label)
@@ -3500,7 +3475,6 @@ impl ImaginePage {
                 .px_2()
                 .gap_2()
                 .rounded(radius::base())
-                .cursor_pointer()
                 .text_size(text::SM.size)
                 .when(shown, |d| d.bg(k.surface_menu_hover))
                 .hover(|s| s.bg(k.surface_menu_hover))
@@ -3609,7 +3583,6 @@ impl ImaginePage {
                     .px_2()
                     .gap_2()
                     .rounded(radius::base())
-                    .cursor_pointer()
                     .text_size(text::SM.size)
                     .text_color(k.text_primary)
                     .hover(|s| s.bg(k.surface_menu_hover))
@@ -3695,11 +3668,12 @@ fn bubble(k: &kairo_ui_kit::KairoColors, text: String, copy: Option<AnyElement>)
         .child(
             div()
                 .max_w(relative(0.78))
-                .px_5()
-                .py_3()
-                .rounded(px(22.))
+                .px_3p5()
+                .py_2()
+                .rounded(radius::xl2())
                 .bg(k.surface_tertiary)
-                .text_size(text::BASE.size)
+                .text_size(text::SM.size)
+                .line_height(text::SM.line_height)
                 .text_color(k.text_primary)
                 .child(text),
         )
@@ -3722,8 +3696,8 @@ fn said(k: &kairo_ui_kit::KairoColors, text: String, copy: Option<AnyElement>) -
         .gap_1()
         .child(
             div()
-                .text_size(text::BASE.size)
-                .line_height(text::BASE.line_height)
+                .text_size(text::SM.size)
+                .line_height(text::SM.line_height)
                 .text_color(k.text_primary)
                 .child(text),
         )
@@ -3762,12 +3736,13 @@ impl Render for ImaginePage {
             self.intro.tick();
         }
         let intro_animating = self.loaded && !self.connected && self.intro.animating();
+        let plays = |m: &Moved| m.at.elapsed().as_secs_f32() < MOVE_PREVIEW_SECS;
         let moving = self.chat
-            && (!self.moving.is_empty()
+            && (self.moving.values().any(plays)
                 || self
                     .asides
                     .iter()
-                    .any(|a| a.moved.is_some() && a.project == self.open));
+                    .any(|a| a.moved.as_ref().is_some_and(plays) && a.project == self.open));
         if (!self.jobs.is_empty() || flashing || intro_animating || moving) && !cx.reduced_motion()
         {
             window.request_animation_frame();
@@ -3815,11 +3790,7 @@ impl Render for ImaginePage {
                     .test_support()
                     .role(Role::Alert)
                     .mx_6()
-                    .mb_3()
-                    .px_4()
-                    .py_2()
-                    .rounded(radius::md())
-                    .bg(k.tints.red)
+                    .my_2()
                     .text_size(text::XS.size)
                     .text_color(k.danger_text)
                     .child(e)

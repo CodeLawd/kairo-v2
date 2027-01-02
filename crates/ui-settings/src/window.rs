@@ -891,7 +891,7 @@ impl SettingsWindow {
 
     // ── Layout ──────────────────────────────────────────────────────────
 
-    fn render_sidebar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn render_sidebar(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let k = *cx.kairo();
         let query = self.query.read(cx).value().to_string();
         let items = nav_items(&query);
@@ -910,6 +910,8 @@ impl SettingsWindow {
             .unwrap_or_else(|| "Account".into());
         let meta = if session.state == kairo_domain::cloud::CloudSessionState::Stale {
             "Offline".to_owned()
+        } else if session.user.is_none() {
+            "Signed out".to_owned()
         } else {
             session
                 .org
@@ -948,7 +950,7 @@ impl SettingsWindow {
                                 .h_7()
                                 .gap_1p5()
                                 .items_center()
-                                .rounded(radius::lg())
+                                .rounded(radius::base())
                                 .bg(k.surface_tertiary)
                                 .px_2()
                                 .child(
@@ -982,14 +984,17 @@ impl SettingsWindow {
                             .rounded(radius::lg())
                             .px_2()
                             .py_1p5()
-                            .cursor_pointer()
                             .map(|this| {
                                 if current == Section::Account {
-                                    this.bg(k.ink(0.09))
+                                    this.bg(k.row_selected())
                                 } else {
                                     this.hover(|s| s.bg(k.ink(0.05)))
+                                        .active(|s| s.bg(k.ink(0.1)))
                                 }
                             })
+                            .border_1()
+                            .border_color(gpui_kit::transparent_black())
+                            .focus_visible(|s| s.border_color(k.focus_ring()))
                             .child(widgets::avatar(initials, 32.0, cx))
                             .child(
                                 v_flex()
@@ -1046,12 +1051,6 @@ impl SettingsWindow {
                             })
                             .children(items.into_iter().flat_map(|section| {
                                 let active = section == current;
-                                let selection = kairo_ui_kit::motion::selection(
-                                    ("settings-selection", section.id()),
-                                    active,
-                                    window,
-                                    cx,
-                                );
                                 let found = crate::model::matching_settings(section, &query)
                                     .into_iter()
                                     .map(|name| {
@@ -1064,13 +1063,15 @@ impl SettingsWindow {
                                             .tab_index(0)
                                             .w_full()
                                             .items_center()
-                                            .rounded(radius::md())
+                                            .rounded(radius::sm())
+                                            .border_1()
+                                            .border_color(gpui_kit::transparent_black())
+                                            .focus_visible(|s| s.border_color(k.focus_ring()))
                                             .pl(px(33.))
-                                            .pr(px(10.))
+                                            .pr(px(9.))
                                             .h_6()
                                             .text_size(text::XS.size)
                                             .text_color(k.text(TextStep::T400))
-                                            .cursor_pointer()
                                             .hover(|s| {
                                                 s.bg(k.ink(0.05)).text_color(k.text(TextStep::T200))
                                             })
@@ -1098,19 +1099,24 @@ impl SettingsWindow {
                                     .w_full()
                                     .gap_2()
                                     .items_center()
-                                    .rounded(radius::md())
-                                    .px(px(10.))
+                                    .rounded(radius::sm())
+                                    .border_1()
+                                    .border_color(gpui_kit::transparent_black())
+                                    .focus_visible(|s| s.border_color(k.focus_ring()))
+                                    .px(px(9.))
                                     .h_7()
                                     .text_size(text::XS.size)
-                                    .cursor_pointer()
-                                    .bg(selection)
                                     .text_color(k.text_primary)
+                                    .when(active, |this| this.bg(k.row_selected()))
                                     .when(!active, |this| {
-                                        this.hover(|s| {
-                                            s.bg(k.ink(0.05)).text_color(k.text(TextStep::T200))
-                                        })
+                                        this.hover(|s| s.bg(k.ink(0.05)))
+                                            .active(|s| s.bg(k.ink(0.1)))
                                     })
-                                    .child(Icon::new(section.icon()).size(px(15.)))
+                                    .child(
+                                        Icon::new(section.icon())
+                                            .size_4()
+                                            .text_color(k.text(TextStep::T400)),
+                                    )
                                     .child(div().min_w_0().truncate().child(section.label()))
                                     .on_click(move |_, window, cx| {
                                         entity
@@ -1141,19 +1147,23 @@ impl SettingsWindow {
                 .tab_index(0)
                 .h_7()
                 .w_7()
-                .rounded(radius::md())
+                .rounded(radius::base())
+                .border_1()
+                .border_color(gpui_kit::transparent_black())
+                .focus_visible(|s| s.border_color(k.focus_ring()))
+                .tooltip(move |window, cx| {
+                    gpui_kit::component::tooltip::Tooltip::new(label).build(window, cx)
+                })
                 .flex()
                 .items_center()
                 .justify_center()
                 .text_color(k.text(TextStep::T300))
-                .child(Icon::new(icon).size(px(15.)))
+                .child(Icon::new(icon).size_4())
                 .map(|this| {
                     if enabled {
-                        this.cursor_pointer()
-                            .hover(|s| s.bg(k.surface_elevated))
-                            .on_click(
-                                cx.listener(move |this, _, window, cx| this.go(delta, window, cx)),
-                            )
+                        this.hover(|s| s.bg(k.surface_elevated)).on_click(
+                            cx.listener(move |this, _, window, cx| this.go(delta, window, cx)),
+                        )
                     } else {
                         // Nothing to go back or forward to: a press from
                         // assistive technology does nothing, as the pointer does.
@@ -1223,7 +1233,7 @@ impl SettingsWindow {
             Section::Audio => self.render_audio(cx),
             Section::Companion => self.render_companion(cx),
             Section::ApiKeys => self.account_pane.license.clone().into_any_element(),
-            Section::Shortcuts => self.render_shortcuts(cx),
+            Section::Shortcuts => self.render_shortcuts(window, cx),
             Section::Account => self.render_account(window, cx),
         };
         v_flex()
@@ -1269,7 +1279,7 @@ impl Focusable for SettingsWindow {
 impl Render for SettingsWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let k = *cx.kairo();
-        let sidebar = self.render_sidebar(window, cx);
+        let sidebar = self.render_sidebar(cx);
         let header = self.render_header(cx);
         let pane = self.render_pane(window, cx);
         let content = h_flex()

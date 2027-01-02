@@ -15,7 +15,7 @@ use gpui_kit::{
 };
 use kairo_domain::status::AudioLevel;
 use kairo_ui_kit::components::section_heading;
-use kairo_ui_kit::tokens::{Hue, Step, TextStep, radius, text};
+use kairo_ui_kit::tokens::{Step, TextStep, radius, text};
 use kairo_ui_kit::{KairoIcon, KairoThemeExt};
 use serde_json::Value;
 use std::sync::Arc;
@@ -282,7 +282,7 @@ impl Render for AudioRail {
             .and_then(|d| d.iter().find(|d| d.device.id == selected))
             .map(|d| SharedString::from(d.device.label.clone()))
             .unwrap_or_else(|| "System default".into());
-        let green = k.hue(Hue::Green);
+        let green = k.success_text;
         let active_kind = self
             .devices
             .as_ref()
@@ -307,47 +307,30 @@ impl Render for AudioRail {
                     .flex_none()
                     .gap_1p5()
                     .items_center()
-                    .px_2()
-                    .py_0p5()
-                    .rounded_full()
-                    .text_size(text::MICRO.size)
-                    .font_weight(FontWeight::MEDIUM)
-                    .when(listening, |d| d.bg(green.opacity(0.16)).text_color(green))
-                    .when(!listening, |d| {
-                        d.bg(k.ink(0.06)).text_color(k.text(TextStep::T400))
-                    })
-                    .child(div().size_1p5().rounded_full().bg(if listening {
-                        green
-                    } else {
-                        k.text(TextStep::T500)
+                    .text_size(text::LABEL.size)
+                    .text_color(k.text(TextStep::T400))
+                    .child(div().size_2().rounded_full().map(|d| {
+                        if listening {
+                            d.bg(green)
+                        } else {
+                            d.border_1().border_color(k.text(TextStep::T500))
+                        }
                     }))
                     .child(if listening { "Listening" } else { "Idle" }),
             );
         // The input in use, and how loud it is.
         let current = v_flex()
-            .mx_3()
-            .p_3()
-            .rounded(radius::lg())
-            .bg(k.ink(0.04))
-            .border_1()
-            .border_color(k.ink(0.08))
+            .px_4()
+            .pb_1()
             .child(
                 h_flex()
                     .gap_2p5()
                     .items_center()
                     .child(
-                        div()
-                            .flex()
+                        Icon::new(KairoIcon::Mic)
+                            .size_4()
                             .flex_none()
-                            .items_center()
-                            .justify_center()
-                            .size_8()
-                            .rounded(radius::md())
-                            .when(listening, |d| d.bg(green).text_color(k.surface))
-                            .when(!listening, |d| {
-                                d.bg(k.ink(0.08)).text_color(k.text(TextStep::T300))
-                            })
-                            .child(Icon::new(KairoIcon::Mic).size_4()),
+                            .text_color(k.text(TextStep::T300)),
                     )
                     .child(
                         v_flex()
@@ -386,9 +369,9 @@ impl Render for AudioRail {
                         // three or whenever the input clips.
                         let lit = rms >= (i + 1) as f64 / SEGMENTS as f64;
                         let tone = if i >= SEGMENTS - 3 || clipping {
-                            k.danger_text
+                            k.destructive
                         } else if i >= SEGMENTS - 7 {
-                            k.hue(Hue::Orange)
+                            k.warning
                         } else {
                             green
                         };
@@ -417,7 +400,7 @@ impl Render for AudioRail {
                         .text_size(text::LABEL.size)
                         .line_height(text::LABEL.line_height)
                         .text_color(if warn {
-                            k.warning_text
+                            k.warning
                         } else {
                             k.text(TextStep::T500)
                         })
@@ -454,10 +437,16 @@ impl Render for AudioRail {
                         .gap_2p5()
                         .px_2p5()
                         .py_1p5()
-                        .rounded(radius::md())
-                        .cursor_pointer()
-                        .when(chosen, |this| this.bg(k.row_fill(false)))
-                        .when(!chosen, |this| this.hover(|s| s.bg(k.ink(0.06))))
+                        .rounded(radius::sm())
+                        .tab_index(0)
+                        .border_1()
+                        .border_color(gpui_kit::transparent_black())
+                        .focus_visible(|s| s.border_color(k.focus_ring()))
+                        .when(chosen, |this| this.bg(k.row_selected()))
+                        .when(!chosen, |this| {
+                            this.hover(|s| s.bg(k.ink(0.05)))
+                                .active(|s| s.bg(k.ink(0.1)))
+                        })
                         .on_click(cx.listener(move |this, _, _, cx| this.pick(id.clone(), cx)))
                         .child(
                             Icon::new(kind_icon(&d.kind))
@@ -495,7 +484,7 @@ impl Render for AudioRail {
                             r.child(
                                 Icon::new(KairoIcon::Check)
                                     .size_4()
-                                    .text_color(k.accent(Step::S500)),
+                                    .text_color(k.accent(Step::S300)),
                             )
                         })
                 }))
@@ -530,9 +519,13 @@ impl Render for AudioRail {
                         .gap_2p5()
                         .px_2p5()
                         .py_2()
-                        .rounded(radius::md())
-                        .cursor_pointer()
-                        .hover(|s| s.bg(k.ink(0.06)))
+                        .rounded(radius::sm())
+                        .tab_index(0)
+                        .border_1()
+                        .border_color(gpui_kit::transparent_black())
+                        .focus_visible(|s| s.border_color(k.focus_ring()))
+                        .hover(|s| s.bg(k.ink(0.05)))
+                        .active(|s| s.bg(k.ink(0.1)))
                         .text_size(text::SM.size)
                         .text_color(k.text_primary)
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(OpenAudioSettings)))

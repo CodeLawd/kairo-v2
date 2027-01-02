@@ -28,11 +28,12 @@ use gpui_kit::{
 use kairo_domain::media::{MediaItem, MediaKind, MediaPlayback};
 use kairo_domain::media_order::DropPosition;
 use kairo_ui_kit::components::marquee::band_hits;
+use kairo_ui_kit::components::status;
 use kairo_ui_kit::components::{
     ConfirmRequest, Marquee, MarqueeBand, MarqueeStep, PressTarget, SelectionAction, SelectionBar,
     ZoomChanged, ZoomControl, ZoomRange, confirm,
 };
-use kairo_ui_kit::tokens::{Step, TextStep, radius, text};
+use kairo_ui_kit::tokens::{Step, TextStep, metrics, radius, text};
 use kairo_ui_kit::{KairoIcon, KairoThemeExt};
 use serde_json::{Map, json};
 
@@ -564,24 +565,25 @@ impl MediaDockView {
                 .test_support()
                 .role(Role::Button)
                 .aria_label(SharedString::from(label.clone()))
+                .aria_selected(active)
+                .tab_index(0)
+                .focus_visible(|s| s.border_1().border_color(k.focus_ring()))
+                .on_any_mouse_down(keep_dock_keys)
                 .items_center()
                 .gap_2()
                 .h_7()
                 .px_2()
-                .rounded(radius::md())
-                .cursor_pointer()
+                .rounded(radius::sm())
                 .text_size(text::XS.size)
                 .map(|d| {
                     if active {
-                        // The dock's keys act on the cards, never this list.
-                        d.bg(k.row_fill(false))
-                            .text_color(k.row_text(false))
+                        d.bg(k.row_selected())
+                            .text_color(k.text_primary)
                             .font_weight(FontWeight::MEDIUM)
                     } else {
-                        d.text_color(k.text(TextStep::T300)).hover(|s| {
-                            s.bg(k.surface_tertiary.opacity(0.6))
-                                .text_color(k.text_primary)
-                        })
+                        d.text_color(k.text(TextStep::T300))
+                            .hover(|s| s.bg(k.ink(0.05)))
+                            .active(|s| s.bg(k.ink(0.1)))
                     }
                 })
                 .child(
@@ -589,7 +591,7 @@ impl MediaDockView {
                         .size_3p5()
                         .flex_none()
                         .text_color(if active {
-                            k.accent(Step::S400)
+                            k.accent(Step::S300)
                         } else {
                             k.text(TextStep::T500)
                         }),
@@ -598,12 +600,8 @@ impl MediaDockView {
                 .child(
                     div()
                         .flex_none()
-                        .text_size(text::MICRO.size)
-                        .text_color(if active {
-                            k.accent(Step::S300)
-                        } else {
-                            k.text(TextStep::T600)
-                        })
+                        .text_size(text::LABEL.size)
+                        .text_color(k.text(TextStep::T500))
                         .when(count > 0, |d| d.child(count.to_string())),
                 )
         };
@@ -725,18 +723,20 @@ impl MediaDockView {
             let m = model.clone();
             h_flex()
                 .id("media-dock-new-playlist-row")
+                .role(Role::Button)
+                .aria_label("New playlist")
+                .tab_index(0)
+                .focus_visible(|s| s.border_1().border_color(k.focus_ring()))
+                .on_any_mouse_down(keep_dock_keys)
                 .items_center()
                 .gap_2()
                 .px_2p5()
                 .py_1p5()
-                .rounded(radius::md())
+                .rounded(radius::sm())
                 .text_size(text::XS.size)
-                .text_color(k.text(TextStep::T500))
-                .hover(|s| {
-                    s.bg(k.surface_tertiary.opacity(0.65))
-                        .text_color(k.text_primary)
-                })
-                .cursor_pointer()
+                .text_color(k.text(TextStep::T400))
+                .hover(|s| s.bg(k.ink(0.05)))
+                .active(|s| s.bg(k.ink(0.1)))
                 .on_click(move |_, _, cx| m.update(cx, |m, cx| m.new_playlist(cx)))
                 .child(Icon::new(KairoIcon::Plus).size_3())
                 .child("New playlist")
@@ -750,14 +750,18 @@ impl MediaDockView {
             .flex_none()
             .h_full()
             .px_1p5()
-            .pt_1p5()
             .pb_2()
             .gap_px()
-            .bg(k.surface_secondary)
             .border_r_1()
-            .border_color(k.panel_border)
+            .border_color(k.ink(0.085))
             .overflow_y_scroll()
-            .child(section_heading("Media", cx).px_2().pt_1().pb_1p5())
+            .child(
+                h_flex()
+                    .flex_none()
+                    .h(metrics::panel_header_height())
+                    .px_2()
+                    .child(section_heading("Media", cx)),
+            )
             .child(all)
             .child(
                 h_flex()
@@ -768,7 +772,6 @@ impl MediaDockView {
                     .child(section_heading("Playlists", cx).px_2().flex_1())
                     .child(
                         Button::new(ids::NEW_PLAYLIST)
-                            .cursor_pointer()
                             .ghost()
                             .xsmall()
                             .icon(Icon::new(KairoIcon::Plus))
@@ -870,12 +873,12 @@ impl MediaDockView {
         let drop_target = id.clone();
         let over_target = id.clone();
         let height = width * 9. / 16.;
-        let border = if picked {
-            k.white
-        } else if live {
-            k.live
+        let border = if live {
+            k.live_edge
+        } else if picked {
+            k.accent(Step::S500)
         } else {
-            k.monitor().opacity(0.)
+            gpui_kit::transparent_black()
         };
         let name_row: AnyElement = if renaming {
             div()
@@ -891,16 +894,22 @@ impl MediaDockView {
         } else {
             h_flex()
                 .gap_1p5()
-                .px_0p5()
+                .px_1()
                 .h(px(rows::LABEL_HEIGHT - 6.))
+                .map(|d| match (live, picked) {
+                    (true, _) => d.bg(k.live_tint()),
+                    (_, true) => d.bg(k.row_selected()),
+                    _ => d,
+                })
                 .child(
                     Icon::new(if item.kind == MediaKind::Video {
                         KairoIcon::Film
                     } else {
                         KairoIcon::Image
                     })
-                    .size_2p5()
-                    .text_color(k.text(TextStep::T600)),
+                    .size_3()
+                    .flex_none()
+                    .text_color(k.text(TextStep::T500)),
                 )
                 .child(
                     div()
@@ -912,29 +921,26 @@ impl MediaDockView {
                             if live {
                                 d.font_weight(FontWeight::MEDIUM).text_color(k.text_primary)
                             } else {
-                                d.text_color(k.text(TextStep::T400))
+                                d.text_color(k.text(TextStep::T300))
                             }
                         })
                         .child(item.name.clone()),
                 )
                 .when(undecodable, |d| {
-                    d.child(
-                        div()
-                            .text_size(text::MICRO.size)
-                            .text_color(k.warning_text)
-                            .child("Can’t play"),
-                    )
+                    d.child(status::warning_label("Can’t play", cx))
                 })
                 .when(
                     item.kind == MediaKind::Video && playback.looped && !undecodable,
                     |d| {
                         d.child(
                             Icon::new(KairoIcon::Repeat)
-                                .size_2p5()
+                                .size_3()
                                 .text_color(k.text(TextStep::T500)),
                         )
                     },
                 )
+                .when(live && !busy, |d| d.child(status::live_badge(cx)))
+                .when(busy, |d| d.child(status::sending(cx)))
                 .into_any_element()
         };
         v_flex()
@@ -1001,7 +1007,15 @@ impl MediaDockView {
                     .id(SharedString::from(ids::card(&id)))
                     .test_support()
                     .role(Role::Button)
-                    .aria_label(SharedString::from(format!("Push {} to screen", item.name)))
+                    .aria_label(SharedString::from(format!(
+                        "Push {} to screen{}",
+                        item.name,
+                        if live { ", live now" } else { "" }
+                    )))
+                    .aria_selected(picked)
+                    .tab_index(0)
+                    .focus_visible(|s| s.border_color(k.focus_ring()))
+                    .on_any_mouse_down(keep_dock_keys)
                     .relative()
                     .w_full()
                     .h(px(height))
@@ -1010,11 +1024,9 @@ impl MediaDockView {
                     .border_2()
                     .border_color(border)
                     .when(!picked && !live, |d| {
-                        d.hover(|s| s.border_color(k.neutral(Step::S600)))
+                        d.hover(|s| s.border_color(k.ink(0.3)))
                     })
-                    .when(busy, |d| d.opacity(0.7))
                     .on_drag(drag, |d, _, _, cx| cx.new(|_| d.clone()))
-                    .cursor_pointer()
                     .on_click(
                         cx.listener(move |this, event: &gpui_kit::ClickEvent, _, cx| {
                             if std::mem::take(&mut this.marquee_cleared_click) {
@@ -1049,9 +1061,9 @@ impl MediaDockView {
                                 .items_center()
                                 .justify_center()
                                 .size_4()
-                                .rounded_full()
-                                .bg(k.white)
-                                .text_color(k.monitor())
+                                .rounded(radius::sm())
+                                .bg(k.control_accent)
+                                .text_color(k.on_accent)
                                 .child(Icon::new(KairoIcon::Check).size_2p5()),
                         )
                     }),
@@ -1085,7 +1097,6 @@ impl MediaDockView {
                     .action({
                         let model = self.model.clone();
                         Button::new("media-empty-images")
-                            .cursor_pointer()
                             .outline()
                             .xsmall()
                             .label("Add images")
@@ -1099,7 +1110,6 @@ impl MediaDockView {
                     .action({
                         let model = self.model.clone();
                         Button::new("media-empty-videos")
-                            .cursor_pointer()
                             .outline()
                             .xsmall()
                             .label("Add videos")
@@ -1230,9 +1240,14 @@ impl MediaDockView {
             .items_center()
             .justify_center()
             .gap_1p5()
-            .bg(k.surface_secondary)
-            .text_color(k.text(TextStep::T500))
-            .hover(|s| s.bg(k.surface_tertiary).text_color(k.text(TextStep::T200)))
+            .border_1()
+            .border_color(k.surface_border)
+            .text_color(k.text(TextStep::T400))
+            .tab_index(0)
+            .focus_visible(|s| s.border_color(k.focus_ring()))
+            .on_any_mouse_down(keep_dock_keys)
+            .hover(|s| s.bg(k.ink(0.05)))
+            .active(|s| s.bg(k.ink(0.1)))
             // While adding, a press from assistive technology does nothing, as the pointer does.
             .when(adding, |d| d.opacity(0.5).on_click(|_, _, _| {}))
             .when(!adding, |d| {
@@ -1274,17 +1289,13 @@ impl MediaDockView {
                 .mt_2()
                 .items_start()
                 .gap_1p5()
-                .border_l_2()
-                .border_color(k.warning_text)
-                .bg(k.surface_secondary)
-                .px_2p5()
-                .py_1p5()
                 .text_size(text::LABEL.size)
-                .text_color(k.text(TextStep::T300))
+                .text_color(k.text(TextStep::T200))
                 .child(
                     Icon::new(KairoIcon::AlertTriangle)
-                        .size_2p5()
-                        .text_color(k.warning_text),
+                        .size_3p5()
+                        .flex_none()
+                        .text_color(k.warning),
                 )
                 .child(div().flex_1().child(text_))
         };
@@ -1295,7 +1306,6 @@ impl MediaDockView {
                 let model = self.model.clone();
                 bar = bar.action(
                     Button::new("media-picked-add")
-                        .cursor_pointer()
                         .xsmall()
                         .icon(Icon::new(KairoIcon::Plus))
                         .label("Add to playlist")
@@ -1347,11 +1357,10 @@ impl MediaDockView {
                     .flex_none()
                     .flex_wrap()
                     .gap_2()
+                    .min_h(metrics::panel_header_height())
                     .px_4()
-                    .pt_1p5()
                     .child(
                         Button::new(ids::SIDEBAR_TOGGLE)
-                            .cursor_pointer()
                             .ghost()
                             .xsmall()
                             .icon(Icon::new(KairoIcon::SidebarLeft))
@@ -1379,16 +1388,16 @@ impl MediaDockView {
                             .child(
                                 div()
                                     .truncate()
-                                    .text_size(text::SM.size)
+                                    .text_size(text::XS.size)
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(k.text(TextStep::T200))
+                                    .text_color(k.text_primary)
                                     .child(label),
                             )
                             .child(
                                 div()
                                     .flex_none()
                                     .text_size(text::LABEL.size)
-                                    .text_color(k.text(TextStep::T600))
+                                    .text_color(k.text(TextStep::T500))
                                     .child(count),
                             ),
                     )
@@ -1397,7 +1406,6 @@ impl MediaDockView {
                     .when(in_playlist, |d| {
                         d.child(
                             Button::new(ids::ADD_MEDIA)
-                                .cursor_pointer()
                                 .primary()
                                 .xsmall()
                                 .icon(Icon::new(KairoIcon::Plus))
@@ -1410,7 +1418,6 @@ impl MediaDockView {
                     })
                     .child(
                         Button::new(ids::CLOSE)
-                            .cursor_pointer()
                             .ghost()
                             .xsmall()
                             .icon(Icon::new(KairoIcon::ChevronDown))
@@ -1437,6 +1444,7 @@ impl MediaDockView {
             .test_support()
             .aria_label("Resize media panel")
             .tab_index(0)
+            .focus_visible(|s| s.bg(k.focus_ring()))
             .absolute()
             .top_0()
             .left_0()
@@ -1501,6 +1509,11 @@ impl MediaDockView {
             m.finish_resize(start, travel, cx);
         });
     }
+}
+
+/// A press with the pointer leaves the dock's own focus, which its keys need.
+fn keep_dock_keys(_: &MouseDownEvent, window: &mut Window, _: &mut gpui_kit::App) {
+    window.prevent_default();
 }
 
 /// Right-click on a card (`ItemMenu`).
@@ -1659,12 +1672,12 @@ impl Render for MediaDockView {
             v_flex()
                 .flex_1()
                 .min_h_0()
-                .child(div().flex().justify_end().px_4().py_1().child(Button::new("media-dock-close-empty").cursor_pointer().ghost().xsmall().label("Close media").on_click(move |_, _, cx| close.update(cx, |m, cx| m.set_open(false, cx)))))
+                .child(div().flex().justify_end().px_4().py_1().child(Button::new("media-dock-close-empty").ghost().xsmall().label("Close media").on_click(move |_, _, cx| close.update(cx, |m, cx| m.set_open(false, cx)))))
                 .child(
                     EmptyState::new(ids::EMPTY, "Choose your backgrounds folder")
                         .icon(KairoIcon::Folder)
                         .body("Point Kairo at the folder your motion backgrounds already live in. Files already there stay put. Adding media to a playlist copies new files in.")
-                        .action(Button::new(ids::CHOOSE).cursor_pointer().primary().small().label("Choose folder…").on_click(move |_, _, cx| choose.update(cx, |m, cx| m.choose_folder(cx)))),
+                        .action(Button::new(ids::CHOOSE).primary().small().label("Choose folder…").on_click(move |_, _, cx| choose.update(cx, |m, cx| m.choose_folder(cx)))),
                 )
                 .into_any_element()
         } else {

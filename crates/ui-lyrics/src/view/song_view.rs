@@ -26,16 +26,17 @@ use gpui_kit::{
     Role, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, StyledText, Subscription,
     Task, WeakEntity, Window, canvas, div, point, prelude::FluentBuilder, px,
 };
-use kairo_domain::lyrics::LyricsSong;
 use kairo_domain::lyrics::reorder::Side;
+use kairo_domain::lyrics::{LyricsSectionType, LyricsSong};
 use kairo_domain::program::ProgramTransition;
 use kairo_ui_kit::ControlSize;
+use kairo_ui_kit::components::status::{self, key_cap, live_badge, next_tag, sending};
 use kairo_ui_kit::components::{ConfirmRequest, ZoomChanged, ZoomControl, ZoomRange, confirm};
-use kairo_ui_kit::tokens::{Hue, Step, TextStep, radius, section_color, section_text, text};
+use kairo_ui_kit::tokens::{Hue, Step, TextStep, metrics, radius, section_color, text};
 use kairo_ui_kit::{KairoIcon, KairoThemeExt};
 
 use super::LyricsWorkspace;
-use crate::grid::{self, GridItem, SlideCard};
+use crate::grid::{self, GridItem, SlideCard, Step as GridStep};
 use crate::model::{Back, Lyrics, PickGesture};
 use crate::rows;
 
@@ -340,8 +341,13 @@ impl SongControls {
     }
 }
 
+/// The line under a slide.
+const CAPTION: f32 = 24.;
+
 /// The song header is one row from this pane width, two below it.
 const ONE_ROW_HEADER: f32 = 780.;
+/// Below this width its buttons drop their words, which stay in the tooltips.
+const TIGHT_HEADER: f32 = 340.;
 
 impl LyricsWorkspace {
     /// The song view answers keys: it has focus, and nobody is typing in it.
@@ -371,19 +377,41 @@ impl LyricsWorkspace {
         }
         let k = &event.keystroke;
         let m = &k.modifiers;
-        if m.alt || m.control || m.platform || event.is_held {
+        if m.alt || m.control || m.platform {
             return;
+        }
+        // A held key is this page's too, but it acts once.
+        if event.is_held {
+            cx.stop_propagation();
+            return;
+        }
+        // With slides picked, Backspace and Delete are about those slides:
+        // neither may reach the screens, and only Delete asks to delete.
+        if matches!(k.key.as_str(), "backspace" | "delete") && !m.shift {
+            let picked: Vec<usize> = {
+                let model = self.model.read(cx);
+                model.slide_picks().selected().iter().copied().collect()
+            };
+            if !picked.is_empty() {
+                cx.stop_propagation();
+                if k.key == "delete" {
+                    self.delete_slides(picked, window, cx);
+                }
+                return;
+            }
         }
         let handled = self.model.update(cx, |model, cx| match k.key.as_str() {
             "escape" => model.escape(cx),
-            "left" | "up" if !m.shift => model.arrow(false, cx).is_some(),
-            "right" | "down" if !m.shift => model.arrow(true, cx).is_some(),
-            // With slides picked, Backspace reads as delete: leave the screens be.
+            "left" | "up" if !m.shift => {
+                model.arrow(false, cx);
+                true
+            }
+            "right" | "down" if !m.shift => {
+                model.arrow(true, cx);
+                true
+            }
             "backspace" if !m.shift => {
-                !model.selecting()
-                    && model.slide_picks().is_empty()
-                    && model.paint().is_none()
-                    && model.go_back(cx)
+                !model.selecting() && model.paint().is_none() && model.go_back(cx)
             }
             key if !m.shift => model.hotkey(key, cx).is_some(),
             _ => false,
@@ -427,13 +455,14 @@ impl LyricsWorkspace {
         width: f32,
         passive_song: Option<&str>,
         found: Found,
+        // It goes next, and whether → sends it from here.
+        next: Option<bool>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let scroller = (found == Found::Current).then(|| self.scroller(cx));
         let k = *cx.kairo();
         let m = self.model.read(cx);
         let zoom = m.zoom();
-        let scale = zoom / 100.;
         let index = card.index;
         let passive = passive_song.is_some();
         let song_id = passive_song
@@ -446,25 +475,43 @@ impl LyricsWorkspace {
         let painting = !passive && m.paint().is_some();
         let busy = m.busy();
         let hotkeys_on = m.hotkeys_on();
-        let fill = section_color(rows::section_kind(card.kind));
         let slide_h = width * 9. / 16.;
-        let bar_h = (18. * scale).round();
         let id: SharedString = match passive_song {
             Some(song) => ids::other_slide(song, index).into(),
             None => ids::slide(index).into(),
         };
-        let border = if live {
-            k.live
-        } else if picked {
-            k.accent(Step::S500)
-        } else {
-            match found {
-                Found::Current => k.white,
-                Found::Match => k.white.opacity(0.4),
-                Found::No => k.white.opacity(0.12),
+        let not_sent = m.not_sent_slide_of(&song_id) == Some(index);
+        // Inside the thumbnail's edge and always there, so no state moves it.
+        let frame = div().absolute().inset_0().map(|d| {
+            if live {
+                d.border_2().border_color(k.live_edge)
+            } else if picked {
+                d.border_2().border_color(k.accent(Step::S500))
+            } else {
+                match found {
+                    Found::Current => d.border_2().border_color(k.focus_ring()),
+                    Found::Match => d.border_2().border_color(k.focus_ring().opacity(0.5)),
+                    Found::No if next.is_some() => {
+                        d.border_1().border_color(k.text(TextStep::T400))
+                    }
+                    Found::No => d
+                        .border_1()
+                        .border_color(gpui_kit::transparent_black())
+                        .group_hover("slide-card", |s| s.border_color(k.ink(0.3))),
+                }
             }
+        });
+        let state = if live {
+            "Live"
+        } else if pushing {
+            "Sending…"
+        } else if not_sent {
+            "Not sent"
+        } else if next.is_some() {
+            "Next"
+        } else {
+            ""
         };
-        let ring = live || picked || found != Found::No;
         let reveal = scroller.map(|scroller| {
             let reveal = self.song.reveal.clone();
             canvas(
@@ -478,8 +525,8 @@ impl LyricsWorkspace {
             .absolute()
             .size_full()
         });
-        // The scripture card's style: the lyrics theme's background under a
-        // scrim, a black label strip, square corners (owner, DECISIONS 113).
+        // The lyrics theme's background under a scrim, with a screen's square
+        // corners.
         let background = m.card_background().clone();
         let artwork = background.image.is_some() || background.color.is_some();
         let model = self.model.clone();
@@ -490,8 +537,8 @@ impl LyricsWorkspace {
             vec![
                 div()
                     .italic()
-                    .text_size(px(11.))
-                    .text_color(k.white.opacity(0.2))
+                    .text_size(text::LABEL.size)
+                    .text_color(k.white.opacity(0.6))
                     .child("Empty")
                     .into_any_element(),
             ]
@@ -536,12 +583,10 @@ impl LyricsWorkspace {
                             )
                         })
                         .when(painting, |d| {
-                            d.cursor_pointer()
-                                .hover(|s| s.underline())
-                                .on_click(move |_, _, cx| {
-                                    cx.stop_propagation();
-                                    paint.update(cx, |m, cx| m.paint_line(section, source, cx))
-                                })
+                            d.hover(|s| s.underline()).on_click(move |_, _, cx| {
+                                cx.stop_propagation();
+                                paint.update(cx, |m, cx| m.paint_line(section, source, cx))
+                            })
                         })
                         .into_any_element()
                 })
@@ -555,178 +600,154 @@ impl LyricsWorkspace {
         let label = card.label.clone();
         let found_id = (found != Found::No)
             .then(|| SharedString::from(ids::found(&id, found == Found::Current)));
-        let mut el = v_flex()
-            .id(id)
-            .test_support()
-            .role(Role::Button)
-            .aria_label(SharedString::from(format!("Show slide {}", index + 1)))
-            .relative()
-            .w(px(width))
-            .overflow_hidden()
-            .map(|d| {
-                if ring {
-                    d.border_2()
-                } else {
-                    d.border(px(0.5))
-                }
-            })
-            .border_color(border)
-            .children(reveal)
-            .children(found_id.map(|id| div().id(id).test_support().absolute()))
-            .when(!ring, |d| d.hover(|s| s.border_color(k.white.opacity(0.3))))
-            .when(pushing, |d| d.opacity(0.7))
-            .cursor_pointer()
-            .on_click(move |event, window, cx| {
-                // The arrows step on from a slide found by searching.
-                if search.is_focused(window) {
-                    song_focus.focus(window, cx);
-                }
-                let mods = event.modifiers();
-                let gesture = if mods.shift {
-                    Some(PickGesture::Range)
-                } else if mods.platform || mods.control {
-                    Some(PickGesture::Toggle)
-                } else {
-                    None
-                };
-                let song = click_song.clone();
-                if passive {
-                    // The song is already in view: opening it needs no scroll.
-                    *spied.borrow_mut() = Some(song.clone());
-                }
-                click.update(cx, |m, cx| {
-                    if passive {
-                        m.push_slide(song, index, cx)
+        let mut el =
+            v_flex()
+                .id(id)
+                .test_support()
+                .role(Role::Button)
+                .aria_label(SharedString::from(format!("Show slide {}", index + 1)))
+                .aria_selected(picked)
+                .when(!state.is_empty(), |d| d.aria_description(state))
+                .group("slide-card")
+                .relative()
+                .w(px(width))
+                .rounded_b(radius::sm())
+                .map(|d| {
+                    if live {
+                        d.bg(k.live_tint())
+                    } else if picked {
+                        d.bg(k.row_selected())
                     } else {
-                        m.click_slide(index, gesture, cx)
+                        d.active(|s| s.bg(k.ink(0.1)))
                     }
                 })
-            })
-            .child(
-                div()
-                    .overflow_hidden()
-                    .child(
-                        div()
-                            .relative()
-                            .h(px(slide_h))
-                            .w_full()
-                            .overflow_hidden()
-                            .bg(gpui_kit::black())
-                            .when_some(background.color, |d, rgb| {
-                                d.child(
-                                    div()
-                                        .absolute()
-                                        .size_full()
-                                        .bg(gpui_kit::rgb(rgb))
-                                        .opacity(background.opacity),
-                                )
-                            })
-                            .when_some(background.image.clone(), |d, path| {
-                                d.child(
-                                    gpui_kit::img(std::path::PathBuf::from(path))
-                                        .absolute()
-                                        .size_full()
-                                        .object_fit(gpui_kit::ObjectFit::Cover)
-                                        .opacity(background.opacity),
-                                )
-                            })
-                            .when(artwork, |d| {
-                                d.child(
-                                    div()
-                                        .absolute()
-                                        .size_full()
-                                        .bg(gpui_kit::black().opacity(0.4)),
-                                )
-                            })
-                            .child(
-                                v_flex()
-                                    .absolute()
-                                    .size_full()
-                                    .items_center()
-                                    .justify_center()
-                                    .gap_0p5()
-                                    .px(px(14.))
-                                    .overflow_hidden()
-                                    .children(lines),
-                            ),
-                    )
-                    .child(
-                        h_flex()
-                            .h(px(bar_h.max(22.)))
-                            .gap_2()
-                            .px_2p5()
-                            // The section's colour fills the strip so the
-                            // sections read apart at a glance (owner).
-                            .bg(fill)
-                            .text_color(section_text())
-                            .text_size(px((11.5 * scale).round()))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .child(if card.first {
-                                        label.clone()
-                                    } else {
-                                        String::new()
-                                    }),
-                            )
-                            .when(live, |d| {
-                                d.child(
-                                    h_flex()
-                                        .flex_none()
-                                        .gap_1()
-                                        .px_1p5()
-                                        .rounded(radius::sm())
-                                        .bg(k.monitor())
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .child(div().size_1p5().rounded_full().bg(k.live))
-                                        .child("Live"),
-                                )
-                            })
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .opacity(0.7)
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child((index + 1).to_string()),
-                            ),
-                    ),
-            )
-            .children(card.hotkey.clone().map(|key| {
-                div()
-                    .absolute()
-                    .left(px(6.))
-                    .top(px(6.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .size_5()
-                    .rounded(radius::sm())
-                    .bg(k.hue(Hue::Orange))
-                    .text_color(k.neutral(Step::S950))
-                    .text_size(px(11.))
-                    .font_weight(FontWeight::BOLD)
-                    .when(!hotkeys_on, |d| d.opacity(0.4))
-                    .child(key)
-            }))
-            .when(picked, |d| {
-                d.child(
+                .children(reveal)
+                .children(found_id.map(|id| div().id(id).test_support().absolute()))
+                .on_click(move |event, window, cx| {
+                    // The arrows step on from a slide found by searching.
+                    if search.is_focused(window) {
+                        song_focus.focus(window, cx);
+                    }
+                    let mods = event.modifiers();
+                    let gesture = if mods.shift {
+                        Some(PickGesture::Range)
+                    } else if mods.platform || mods.control {
+                        Some(PickGesture::Toggle)
+                    } else {
+                        None
+                    };
+                    let song = click_song.clone();
+                    if passive {
+                        // The song is already in view: opening it needs no scroll.
+                        *spied.borrow_mut() = Some(song.clone());
+                    }
+                    click.update(cx, |m, cx| {
+                        if passive {
+                            m.push_slide(song, index, cx)
+                        } else {
+                            m.click_slide(index, gesture, cx)
+                        }
+                    })
+                })
+                .child(
                     div()
-                        .absolute()
-                        .left(px(6.))
-                        .top(px(6.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .size_4()
-                        .rounded_full()
-                        .bg(k.accent(Step::S500))
-                        .text_color(k.on_accent)
-                        .child(Icon::new(KairoIcon::Check).size_2p5()),
+                        .child(
+                            div()
+                                .relative()
+                                .h(px(slide_h))
+                                .w_full()
+                                .overflow_hidden()
+                                .bg(gpui_kit::black())
+                                .when_some(background.color, |d, rgb| {
+                                    d.child(
+                                        div()
+                                            .absolute()
+                                            .size_full()
+                                            .bg(gpui_kit::rgb(rgb))
+                                            .opacity(background.opacity),
+                                    )
+                                })
+                                .when_some(background.image.clone(), |d, path| {
+                                    d.child(
+                                        gpui_kit::img(std::path::PathBuf::from(path))
+                                            .absolute()
+                                            .size_full()
+                                            .object_fit(gpui_kit::ObjectFit::Cover)
+                                            .opacity(background.opacity),
+                                    )
+                                })
+                                .when(artwork, |d| {
+                                    d.child(
+                                        div()
+                                            .absolute()
+                                            .size_full()
+                                            .bg(gpui_kit::black().opacity(0.4)),
+                                    )
+                                })
+                                .child(
+                                    v_flex()
+                                        .absolute()
+                                        .size_full()
+                                        .items_center()
+                                        .justify_center()
+                                        .gap_0p5()
+                                        .px(px(14.))
+                                        .overflow_hidden()
+                                        .children(lines),
+                                )
+                                .child(frame),
+                        )
+                        .child(
+                            h_flex()
+                                .h(px(CAPTION))
+                                .gap_1p5()
+                                .px_1()
+                                .text_size(text::LABEL.size)
+                                .text_color(k.text(TextStep::T300))
+                                .child(section_swatch(card.kind))
+                                .child(div().min_w_0().truncate().child(label))
+                                .child(
+                                    div()
+                                        .flex_none()
+                                        .text_color(k.text(TextStep::T500))
+                                        .child((index + 1).to_string()),
+                                )
+                                .children(card.hotkey.clone().map(|key| {
+                                    key_cap(key, cx).when(!hotkeys_on, |d| d.opacity(0.5))
+                                }))
+                                .child(div().flex_1())
+                                .map(|d| {
+                                    if live {
+                                        d.child(live_badge(cx))
+                                    } else if pushing {
+                                        d.child(sending(cx))
+                                    } else if not_sent {
+                                        d.child(status::not_sent(cx))
+                                    } else if let Some(arrows) = next {
+                                        d.child(next_tag(cx))
+                                            .when(arrows, |d| d.child(key_cap("→", cx)))
+                                    } else {
+                                        d
+                                    }
+                                }),
+                        ),
                 )
-            });
+                .when(picked, |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .left(px(6.))
+                            .top(px(6.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .size_4()
+                            .rounded(radius::sm())
+                            .bg(k.control_accent)
+                            .text_color(k.on_accent)
+                            .child(Icon::new(KairoIcon::Check).size_2p5()),
+                    )
+                });
         if passive || busy {
             return el.into_any_element();
         }
@@ -746,9 +767,9 @@ impl LyricsWorkspace {
                 .when(!before, |d| d.right_0())
                 .drag_over::<SlideDrag>(move |s, _, _, _| {
                     if before {
-                        s.border_l_2().border_color(fill)
+                        s.border_l_2().border_color(k.focus_ring())
                     } else {
-                        s.border_r_2().border_color(fill)
+                        s.border_r_2().border_color(k.focus_ring())
                     }
                 })
                 .on_drop(cx.listener(move |_, drag: &SlideDrag, _, cx| {
@@ -783,7 +804,6 @@ impl LyricsWorkspace {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let k = *cx.kairo();
-        let scale = self.model.read(cx).zoom() / 100.;
         let model = self.model.clone();
         let quick = self.song.quick.clone();
         v_flex()
@@ -791,14 +811,13 @@ impl LyricsWorkspace {
             .test_support()
             .relative()
             .w(px(width))
-            .rounded(radius::md())
-            .border_2()
-            .border_color(k.white)
             .child(
                 div()
                     .relative()
                     .h(px(width * 9. / 16.))
                     .bg(k.monitor())
+                    .border_2()
+                    .border_color(k.focus_ring())
                     .child(
                         Textarea::new(&self.song.quick)
                             .appearance(false)
@@ -808,7 +827,6 @@ impl LyricsWorkspace {
                     .child(
                         div().absolute().right(px(6.)).top(px(6.)).child(
                             Button::new(ids::QUICK_EDIT_SAVE)
-                                .cursor_pointer()
                                 .ghost()
                                 .xsmall()
                                 .icon(Icon::new(KairoIcon::X))
@@ -823,17 +841,17 @@ impl LyricsWorkspace {
             )
             .child(
                 h_flex()
-                    .h(px((22. * scale).round()))
-                    .gap_2()
-                    .px_2()
-                    .bg(section_color(rows::section_kind(card.kind)))
-                    .text_color(section_text())
-                    .text_size(px((11. * scale).round()))
+                    .h_6()
+                    .gap_1p5()
+                    .px_1()
+                    .text_size(text::LABEL.size)
+                    .text_color(k.text(TextStep::T400))
+                    .child(section_swatch(card.kind))
                     .child(
                         div()
                             .flex_1()
+                            .min_w_0()
                             .truncate()
-                            .opacity(0.9)
                             .child("⌘↵ save · Esc cancel"),
                     )
                     .child((card.index + 1).to_string()),
@@ -847,10 +865,12 @@ impl LyricsWorkspace {
         passive: bool,
         found: &[usize],
         current: Option<usize>,
+        next: Option<&(GridStep, bool)>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let k = *cx.kairo();
         let m = self.model.read(cx);
+        let next = next.filter(|(n, _)| n.song == song.id);
         let (columns, card_w) = grid::layout(self.song.width.get(), m.zoom());
         let card_w = card_w.floor().max(1.);
         let items = grid::song_grid(song, m.gloss());
@@ -870,20 +890,20 @@ impl LyricsWorkspace {
                     } else {
                         Found::No
                     };
-                    self.render_card(card, card_w, passive_song, found, cx)
+                    let next =
+                        next.and_then(|(n, arrows)| (n.slide == card.index).then_some(*arrows));
+                    self.render_card(card, card_w, passive_song, found, next, cx)
                 }
-                GridItem::EmptySection { kind, label, .. } => div()
-                    .rounded(radius::sm())
-                    .px_2()
-                    .py_0p5()
-                    .bg(section_color(rows::section_kind(*kind)))
-                    .text_color(section_text())
-                    .text_size(text::XS.size)
+                GridItem::EmptySection { kind, label, .. } => h_flex()
+                    .gap_1p5()
+                    .px_1()
+                    .text_size(text::LABEL.size)
+                    .text_color(k.text(TextStep::T300))
+                    .child(section_swatch(*kind))
                     .child(label.clone())
                     .into_any_element(),
             })
             .collect();
-        let _ = k;
         let mut rows = Vec::new();
         while !children.is_empty() {
             let take = children.len().min(columns);
@@ -909,6 +929,48 @@ impl LyricsWorkspace {
             .into_any_element()
     }
 
+    /// Another song's slides, built only while they are on show: a service's
+    /// playlist is hundreds of slides, and a screenful of them matters. The
+    /// room they take is kept, so scrolling and jumping land as before.
+    fn render_grid_in_view(
+        &self,
+        song: &LyricsSong,
+        found: &[usize],
+        next: Option<&(GridStep, bool)>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let m = self.model.read(cx);
+        let items = grid::song_grid(song, m.gloss());
+        if items.iter().any(|i| !matches!(i, GridItem::Card(_))) {
+            return self.render_grid(song, true, found, None, next, cx);
+        }
+        let (columns, card_w) = grid::layout(self.song.width.get(), m.zoom());
+        let rows = items.len().div_ceil(columns) as f32;
+        let card_h = px(card_w.floor().max(1.) * 9. / 16.) + px(CAPTION);
+        let height = card_h * rows + px(grid::GAP) * (rows - 1.).max(0.);
+        let (page, song) = (cx.entity(), song.clone());
+        let (found, next) = (found.to_vec(), next.cloned());
+        canvas(
+            move |bounds, window, cx| {
+                bounds.intersects(&window.content_mask().bounds).then(|| {
+                    let mut grid = page.update(cx, |this, cx| {
+                        this.render_grid(&song, true, &found, None, next.as_ref(), cx)
+                    });
+                    grid.prepaint_as_root(bounds.origin, bounds.size.into(), window, cx);
+                    grid
+                })
+            },
+            |_, grid, window, cx| {
+                if let Some(mut grid) = grid {
+                    grid.paint(window, cx);
+                }
+            },
+        )
+        .w_full()
+        .h(height)
+        .into_any_element()
+    }
+
     fn render_song_band(
         &self,
         song: &LyricsSong,
@@ -926,21 +988,16 @@ impl LyricsWorkspace {
             .role(Role::Button)
             .aria_label(SharedString::from(song.title.clone()))
             .aria_selected(current)
-            .min_h_9()
+            .h(metrics::panel_header_height())
             .w_full()
-            .gap_2p5()
-            .px_4()
-            .mx(px(-16.))
+            .gap_2()
             .map(|d| {
                 if current {
                     // Already the open song: pressing it changes nothing.
-                    d.bg(k.surface_tertiary)
-                        .text_color(k.text_primary)
-                        .on_click(|_, _, _| {})
+                    d.text_color(k.text_primary).on_click(|_, _, _| {})
                 } else {
-                    d.bg(k.monitor().opacity(0.25))
-                        .text_color(k.text(TextStep::T300))
-                        .hover(|s| s.bg(k.surface_secondary))
+                    d.text_color(k.text(TextStep::T300))
+                        .hover(|s| s.text_color(k.text_primary))
                         .on_click(move |_, _, cx| {
                             model.update(cx, |m, cx| m.select_song(id.clone(), cx))
                         })
@@ -948,19 +1005,10 @@ impl LyricsWorkspace {
             })
             .child(
                 div()
+                    .flex_none()
                     .text_size(text::XS.size)
-                    .font_weight(FontWeight::SEMIBOLD)
                     .text_color(k.text(TextStep::T500))
                     .child(position.to_string()),
-            )
-            .child(
-                Icon::new(KairoIcon::Music2.fill())
-                    .size_3p5()
-                    .text_color(if current {
-                        k.hue(Hue::Violet)
-                    } else {
-                        k.text(TextStep::T500)
-                    }),
             )
             .child(
                 div()
@@ -1011,7 +1059,6 @@ impl LyricsWorkspace {
             .anchor(gpui_kit::Anchor::TopRight)
             .button_trigger(
                 Button::new(ids::TRANSITION)
-                    .cursor_pointer()
                     .ghost()
                     .small()
                     .h_7()
@@ -1039,7 +1086,6 @@ impl LyricsWorkspace {
         let translate_model = model.clone();
         let undo_model = model.clone();
         Button::new(ids::ACTIONS)
-            .cursor_pointer()
             .ghost()
             .small()
             .size_7()
@@ -1109,7 +1155,7 @@ impl LyricsWorkspace {
                             }),
                     );
                 }
-                menu.submenu("Paint line colour", window, cx, move |menu, _, _| {
+                menu.submenu("Paint line color", window, cx, move |menu, _, _| {
                     let (a, b) = (paint.clone(), paint.clone());
                     let g = gloss.clone();
                     menu.item(PopupMenuItem::new("Translation line color").on_click(
@@ -1118,7 +1164,7 @@ impl LyricsWorkspace {
                         },
                     ))
                     .item(
-                        PopupMenuItem::new("Clear colour (automatic)").on_click(move |_, _, cx| {
+                        PopupMenuItem::new("Clear color (automatic)").on_click(move |_, _, cx| {
                             b.update(cx, |m, cx| m.set_paint(Some(None), cx))
                         }),
                     )
@@ -1153,6 +1199,9 @@ impl LyricsWorkspace {
         let error = m.error().map(str::to_owned);
         let translate_error = m.translate_error().map(str::to_owned);
         let hint = grid::hint(painting, selecting, picked);
+        let arrows = self.takes_keys(window, cx);
+        let next = m.next_step().map(|step| (step, arrows));
+        let tight = self.song.width.get() < TIGHT_HEADER;
         let header: AnyElement = if let (false, Some(name)) = (playlist.is_empty(), list_name) {
             h_flex()
                 .gap_2()
@@ -1192,21 +1241,26 @@ impl LyricsWorkspace {
             .flatten()
             .collect::<Vec<_>>()
             .join(" · ");
-            v_flex()
+            // One line: the credits give way before the title does.
+            h_flex()
+                .gap_2()
                 .min_w_0()
+                .items_baseline()
                 .child(
                     div()
+                        .max_w_full()
+                        .flex_none()
                         .truncate()
-                        .text_size(text::BASE.size)
+                        .text_size(text::SM.size)
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(k.text_primary)
                         .child(song.title.clone()),
                 )
                 .child(
                     div()
-                        .mt_0p5()
+                        .min_w_0()
                         .truncate()
-                        .text_size(text::XS.size)
+                        .text_size(text::LABEL.size)
                         .text_color(k.text(TextStep::T500))
                         .child(credits),
                 )
@@ -1215,7 +1269,6 @@ impl LyricsWorkspace {
         let done = (selecting).then(|| {
             let model = self.model.clone();
             Button::new(ids::DONE)
-                .cursor_pointer()
                 .small()
                 .h_7()
                 .icon(Icon::new(KairoIcon::Check))
@@ -1227,7 +1280,7 @@ impl LyricsWorkspace {
             song.sections.iter().any(|s| s.hotkey.is_some()) || m.live_slide_of(&song.id).is_some();
         let hotkeys = keys.then(|| {
             let on = m.hotkeys_on();
-            let live = on && self.takes_keys(window, cx);
+            let live = on && arrows;
             let (label, tip) = if live {
                 (
                     "Hotkeys on",
@@ -1242,17 +1295,18 @@ impl LyricsWorkspace {
                 ("Hotkeys off", "Press to let a section's letter put it live")
             };
             Button::new(ids::HOTKEYS)
-                .cursor_pointer()
                 .ghost()
                 .small()
                 .h_7()
                 .icon(Icon::new(KairoIcon::Keyboard))
-                .label(if on { "Hotkeys on" } else { "Hotkeys off" })
+                .when(!tight, |b| {
+                    b.label(if on { "Hotkeys on" } else { "Hotkeys off" })
+                })
                 .accessibility_label(label)
                 .tooltip(tip)
                 .toggled(on)
                 .selected(live)
-                .when(live, |b| b.bg(k.row_fill(false)))
+                .when(live, |b| b.bg(k.row_selected()))
                 .when(!live, |b| b.text_color(k.text(TextStep::T500)))
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.model.update(cx, |m, cx| m.toggle_hotkeys(cx));
@@ -1270,7 +1324,6 @@ impl LyricsWorkspace {
                 _ => "Back to the previous slide",
             };
             Button::new(ids::BACK)
-                .cursor_pointer()
                 .ghost()
                 .small()
                 .size_7()
@@ -1334,7 +1387,7 @@ impl LyricsWorkspace {
                 .compact()
         });
         let blocks: Vec<AnyElement> = if playlist.is_empty() {
-            vec![self.render_grid(&song, false, &found[0], current_hit[0], cx)]
+            vec![self.render_grid(&song, false, &found[0], current_hit[0], next.as_ref(), cx)]
         } else {
             playlist
                 .iter()
@@ -1345,15 +1398,20 @@ impl LyricsWorkspace {
                     v_flex()
                         .relative()
                         .child(mark)
-                        .when(i > 0, |d| d.pt_6())
+                        .when(i > 0, |d| d.mt_2().border_t_1().border_color(k.ink(0.085)))
                         .child(self.render_song_band(s, i + 1, current, cx))
-                        .child(div().pt_3().child(self.render_grid(
-                            s,
-                            !current,
-                            &found[i],
-                            current_hit[i],
-                            cx,
-                        )))
+                        .child(if current || current_hit[i].is_some() {
+                            self.render_grid(
+                                s,
+                                !current,
+                                &found[i],
+                                current_hit[i],
+                                next.as_ref(),
+                                cx,
+                            )
+                        } else {
+                            self.render_grid_in_view(s, &found[i], next.as_ref(), cx)
+                        })
                         .into_any_element()
                 })
                 .collect()
@@ -1380,50 +1438,40 @@ impl LyricsWorkspace {
             .child(self.render_transition(cx))
             .child(
                 Button::new(super::ids::EDIT)
-                    .cursor_pointer()
                     .outline()
                     .small()
                     .h_7()
                     .icon(Icon::new(KairoIcon::Edit2))
-                    .label("Edit")
+                    .when(!tight, |b| b.label("Edit"))
+                    .accessibility_label("Edit")
+                    .tooltip("Edit song")
                     .on_click(move |_, _, cx| edit.update(cx, |m, cx| m.edit(cx))),
             )
             .child(self.render_actions(&song, cx));
         let title = div().flex_1().min_w_0().child(header);
         let zoom = self.song.zoom.clone();
-        let toolbar = v_flex()
-            .flex_none()
-            .gap_2()
-            .px_4()
-            .py_3()
-            .bg(k.surface)
-            .map(|d| {
-                if self.song.width.get() >= ONE_ROW_HEADER {
-                    d.child(
-                        h_flex()
-                            .gap_4()
-                            .child(title)
-                            .child(live_group)
-                            .child(
-                                h_flex()
-                                    .flex_none()
-                                    .gap_1()
-                                    .child(search.w_48())
-                                    .child(zoom),
-                            )
-                            .child(song_group),
-                    )
-                } else {
-                    d.child(h_flex().gap_4().child(title).child(song_group))
-                        .child(
-                            h_flex()
-                                .gap_2()
-                                .child(live_group)
-                                .child(search.flex_1())
-                                .child(zoom),
-                        )
-                }
-            });
+        let row = || h_flex().h(metrics::panel_header_height()).gap_3();
+        let toolbar = v_flex().flex_none().px_3p5().map(|d| {
+            if self.song.width.get() >= ONE_ROW_HEADER {
+                d.child(
+                    row()
+                        .child(title)
+                        .child(live_group)
+                        .child(search.w_48())
+                        .child(zoom)
+                        .child(song_group),
+                )
+            } else {
+                d.child(row().child(title).child(song_group)).child(
+                    h_flex()
+                        .gap_2()
+                        .pb_2()
+                        .child(live_group)
+                        .child(search.flex_1())
+                        .child(zoom),
+                )
+            }
+        });
         let measured = self.song.width.clone();
         let view = cx.entity();
         v_flex()
@@ -1450,8 +1498,8 @@ impl LyricsWorkspace {
                     .id(ids::SEND_ERROR)
                     .test_support()
                     .role(Role::Alert)
-                    .px_4()
-                    .py_2()
+                    .px_3p5()
+                    .pb_2()
                     .text_size(text::XS.size)
                     .text_color(k.danger_text)
                     .child(e)
@@ -1461,12 +1509,8 @@ impl LyricsWorkspace {
                     .id(super::ids::TRANSLATE_ERROR)
                     .test_support()
                     .role(Role::Alert)
-                    .mx_4()
-                    .mt_3()
-                    .rounded(radius::lg())
-                    .bg(k.tints.red)
                     .px_3p5()
-                    .py_2p5()
+                    .pb_2()
                     .text_size(text::XS.size)
                     .text_color(k.danger_text)
                     .child(e)
@@ -1486,9 +1530,8 @@ impl LyricsWorkspace {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .px_4()
+                    .px_3p5()
                     .pb_4()
-                    .when(playlist.is_empty(), |d| d.pt_4())
                     .child(
                         v_flex()
                             .relative()
@@ -1520,7 +1563,7 @@ impl LyricsWorkspace {
                                     .pt_1()
                                     .text_center()
                                     .text_size(text::LABEL.size)
-                                    .text_color(k.text(TextStep::T600))
+                                    .text_color(k.text(TextStep::T500))
                                     .child(hint),
                             ),
                     ),
@@ -1533,38 +1576,32 @@ impl LyricsWorkspace {
     fn render_up_next(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let k = *cx.kairo();
         let up = self.model.read(cx).up_next()?;
-        let button = |id: SharedString, key: Option<&str>, kind, label: String, words: String| {
-            let name = match key {
-                Some(key) => format!("{label} ({key})"),
-                None => label.clone(),
+        // One line at any width: words shorten, keys stay, tooltips say it all.
+        let button = |id: SharedString, key: Option<&str>, name: &str, words: String| {
+            let spoken = match key {
+                Some(key) => format!("{name} ({key})"),
+                None => name.to_owned(),
             };
             Button::new(id)
-                .outline()
+                .ghost()
                 .small()
-                .accessibility_label(SharedString::from(name))
-                .child(
-                    h_flex()
-                        .gap_2()
-                        .min_w_0()
-                        .children(key.map(|key| crate::quick_open::kbd(k, key)))
-                        .child(
-                            div()
-                                .flex_none()
-                                .size_2()
-                                .rounded(radius::sm())
-                                .bg(section_color(rows::section_kind(kind))),
-                        )
-                        .child(div().max_w_48().truncate().child(label))
-                        .when(!words.is_empty(), |d| {
-                            d.child(
-                                div()
-                                    .max_w_48()
-                                    .truncate()
-                                    .text_color(k.text(TextStep::T500))
-                                    .child(words),
-                            )
-                        }),
-                )
+                .h_7()
+                .flex_shrink_1()
+                .min_w_0()
+                .accessibility_label(SharedString::from(spoken))
+                .tooltip(if words.is_empty() {
+                    name.to_owned()
+                } else {
+                    format!("{name} · {words}")
+                })
+                .children(key.map(|key| key_cap(key.to_owned(), cx).flex_none()))
+        };
+        let word = |label: &str| {
+            div()
+                .min_w_0()
+                .max_w_48()
+                .truncate()
+                .child(label.to_owned())
         };
         let go = |song: String, slide: usize| {
             let model = self.model.clone();
@@ -1577,7 +1614,9 @@ impl LyricsWorkspace {
             }
         };
         let next: AnyElement = match up.next {
-            Some(n) => button(ids::NEXT.into(), Some("→"), n.kind, n.label, n.words)
+            Some(n) => button(ids::NEXT.into(), Some("→"), &n.label, n.words)
+                .outline()
+                .child(word(&n.label))
                 .on_click(go(n.step.song, n.step.slide))
                 .into_any_element(),
             None => div()
@@ -1587,15 +1626,10 @@ impl LyricsWorkspace {
                 .into_any_element(),
         };
         let again = up.again.map(|c| {
-            button(
-                ids::AGAIN.into(),
-                c.key.as_deref(),
-                c.kind,
-                c.label,
-                String::new(),
-            )
-            .disabled(up.slide == c.slide)
-            .on_click(go(up.song.clone(), c.slide))
+            button(ids::AGAIN.into(), c.key.as_deref(), &c.label, String::new())
+                .child(word("Again"))
+                .disabled(up.slide == c.slide)
+                .on_click(go(up.song.clone(), c.slide))
         });
         let others: Vec<_> = up
             .others
@@ -1605,10 +1639,10 @@ impl LyricsWorkspace {
                 button(
                     ids::choice(i).into(),
                     c.key.as_deref(),
-                    c.kind,
-                    c.label,
+                    &c.label,
                     String::new(),
                 )
+                .child(word(&c.label))
                 .on_click(go(up.song.clone(), c.slide))
             })
             .collect();
@@ -1619,26 +1653,39 @@ impl LyricsWorkspace {
                 .role(Role::Group)
                 .aria_label("Up next")
                 .flex_none()
-                .flex_wrap()
-                .gap_2()
-                .px_4()
-                .py_2()
+                .w_full()
+                .min_w_0()
+                .overflow_hidden()
+                .h(px(44.))
+                .gap_1()
+                .px_3p5()
                 .border_t_1()
-                .border_color(k.panel_border)
-                .bg(k.surface)
-                .child(
-                    div()
-                        .flex_none()
-                        .text_size(text::XS.size)
-                        .text_color(k.text(TextStep::T500))
-                        .child("Up next"),
-                )
+                .border_color(k.ink(0.085))
+                .when(self.song.width.get() >= TIGHT_HEADER, |d| {
+                    d.child(
+                        div()
+                            .flex_none()
+                            .mr_1()
+                            .text_size(text::LABEL.size)
+                            .text_color(k.text(TextStep::T500))
+                            .child("Up next"),
+                    )
+                })
                 .child(next)
                 .children(again)
                 .children(others)
                 .into_any_element(),
         )
     }
+}
+
+/// A section's colour as a small square beside its words.
+pub(crate) fn section_swatch(kind: LyricsSectionType) -> impl IntoElement {
+    div()
+        .flex_none()
+        .size_2()
+        .rounded(px(2.))
+        .bg(section_color(rows::section_kind(kind)))
 }
 
 /// Right-click on a slide (`SlideContextMenu`).
@@ -1682,7 +1729,7 @@ fn slide_menu(
     }));
     if !many {
         menu = menu.item(
-            PopupMenuItem::new("Quick Edit")
+            PopupMenuItem::new("Quick edit")
                 .on_click(move |_, _, cx| quick.update(cx, |m, cx| m.start_quick_edit(slide, cx))),
         );
     }
@@ -1721,8 +1768,8 @@ fn slide_menu(
     )
     .submenu(
         match &hotkey {
-            Some(key) => format!("Hot Key ({key})"),
-            None => "Hot Key".into(),
+            Some(key) => format!("Hotkey ({key})"),
+            None => "Hotkey".into(),
         },
         window,
         cx,
@@ -1751,7 +1798,7 @@ fn slide_menu(
                 menu = menu
                     .separator()
                     .item(
-                        PopupMenuItem::new("Remove hot key").on_click(move |_, _, cx| {
+                        PopupMenuItem::new("Remove hotkey").on_click(move |_, _, cx| {
                             m.update(cx, |m, cx| m.set_hotkey(section, None, cx))
                         }),
                     );

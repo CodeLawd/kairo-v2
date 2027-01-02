@@ -328,8 +328,11 @@ async fn run(
             done
         }
         BoothCall::Approve(id) => {
-            services.orchestrator.approve_suggestion(&id).await;
-            done
+            if services.orchestrator.approve_suggestion(&id).await {
+                done
+            } else {
+                Err("This verse is no longer waiting to be sent.".into())
+            }
         }
         BoothCall::RefreshLicence => {
             if let Err(error) = services.licensing.refresh().await {
@@ -675,7 +678,8 @@ pub fn install(
             BoothEvent::FocusReview
             | BoothEvent::EditReview(_)
             | BoothEvent::FocusSearch
-            | BoothEvent::Alert(_) => {}
+            | BoothEvent::Alert(_)
+            | BoothEvent::Level => {}
         });
     })
     .detach();

@@ -798,9 +798,9 @@ impl OnboardingWizard {
                 &k,
             )));
         let blurb = if self.display_count > 1 {
-            "Pick what the room and the stage see. You can change this any time in Screens."
+            "You can change this any time in Screens."
         } else {
-            "No projector or TV connected yet? Set this up later, before your service."
+            "No projector or TV connected? Set this up before your service."
         };
         crate::stage::page(
             ids::TITLE,
@@ -821,21 +821,21 @@ impl OnboardingWizard {
         let (title, blurb) = match name.as_deref() {
             Some("ProPresenter") => (
                 "Bring over ProPresenter".to_owned(),
-                "Your songs, playlists and themes can come with you.",
+                "Songs, playlists and themes come with you.",
             ),
             Some(name) => (
                 format!("Bring over {name}"),
-                "Your songs and playlists can come with you.",
+                "Songs and playlists come with you.",
             ),
             None => (
                 "Bring over your songs".to_owned(),
-                "Songs from the app you used before can come with you.",
+                "Songs from the app you used before.",
             ),
         };
         crate::stage::page(
             ids::TITLE,
             title,
-            format!("{blurb} You can also do this later from File, Import."),
+            format!("{blurb} You can also do this later: File › Import."),
             div()
                 .w_full()
                 .children(self.import.clone())
@@ -954,7 +954,6 @@ impl OnboardingWizard {
                             welcome_entry(
                                 div().flex_1().rounded(rems(1.)).bg(ob.card[0]).child(
                                     Button::new(id)
-                                        .cursor_pointer()
                                         .w_full()
                                         .h_auto()
                                         .p(rems(1.125))

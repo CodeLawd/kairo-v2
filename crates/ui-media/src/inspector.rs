@@ -575,6 +575,7 @@ impl Inspector {
                     "Trim end"
                 })
                 .tab_index(0)
+                .focus_visible(|s| s.border_2().border_color(k.text_primary))
                 .absolute()
                 .top_0()
                 .bottom_0()
@@ -686,7 +687,6 @@ impl Inspector {
                 div()
                     .w_full()
                     .h(px(320.))
-                    .rounded(radius::md())
                     .bg(k.monitor())
                     .overflow_hidden()
                     .child(picture),
@@ -718,7 +718,6 @@ impl Inspector {
                         .gap_2()
                         .child(
                             Button::new(ids::BACK)
-                                .cursor_pointer()
                                 .small()
                                 .label("−10s")
                                 .disabled(dur <= 0.)
@@ -731,7 +730,6 @@ impl Inspector {
                         )
                         .child(
                             Button::new(ids::PLAY)
-                                .cursor_pointer()
                                 .small()
                                 .icon(Icon::new(if playing {
                                     KairoIcon::Pause
@@ -751,7 +749,6 @@ impl Inspector {
                         )
                         .child(
                             Button::new(ids::AHEAD)
-                                .cursor_pointer()
                                 .small()
                                 .label("+10s")
                                 .disabled(dur <= 0.)
@@ -795,12 +792,6 @@ impl Inspector {
                 let (us, ue, lp) = (cx.entity(), cx.entity(), cx.entity());
                 v_flex()
                     .gap_3()
-                    .child(
-                        div()
-                            .text_size(text::SM.size)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child("Playback settings"),
-                    )
                     .child(label("Start (seconds)"))
                     .child(
                         h_flex()
@@ -815,7 +806,6 @@ impl Inspector {
                             )
                             .child(
                                 Button::new(ids::USE_START)
-                                    .cursor_pointer()
                                     .small()
                                     .label("Use playhead")
                                     .accessibility_label("Set start to playhead")
@@ -839,7 +829,6 @@ impl Inspector {
                             )
                             .child(
                                 Button::new(ids::USE_END)
-                                    .cursor_pointer()
                                     .small()
                                     .label("Use playhead")
                                     .accessibility_label("Set end to playhead")
@@ -917,9 +906,8 @@ impl Inspector {
                     .collect();
                 v_flex()
                     .gap_4()
-                    .child(div().text_size(text::SM.size).font_weight(FontWeight::SEMIBOLD).child("Appearance"))
                     .child(label("Scaling"))
-                    .child(Button::new("media-inspector-fit").cursor_pointer().small().label(fit_label).dropdown_caret(true).popover_trigger().dropdown_menu(move |mut menu, _, _| {
+                    .child(Button::new("media-inspector-fit").small().label(fit_label).dropdown_caret(true).popover_trigger().dropdown_menu(move |mut menu, _, _| {
                         for (fit, name) in [(None, "Use output setting"), (Some(MediaFit::Contain), "Scale to fit"), (Some(MediaFit::Cover), "Fill and crop"), (Some(MediaFit::Fill), "Stretch to fill")] {
                             let e = e.clone();
                             menu = menu.item(PopupMenuItem::new(name).on_click(move |_, _, cx| e.update(cx, |i, cx| i.set_fit(fit, cx))));
@@ -930,7 +918,7 @@ impl Inspector {
                     .when(still, |d| {
                         d.child(div().text_size(text::XS.size).font_weight(FontWeight::SEMIBOLD).child("Motion"))
                             .child(label("Camera"))
-                            .child(Button::new(ids::CAMERA).cursor_pointer().small().label(motion_name(&CAMERAS, self.motion.camera.as_deref())).dropdown_caret(true).popover_trigger().dropdown_menu(move |mut menu, _, _| {
+                            .child(Button::new(ids::CAMERA).small().label(motion_name(&CAMERAS, self.motion.camera.as_deref())).dropdown_caret(true).popover_trigger().dropdown_menu(move |mut menu, _, _| {
                                 for (v, name) in CAMERAS {
                                     let e = cam.clone();
                                     menu = menu.item(PopupMenuItem::new(name).on_click(move |_, _, cx| e.update(cx, |i, cx| i.set_camera(v, cx))));
@@ -938,7 +926,7 @@ impl Inspector {
                                 menu
                             }))
                             .child(label("Atmosphere"))
-                            .child(Button::new(ids::ATMOSPHERE).cursor_pointer().small().label(motion_name(&ATMOSPHERES, self.motion.atmosphere.as_deref())).dropdown_caret(true).popover_trigger().dropdown_menu(move |mut menu, _, _| {
+                            .child(Button::new(ids::ATMOSPHERE).small().label(motion_name(&ATMOSPHERES, self.motion.atmosphere.as_deref())).dropdown_caret(true).popover_trigger().dropdown_menu(move |mut menu, _, _| {
                                 for (v, name) in ATMOSPHERES {
                                     let e = atm.clone();
                                     menu = menu.item(PopupMenuItem::new(name).on_click(move |_, _, cx| e.update(cx, |i, cx| i.set_atmosphere(v, cx))));
@@ -950,7 +938,7 @@ impl Inspector {
                     })
                     .child(div().text_size(text::XS.size).font_weight(FontWeight::SEMIBOLD).child("Adjust color"))
                     .children(sliders)
-                    .child(Button::new(ids::RESET).cursor_pointer().small().label("Reset appearance").on_click(move |_, w, cx| reset.update(cx, |i, cx| { i.set_grade(Grade::default(), w, cx); i.set_fit(None, cx) })))
+                    .child(Button::new(ids::RESET).small().label("Reset appearance").on_click(move |_, w, cx| reset.update(cx, |i, cx| { i.set_grade(Grade::default(), w, cx); i.set_fit(None, cx) })))
                     .into_any_element()
             }
             Panel::Details => {
@@ -1027,6 +1015,8 @@ impl Render for Inspector {
                     .role(Role::Tab)
                     .aria_label(p.name())
                     .aria_selected(on)
+                    .tab_index(0)
+                    .focus_visible(|s| s.border_1().border_color(k.focus_ring()))
                     .flex_1()
                     .px_2()
                     .py_1p5()
@@ -1038,9 +1028,9 @@ impl Render for Inspector {
                             d.bg(k.surface_elevated).text_color(k.text_primary)
                         } else {
                             d.text_color(k.text(TextStep::T400))
+                                .hover(|s| s.bg(k.ink(0.05)))
                         }
                     })
-                    .cursor_pointer()
                     .on_click(move |_, _, cx| e.update(cx, |i, cx| i.set_panel(p, cx)))
                     .child(p.name())
                     .into_any_element()
@@ -1118,9 +1108,9 @@ impl Render for Inspector {
                                                     h_flex()
                                                         .mb_4()
                                                         .gap_1()
-                                                        .rounded(radius::md())
-                                                        .bg(k.surface_secondary)
-                                                        .p_1()
+                                                        .rounded(radius::base())
+                                                        .bg(k.surface_tertiary)
+                                                        .p_0p5()
                                                         .children(tabs),
                                                 )
                                                 .child(self.render_panel(cx)),
@@ -1153,7 +1143,6 @@ impl Render for Inspector {
                                         )
                                         .child(
                                             Button::new(ids::CANCEL)
-                                                .cursor_pointer()
                                                 .small()
                                                 .label("Cancel")
                                                 .disabled(self.saving)
@@ -1163,7 +1152,6 @@ impl Render for Inspector {
                                         )
                                         .child(
                                             Button::new(ids::SAVE)
-                                                .cursor_pointer()
                                                 .primary()
                                                 .small()
                                                 .label(if self.saving {

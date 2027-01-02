@@ -346,21 +346,42 @@ pub fn apply(s: &mut AppSettings, edit: &Edit) -> Result<&'static str, String> {
 
 // ─── Sidebar and header text (`ScreenConfiguration.tsx` at af978c5) ──────────
 
-/// A status's colour in the sidebar dot (`StatusDot`): live, waiting or off.
+/// Where a screen stands, which picks the sign beside its words.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tone {
-    Live,
-    Warn,
+    On,
     Off,
+    Checking,
+    /// No display, or something wrong the operator can act on.
+    Fault,
 }
 
-/// The tone `outputStatus` / `stageDisplayStatus` give their text.
-pub fn tone(status: &str, stage: bool) -> Tone {
+/// The engine's status in the words the window shows. "Live" from the engine
+/// means the display is open, not that content is on it.
+pub fn status_word(status: &str) -> &str {
     match status {
+        "Live" | "Ready" | "Playing its own playlist" => "On",
+        "No display chosen" => "No display",
+        s if s.starts_with("On the control display") => "On in a window",
+        s => s,
+    }
+}
+
+pub fn tone(status: &str) -> Tone {
+    match status_word(status) {
+        "On" | "On in a window" => Tone::On,
         "Off" => Tone::Off,
-        "Live" => Tone::Live,
-        "Ready" | "Playing its own playlist" if !stage => Tone::Live,
-        _ => Tone::Warn,
+        "Checking…" => Tone::Checking,
+        _ => Tone::Fault,
+    }
+}
+
+/// The status, then the display, card or kind, without saying a fault twice.
+pub fn status_line(status: &str, detail: &str) -> String {
+    match status_word(status) {
+        word if word == "No display" || word == detail => word.to_owned(),
+        "Display not connected" if detail.ends_with("not connected") => detail.to_owned(),
+        word => format!("{word} · {detail}"),
     }
 }
 
@@ -453,46 +474,41 @@ pub fn audience_order(outputs: &[OverlayOutput]) -> Vec<&OverlayOutput> {
     ordered
 }
 
-/// The detail header's second line: the display or card (else the kind),
-/// then the status unless it is live, without repeats.
-pub fn subtitle(resolution: Option<&str>, kind: &str, status: &str, live: bool) -> String {
-    let first = resolution.unwrap_or(kind);
-    if live || status.is_empty() || status == first {
-        first.to_owned()
-    } else {
-        format!("{first} · {status}")
-    }
-}
-
 #[cfg(test)]
 mod sidebar_tests {
     use super::*;
 
     #[test]
     fn tones_follow_the_status_text() {
-        assert_eq!(tone("Off", false), Tone::Off);
-        assert_eq!(tone("Live", false), Tone::Live);
-        assert_eq!(tone("Ready", false), Tone::Live);
-        assert_eq!(tone("Playing its own playlist", false), Tone::Live);
-        assert_eq!(tone("Ready", true), Tone::Warn);
-        assert_eq!(tone("Checking…", false), Tone::Warn);
-        assert_eq!(tone("Device disconnected", false), Tone::Warn);
+        assert_eq!(tone("Off"), Tone::Off);
+        assert_eq!(tone("Live"), Tone::On);
+        assert_eq!(tone("Ready"), Tone::On);
+        assert_eq!(tone("Playing its own playlist"), Tone::On);
+        assert_eq!(
+            tone("On the control display — showing a rehearsal window"),
+            Tone::On
+        );
+        assert_eq!(tone("Checking…"), Tone::Checking);
+        assert_eq!(tone("No display chosen"), Tone::Fault);
+        assert_eq!(tone("Device disconnected"), Tone::Fault);
     }
 
     #[test]
-    fn subtitles_drop_a_live_status_and_repeats() {
+    fn status_lines_say_the_state_first_and_nothing_twice() {
         assert_eq!(
-            subtitle(
-                Some("DeckLink Duo (2)"),
-                "Video card",
-                "Device disconnected",
-                false
-            ),
-            "DeckLink Duo (2) · Device disconnected"
+            status_line("Device disconnected", "DeckLink Duo (2)"),
+            "Device disconnected · DeckLink Duo (2)"
         );
-        assert_eq!(subtitle(None, "NDI", "Ready", true), "NDI");
-        assert_eq!(subtitle(None, "Syphon", "Syphon", false), "Syphon");
-        assert_eq!(subtitle(None, "Screen", "", false), "Screen");
+        assert_eq!(status_line("Ready", "NDI"), "On · NDI");
+        assert_eq!(status_line("Off", "NDI"), "Off · NDI");
+        assert_eq!(
+            status_line("No display chosen", "No display chosen"),
+            "No display"
+        );
+        assert_eq!(
+            status_line("Display not connected", "EPSON · not connected"),
+            "EPSON · not connected"
+        );
     }
 
     #[test]

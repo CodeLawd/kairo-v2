@@ -110,11 +110,7 @@ pub fn page(
 }
 
 pub fn quiet(id: &'static str, label: &'static str, disabled: bool) -> Button {
-    Button::new(id)
-        .cursor_pointer()
-        .ghost()
-        .label(label)
-        .disabled(disabled)
+    Button::new(id).ghost().label(label).disabled(disabled)
 }
 
 pub fn primary(
@@ -125,7 +121,6 @@ pub fn primary(
     cx: &gpui_kit::App,
 ) -> Button {
     Button::new(id)
-        .cursor_pointer()
         .custom(
             ButtonCustomVariant::new(cx)
                 .color(ob.cta.0)

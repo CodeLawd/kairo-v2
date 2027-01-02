@@ -41,8 +41,8 @@ impl PanelSide {
     /// `OPERATOR_PANEL_DEFAULTS`.
     pub fn default_width(self) -> f32 {
         match self {
-            PanelSide::Left => 280.0,
-            PanelSide::Right => 460.0,
+            PanelSide::Left => 248.0,
+            PanelSide::Right => 380.0,
         }
     }
 
@@ -57,8 +57,8 @@ impl PanelSide {
     /// Earlier startup sizes, treated as unset so the new defaults land once.
     fn legacy_defaults(self) -> &'static [f32] {
         match self {
-            PanelSide::Left => &[240.0],
-            PanelSide::Right => &[320.0],
+            PanelSide::Left => &[240.0, 280.0],
+            PanelSide::Right => &[320.0, 460.0],
         }
     }
 
@@ -193,16 +193,16 @@ mod tests {
     #[test]
     fn stored_widths_normalize_like_electron() {
         let n = |side, v: Option<Value>| normalize_panel_width(side, v.as_ref());
-        assert_eq!(n(PanelSide::Right, None), 460.0);
-        assert_eq!(n(PanelSide::Right, Some(json!("abc"))), 460.0);
+        assert_eq!(n(PanelSide::Right, None), 380.0);
+        assert_eq!(n(PanelSide::Right, Some(json!("abc"))), 380.0);
         assert_eq!(
             n(PanelSide::Right, Some(json!("320"))),
-            460.0,
+            380.0,
             "legacy default"
         );
         assert_eq!(
             n(PanelSide::Left, Some(json!("240"))),
-            280.0,
+            248.0,
             "legacy default"
         );
         assert_eq!(n(PanelSide::Right, Some(json!("500"))), 500.0);
@@ -212,7 +212,7 @@ mod tests {
             180.0,
             "Number('') is 0"
         );
-        assert_eq!(n(PanelSide::Left, Some(json!(true))), 280.0);
+        assert_eq!(n(PanelSide::Left, Some(json!(true))), 248.0);
     }
 
     #[test]
@@ -221,7 +221,7 @@ mod tests {
         save_panel_width(&state, PanelSide::Left, 333.0);
         assert_eq!(state.get(TRANSCRIPT_WIDTH_KEY), Some(json!("333")));
         assert_eq!(load_panel_width(&state, PanelSide::Left), 333.0);
-        assert_eq!(load_panel_width(&state, PanelSide::Right), 460.0);
+        assert_eq!(load_panel_width(&state, PanelSide::Right), 380.0);
     }
 
     #[test]

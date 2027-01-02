@@ -634,12 +634,10 @@ impl Render for SermonReview {
                         .px(px(6.))
                         .flex()
                         .items_center()
-                        .rounded(px(4.))
-                        .border_1()
-                        .border_color(gpui_kit::Hsla::from(gpui_kit::rgb(0x4f6888)).opacity(0.25))
-                        .bg(gpui_kit::rgb(0xdce5f0))
-                        .text_color(gpui_kit::rgb(0x313e4c))
-                        .text_size(px(11.))
+                        .rounded(radius::sm())
+                        .bg(k.sermon_mark)
+                        .text_color(paper.text_primary)
+                        .text_size(text::LABEL.size)
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(div().truncate().child(format!("→ {}", names.join(" · "))))
                         .into_any_element()
@@ -654,7 +652,6 @@ impl Render for SermonReview {
             .gap_5()
             .px_6()
             .py_3()
-            .bg(k.surface_elevated)
             .border_b_1()
             .border_color(k.surface_border)
             .child(
@@ -670,7 +667,6 @@ impl Render for SermonReview {
             )
             .child(
                 Button::new(ids::CLOSE)
-                    .cursor_pointer()
                     .ghost()
                     .small()
                     .icon(Icon::new(KairoIcon::X))
@@ -748,11 +744,10 @@ impl Render for SermonReview {
                                 .justify_between()
                                 .gap_3()
                                 .text_size(text::XS.size)
-                                .text_color(k.destructive)
+                                .text_color(k.danger_text)
                                 .child(div().flex_1().child(error))
                                 .child(
                                     Button::new(ids::RETRY)
-                                        .cursor_pointer()
                                         .outline()
                                         .small()
                                         .label("Retry scan")
@@ -808,9 +803,6 @@ impl Render for SermonReview {
                 v_flex()
                     .id(ids::EMPTY)
                     .test_support()
-                    .m_1()
-                    .rounded(radius::lg())
-                    .bg(k.surface_secondary)
                     .px_4()
                     .py_6()
                     .items_center()
@@ -868,15 +860,16 @@ impl Render for SermonReview {
                             .aria_selected(on)
                             .items_start()
                             .gap_3()
-                            .rounded(radius::lg())
+                            .rounded(radius::sm())
                             .px_3()
                             .py_2()
-                            .cursor_pointer()
+                            .tab_index(0)
+                            .focus_visible(|s| s.border_1().border_color(k.focus_ring()))
                             .map(|d| {
                                 if on {
-                                    d.bg(k.row_fill(false))
+                                    d.bg(k.row_selected())
                                 } else {
-                                    d.hover(|s| s.bg(k.surface_tertiary))
+                                    d.hover(|s| s.bg(k.ink(0.05))).active(|s| s.bg(k.ink(0.1)))
                                 }
                             })
                             .when(busy, |d| d.opacity(0.6).on_click(|_, _, _| {}))
@@ -944,31 +937,21 @@ impl Render for SermonReview {
                     .px_4()
                     .py_3()
                     .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .child(
-                                h_flex()
-                                    .gap_1()
-                                    .text_size(text::SM.size)
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(k.text_primary)
-                                    .child("Detected scripture")
-                                    .child(
-                                        div()
-                                            .text_size(text::XS.size)
-                                            .font_weight(FontWeight::NORMAL)
-                                            .text_color(k.text(TextStep::T500))
-                                            .child(count.to_string()),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .mt_1()
-                                    .text_size(text::XS.size)
-                                    .text_color(k.text(TextStep::T500))
-                                    .child("Select a reference to find it in the notes."),
-                            ),
+                        v_flex().flex_1().min_w_0().child(
+                            h_flex()
+                                .gap_1()
+                                .text_size(text::SM.size)
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(k.text_primary)
+                                .child("Detected scripture")
+                                .child(
+                                    div()
+                                        .text_size(text::XS.size)
+                                        .font_weight(FontWeight::NORMAL)
+                                        .text_color(k.text(TextStep::T500))
+                                        .child(count.to_string()),
+                                ),
+                        ),
                     )
                     .child(
                         h_flex()
@@ -976,7 +959,6 @@ impl Render for SermonReview {
                             .gap_1()
                             .child(
                                 Button::new(ids::PREV)
-                                    .cursor_pointer()
                                     .ghost()
                                     .small()
                                     .icon(Icon::new(KairoIcon::ArrowUp))
@@ -989,7 +971,6 @@ impl Render for SermonReview {
                             )
                             .child(
                                 Button::new(ids::NEXT)
-                                    .cursor_pointer()
                                     .ghost()
                                     .small()
                                     .icon(Icon::new(KairoIcon::ArrowDown))
@@ -1011,7 +992,6 @@ impl Render for SermonReview {
                         .when(filtering, |i| {
                             i.suffix(
                                 Button::new(ids::CLEAR_SEARCH)
-                                    .cursor_pointer()
                                     .ghost()
                                     .xsmall()
                                     .icon(Icon::new(KairoIcon::X))
@@ -1070,7 +1050,6 @@ impl Render for SermonReview {
                     .gap_2p5()
                     .child(
                         Button::new(ids::CANCEL)
-                            .cursor_pointer()
                             .secondary()
                             .label("Cancel")
                             .disabled(self.confirming)
@@ -1078,7 +1057,6 @@ impl Render for SermonReview {
                     )
                     .child(
                         Button::new(ids::CREATE)
-                            .cursor_pointer()
                             .primary()
                             .when(self.confirming, |b| b.icon(Icon::new(KairoIcon::Loader)))
                             .label(if self.confirming {

@@ -86,3 +86,18 @@ fn clicker_defaults_can_be_overridden_and_modifiers_are_exact() {
     event.key = "Shift";
     assert_eq!(shortcut_from_event(&event), None);
 }
+
+#[test]
+fn a_key_the_operator_chose_beats_the_search_default() {
+    use kairo_domain::settings::{ShortcutBindings, ShortcutCommand};
+    let mut bindings = ShortcutBindings::default();
+    assert_eq!(
+        kairo_domain::keyboard_shortcuts::command_for_shortcut("Mod+k", &bindings),
+        Some(ShortcutCommand::Search)
+    );
+    bindings.clear = Some(vec!["Mod+k".into()]);
+    assert_eq!(
+        kairo_domain::keyboard_shortcuts::command_for_shortcut("Mod+k", &bindings),
+        Some(ShortcutCommand::Clear)
+    );
+}

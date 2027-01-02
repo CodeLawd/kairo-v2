@@ -500,14 +500,26 @@ impl Scripture {
     /// The active card is on the screens: sent from here, and not replaced
     /// since by another verse, a song or a slide.
     pub fn cue(&self) -> bool {
+        let card = rows::card_at(&self.rows, self.active);
         self.cue
-            && self.on_screen.as_ref().is_none_or(|shown| {
-                let card = rows::card_at(&self.rows, self.active);
-                let first = card.and_then(|c| c.result.verses.first());
-                shown.as_ref().zip(first).is_some_and(|(at, v)| {
-                    at.book == v.book && at.chapter == v.chapter && at.verse == v.verse
-                })
-            })
+            && match &self.on_screen {
+                Some(shown) => {
+                    let first = card.and_then(|c| c.result.verses.first());
+                    shown.as_ref().zip(first).is_some_and(|(at, v)| {
+                        at.book == v.book && at.chapter == v.chapter && at.verse == v.verse
+                    })
+                }
+                // No word from the screens yet: a send under way or failed is not live.
+                None => !card.is_some_and(|c| {
+                    matches!(c.send_status, SendStatus::Sending | SendStatus::Error)
+                }),
+            }
+    }
+    /// The card → sends while one is live.
+    pub fn next_card(&self) -> Option<usize> {
+        self.cue()
+            .then(|| rows::grid_move(&self.rows, self.active, GridKey::Right))
+            .flatten()
     }
     pub fn focus(&self) -> bool {
         self.focus
@@ -700,11 +712,11 @@ impl Scripture {
         let t = &self.translation;
         Some(if option.and_then(|o| o.downloadable).unwrap_or(false) {
             format!(
-                "{t} is the default but isn't installed yet. Download it in Settings → Scripture, or check managed Bible access in Account → Licence & Devices."
+                "{t} is the default but isn't installed yet. Download it in Settings → Scripture, or check managed Bible access in Account → Licence and devices."
             )
         } else {
             format!(
-                "{t} is the default, but its text requires managed Bible access. Check Account → Licence & Devices."
+                "{t} is the default, but its text requires managed Bible access. Check Account → Licence and devices."
             )
         })
     }

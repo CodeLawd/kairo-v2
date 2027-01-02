@@ -208,7 +208,7 @@ fn click(cx: &mut TestAppContext, opened: &Opened, id: &'static str) {
 }
 
 #[gpui_kit::test]
-fn each_lit_layer_clears_alone_and_the_strip_waits(cx: &mut TestAppContext) {
+fn each_lit_layer_clears_alone_and_no_press_is_lost(cx: &mut TestAppContext) {
     setup(cx);
     let backend = Fake::new(true);
     backend.edit(|s| {
@@ -234,10 +234,13 @@ fn each_lit_layer_clears_alone_and_the_strip_waits(cx: &mut TestAppContext) {
         backend.commands(),
         vec![OperatorCommand::Clear(Layer::Messages)]
     );
-    // Busy: every button waits for the request.
-    assert!(disabled(cx, &opened, "clear-camera"));
+    // A second clear goes out while the first is still running.
+    assert!(!disabled(cx, &opened, "clear-camera"));
     click(cx, &opened, "clear-camera");
-    assert_eq!(backend.commands().len(), 1, "a busy strip ignores clicks");
+    assert_eq!(
+        backend.commands().last(),
+        Some(&OperatorCommand::Clear(Layer::Camera))
+    );
 
     // The program follows; the message layer goes dark on the next read.
     backend.edit(|s| s.live.program.message = None);
@@ -472,7 +475,7 @@ fn panel_widths_persist_in_ui_state(cx: &mut TestAppContext) {
     let rail_width =
         |cx: &mut TestAppContext| cx.update(|cx| cx.global::<ui_operator::rail::RailWidth>().0);
     // A legacy default is treated as unset.
-    assert_eq!(rail_width(cx), 460.0);
+    assert_eq!(rail_width(cx), 380.0);
 
     cx.update_window(opened.handle, |_, window, cx| {
         window.click("live-rail-edge", cx);
@@ -480,8 +483,8 @@ fn panel_widths_persist_in_ui_state(cx: &mut TestAppContext) {
     })
     .unwrap();
     cx.run_until_parked();
-    assert_eq!(rail_width(cx), 476.0);
-    assert_eq!(state.get(PREVIEW_WIDTH_KEY), Some(json!("476")));
+    assert_eq!(rail_width(cx), 396.0);
+    assert_eq!(state.get(PREVIEW_WIDTH_KEY), Some(json!("396")));
 
     cx.update_window(opened.handle, |_, window, cx| {
         window.render_frame(cx);
@@ -493,9 +496,9 @@ fn panel_widths_persist_in_ui_state(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(
         opened.workspace.read_with(cx, |w, _| w.transcript_width()),
-        312.0
+        280.0
     );
-    assert_eq!(state.get(TRANSCRIPT_WIDTH_KEY), Some(json!("312")));
+    assert_eq!(state.get(TRANSCRIPT_WIDTH_KEY), Some(json!("280")));
 }
 
 #[gpui_kit::test]

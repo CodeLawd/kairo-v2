@@ -332,7 +332,6 @@ impl Shell {
                         .rounded(px(4.))
                         .px_2()
                         .py(px(2.))
-                        .cursor_pointer()
                         .hover(move |s| s.bg(hover))
                         .on_click(cx.listener(|this, _, _, cx| this.retry_bootstrap(cx)))
                         .child(Icon::new(KairoIcon::RefreshCw).size(px(11.)))
@@ -347,7 +346,6 @@ impl Shell {
                         .flex_shrink_0()
                         .rounded(px(4.))
                         .p(px(2.))
-                        .cursor_pointer()
                         .hover(move |s| s.bg(hover))
                         .on_click(cx.listener(|this, _, _, cx| this.dismiss_startup_warning(cx)))
                         .child(Icon::new(KairoIcon::X).size(px(13.))),

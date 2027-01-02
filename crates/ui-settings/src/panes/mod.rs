@@ -1,6 +1,6 @@
 //! Each pane's state and drawing, as `impl SettingsWindow` blocks: General,
 //! Verses on screen, Scripture (with the Bible library and verse timing),
-//! Audio, Keyboard Shortcuts and Account. Licence & Devices is 073's
+//! Audio, Keyboard Shortcuts and Account. Licence and devices is 073's
 //! `LicensePanel`.
 
 mod account;

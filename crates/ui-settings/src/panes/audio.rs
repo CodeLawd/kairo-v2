@@ -36,7 +36,7 @@ pub mod ids {
     pub const NO_INPUTS: &str = "settings-audio-none";
     /// The meter.
     pub const METER: &str = "settings-audio-meter";
-    /// "Live".
+    /// "Listening".
     pub const LIVE: &str = "settings-audio-live";
     /// The capture error.
     pub const ERROR: &str = "settings-audio-error";
@@ -250,13 +250,12 @@ impl SettingsWindow {
             .child(
                 div()
                     .flex_1()
-                    .text_size(text::SM.size)
+                    .text_size(text::XS.size)
                     .text_color(k.text_primary)
                     .child("Listen to"),
             )
             .child(
                 Button::new(ids::CHANNEL)
-                    .cursor_pointer()
                     .outline()
                     .small()
                     .w(px(180.))
@@ -327,17 +326,20 @@ impl SettingsWindow {
                         .w_full()
                         .gap_3()
                         .items_center()
-                        .rounded(radius::md())
-                        .px_2()
-                        .py(px(7.))
-                        .text_size(text::SM.size)
-                        .cursor_pointer()
+                        .rounded(radius::sm())
+                        .border_1()
+                        .border_color(gpui_kit::transparent_black())
+                        .focus_visible(|s| s.border_color(k.focus_ring()))
+                        .px(px(7.))
+                        .py(px(6.))
+                        .text_size(text::XS.size)
                         .map(|this| {
                             if active {
-                                this.bg(k.row_fill(false)).text_color(k.row_text(false))
+                                this.bg(k.row_selected()).text_color(k.text_primary)
                             } else {
                                 this.text_color(k.text(TextStep::T200))
-                                    .hover(|s| s.bg(k.surface_tertiary))
+                                    .hover(|s| s.bg(k.ink(0.05)))
+                                    .active(|s| s.bg(k.ink(0.1)))
                             }
                         })
                         .child(
@@ -385,8 +387,8 @@ impl SettingsWindow {
             .children((0..METER_SEGMENTS).map(|i| {
                 let color = match segments[i] {
                     Segment::Off => k.ink(0.1),
-                    Segment::Ok => k.hue(kairo_ui_kit::Hue::Green),
-                    Segment::Warn => k.hue(kairo_ui_kit::Hue::Amber),
+                    Segment::Ok => k.success_text,
+                    Segment::Warn => k.warning,
                     Segment::Clip => k.destructive,
                 };
                 // Full height: the row centres its children, and a segment
@@ -423,7 +425,7 @@ impl SettingsWindow {
                             .pb_1()
                             .pt(px(10.))
                             .text_size(text::LABEL.size)
-                            .text_color(k.text(TextStep::T600))
+                            .text_color(k.text(TextStep::T500))
                             .child(div().flex_1().child("Name"))
                             .child(div().w(px(88.)).child("Type")),
                     )
@@ -439,7 +441,7 @@ impl SettingsWindow {
                                     .justify_between()
                                     .child(
                                         div()
-                                            .text_size(text::SM.size)
+                                            .text_size(text::XS.size)
                                             .text_color(k.text_primary)
                                             .child("Input level"),
                                     )
@@ -449,8 +451,8 @@ impl SettingsWindow {
                                                 .id(ids::LIVE)
                                                 .test_support()
                                                 .text_size(text::LABEL.size)
-                                                .text_color(k.text(TextStep::T600))
-                                                .child("Live"),
+                                                .text_color(k.text(TextStep::T400))
+                                                .child("Listening"),
                                         )
                                     }),
                             )
@@ -477,63 +479,39 @@ impl SettingsWindow {
             .find(|(value, _)| *value == saved)
             .map_or_else(|| "System Default".to_owned(), |(_, label)| label.clone());
         let entity = cx.entity();
-        let output = v_flex()
-            .gap_2()
-            .child(
-                div()
-                    .id("pref-group-Output")
-                    .role(Role::Heading)
-                    .px_0p5()
-                    .text_size(text::LABEL.size)
-                    .text_color(k.text(TextStep::T500))
-                    .child("Output"),
-            )
-            .child(
-                v_flex()
-                    .gap_2()
-                    .rounded(radius::xl())
-                    .bg(k.surface_secondary)
-                    .p(px(14.))
-                    .child(
-                        div()
-                            .text_size(text::XS.size)
-                            .font_weight(gpui_kit::FontWeight::MEDIUM)
-                            .text_color(k.text(TextStep::T300))
-                            .child("Playback device"),
-                    )
-                    .child(
-                        Button::new(ids::OUTPUT)
-                            .cursor_pointer()
-                            .outline()
-                            .small()
-                            .w_full()
-                            .label(current)
-                            .dropdown_caret(true)
-                            .accessibility_label("Playback device")
-                            .popover_trigger()
-                            .dropdown_menu(move |mut menu, _, _| {
-                                for (value, label) in &choices {
-                                    let entity = entity.clone();
-                                    let value = value.clone();
-                                    menu = menu.item(
-                                        PopupMenuItem::new(label.clone())
-                                            .checked(value == saved)
-                                            .on_click(move |_, _, cx| {
-                                                let value = value.clone();
-                                                entity.update(cx, |this, cx| {
-                                                    this.pick_output(value, cx)
-                                                })
-                                            }),
-                                    );
-                                }
-                                menu
-                            }),
-                    )
-                    .child(widgets::muted(
-                        "Routes music, video and live input sound to this device.",
-                        cx,
-                    )),
-            );
+        let output = widgets::group(
+            Some("Output"),
+            None,
+            vec![widgets::stacked(
+                "Playback device",
+                Some("Plays music, video and live input sound."),
+                Button::new(ids::OUTPUT)
+                    .outline()
+                    .small()
+                    .w_full()
+                    .label(current)
+                    .dropdown_caret(true)
+                    .accessibility_label("Playback device")
+                    .popover_trigger()
+                    .dropdown_menu(move |mut menu, _, _| {
+                        for (value, label) in &choices {
+                            let entity = entity.clone();
+                            let value = value.clone();
+                            menu = menu.item(
+                                PopupMenuItem::new(label.clone())
+                                    .checked(value == saved)
+                                    .on_click(move |_, _, cx| {
+                                        let value = value.clone();
+                                        entity.update(cx, |this, cx| this.pick_output(value, cx))
+                                    }),
+                            );
+                        }
+                        menu
+                    }),
+                cx,
+            )],
+            cx,
+        );
 
         v_flex()
             .gap_3()

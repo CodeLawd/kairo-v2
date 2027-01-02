@@ -295,6 +295,10 @@ pub struct Lyrics {
     /// from the same slide once something else has been up.
     on_screen: bool,
     pushing: Option<usize>,
+    /// The slide whose send failed last, until the next one.
+    not_sent: Option<(String, usize)>,
+    /// Next (+) and Previous (-) presses made while a slide was being sent.
+    queued_steps: isize,
     push_seq: u64,
     zoom: f32,
     slide_picks: Picks<usize>,
@@ -381,6 +385,8 @@ impl Lyrics {
             flow: Flow::default(),
             on_screen: true,
             pushing: None,
+            not_sent: None,
+            queued_steps: 0,
             push_seq: 0,
             zoom: crate::grid::ZOOM_DEFAULT,
             slide_picks: Picks::default(),
@@ -1781,6 +1787,13 @@ impl Lyrics {
     pub fn pushing(&self) -> Option<usize> {
         self.pushing
     }
+    /// The slide of `song` that could not be sent, while its error shows.
+    pub fn not_sent_slide_of(&self, song: &str) -> Option<usize> {
+        self.not_sent
+            .as_ref()
+            .filter(|(id, _)| self.error.is_some() && id == song)
+            .map(|(_, slide)| *slide)
+    }
     pub fn zoom(&self) -> f32 {
         self.zoom
     }
@@ -1852,6 +1865,7 @@ impl Lyrics {
         self.push_seq += 1;
         let seq = self.push_seq;
         self.pushing = Some(index);
+        self.not_sent = None;
         self.error = None;
         let mut flow = self.flow.clone();
         if let Some(song) = self.song(&song_id) {
@@ -1893,7 +1907,18 @@ impl Lyrics {
                         this.live = now;
                         this.flow = flow;
                     }
-                    Err(e) => this.error = Some(clean_error(&e)),
+                    Err(e) => {
+                        this.queued_steps = 0;
+                        this.not_sent = Some((song_id, index));
+                        this.error = Some(clean_error(&e));
+                    }
+                }
+                if this.pushing.is_none() && this.queued_steps != 0 {
+                    let forward = this.queued_steps > 0;
+                    this.queued_steps -= this.queued_steps.signum();
+                    if this.arrow(forward, cx).is_none() {
+                        this.queued_steps = 0;
+                    }
                 }
                 cx.notify();
             });
@@ -2035,11 +2060,30 @@ impl Lyrics {
         )
     }
 
-    /// ← → ↑ ↓: step from what is live, across playlist songs.
+    /// ← → ↑ ↓: step from what is live, across playlist songs. A press while
+    /// a slide is being sent is kept and runs as soon as it lands.
     pub fn arrow(&mut self, forward: bool, cx: &mut Context<Self>) -> Option<crate::grid::Step> {
-        if self.busy || self.pushing.is_some() || self.quick_edit.is_some() {
+        if self.busy || self.quick_edit.is_some() {
             return None;
         }
+        if self.pushing.is_some() {
+            self.queued_steps += if forward { 1 } else { -1 };
+            return None;
+        }
+        let step = self.step(forward)?;
+        self.push(step.song.clone(), step.slide, !forward, cx);
+        Some(step)
+    }
+
+    /// The slide the next → sends, or `None` when a press would do nothing now.
+    pub fn next_step(&self) -> Option<crate::grid::Step> {
+        if self.busy || self.quick_edit.is_some() || self.pushing.is_some() {
+            return None;
+        }
+        self.step(true)
+    }
+
+    fn step(&self, forward: bool) -> Option<crate::grid::Step> {
         let selected = self.selected.clone()?;
         let live = self.live.clone().filter(|(id, _)| self.song(id).is_some());
         let step = match &live {
@@ -2054,19 +2098,17 @@ impl Lyrics {
             }
             None => None,
         };
-        let step = match step {
-            Some(step) => step,
-            None if forward && live.is_some() => return None,
+        match step {
+            Some(step) => Some(step),
+            None if forward && live.is_some() => None,
             None => crate::grid::step(
                 live.as_ref().map(|(s, i)| (s.as_str(), *i)),
                 &selected,
                 &self.playlist_counts(),
                 |id| self.song(id).map_or(0, crate::grid::slide_count),
                 forward,
-            )?,
-        };
-        self.push(step.song.clone(), step.slide, !forward, cx);
-        Some(step)
+            ),
+        }
     }
 
     /// Whether a section's letter or digit may put it live.

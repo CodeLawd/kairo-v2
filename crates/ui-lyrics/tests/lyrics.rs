@@ -1372,6 +1372,22 @@ fn many(n: usize) -> LyricsSnapshot {
 }
 
 #[gpui_kit::test]
+fn a_long_playlist_draws_only_the_songs_on_show(cx: &mut TestAppContext) {
+    let mut snapshot = many(40);
+    let all: Vec<String> = snapshot.songs.iter().map(|s| s.id.clone()).collect();
+    let all: Vec<&str> = all.iter().map(String::as_str).collect();
+    snapshot.setlists.lists = vec![list("p", "Sunday", &all)];
+    let opened = open(cx, Core::new(snapshot));
+    act(cx, &opened, |m, cx| m.select_setlist("p".into(), cx));
+    draw(cx, &opened);
+    assert!(exists(cx, &opened, &song_ids::other_slide("s00001", 0)));
+    assert!(!exists(cx, &opened, &song_ids::other_slide("s00039", 0)));
+    // The room is kept: the last song's band sits below all the others, as it
+    // does when every slide is built.
+    assert!(exists(cx, &opened, &song_ids::divider("s00039")));
+}
+
+#[gpui_kit::test]
 fn five_thousand_songs_draw_only_the_visible_rows(cx: &mut TestAppContext) {
     let started = Instant::now();
     let opened = open(cx, Core::new(many(5000)));
@@ -1500,6 +1516,21 @@ fn open_song(cx: &mut TestAppContext, core: Arc<Core>, id: &str) -> Opened {
     let id = id.to_owned();
     act(cx, &opened, |m, cx| m.select_song(id, cx));
     opened
+}
+
+#[gpui_kit::test]
+fn next_pressed_while_a_slide_is_being_sent_is_kept(cx: &mut TestAppContext) {
+    let core = grid_core();
+    let opened = open_song(cx, core.clone(), "x");
+    // All in one turn: the first slide is still on its way.
+    act(cx, &opened, |m, cx| {
+        for _ in 0..3 {
+            m.arrow(true, cx);
+        }
+    });
+    cx.run_until_parked();
+    let sent: Vec<usize> = pushes(&core).into_iter().map(|(_, i)| i).collect();
+    assert_eq!(sent, [0, 1, 2]);
 }
 
 #[gpui_kit::test]
@@ -1636,6 +1667,28 @@ fn a_failed_push_shows_the_error_and_keeps_the_old_live_slide(cx: &mut TestAppCo
         Some("No screens are on".into())
     );
     assert_eq!(read(cx, &opened, |m| m.live_slide_of("x")), Some(0));
+    assert_eq!(read(cx, &opened, |m| m.not_sent_slide_of("x")), Some(1));
+}
+
+#[gpui_kit::test]
+fn next_marks_the_slide_the_right_arrow_sends(cx: &mut TestAppContext) {
+    let core = grid_core();
+    let opened = open_song(cx, core.clone(), "x");
+    focus_song(cx, &opened);
+    loop {
+        let sent = pushes(&core).len();
+        let next = read(cx, &opened, |m| m.next_step());
+        press(cx, &opened, "right");
+        let now = pushes(&core);
+        match next {
+            Some(step) => assert_eq!(now.last(), Some(&(step.song, step.slide))),
+            None => {
+                assert!(sent > 1, "the first slide is next while nothing is live");
+                assert_eq!(now.len(), sent, "nothing is marked after the last slide");
+                break;
+            }
+        }
+    }
 }
 
 #[gpui_kit::test]

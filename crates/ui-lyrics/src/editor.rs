@@ -569,7 +569,6 @@ impl SongEditor {
         let entity = cx.entity();
         let label = block.label.clone();
         let gutter = Button::new(SharedString::from(ids::gutter(b)))
-            .cursor_pointer()
             .ghost()
             .xsmall()
             .label(label.clone())
@@ -666,7 +665,6 @@ impl SongEditor {
                             .child(div().flex_1().child(format!("{n}.")))
                             .child(
                                 Button::new(SharedString::from(ids::slide_menu(key)))
-                                    .cursor_pointer()
                                     .ghost()
                                     .xsmall()
                                     .icon(Icon::new(KairoIcon::ChevronDown))
@@ -743,10 +741,9 @@ impl SongEditor {
             .collect();
         h_flex()
             .items_stretch()
-            .overflow_hidden()
-            .rounded(radius::md())
-            .bg(k.surface_secondary)
-            .child(v_flex().w(px(4.)).flex_none().bg(color))
+            .gap_2()
+            // The section's colour runs down its slides, with no box round them.
+            .child(v_flex().w(px(2.)).flex_none().bg(color))
             .child(
                 v_flex()
                     .flex_1()
@@ -802,10 +799,6 @@ impl Render for SongEditor {
                     .role(Role::Alert)
                     .mx_4()
                     .mb_2()
-                    .rounded(radius::lg())
-                    .bg(k.tints.red)
-                    .px_3p5()
-                    .py_2p5()
                     .text_size(text::XS.size)
                     .text_color(k.danger_text)
                     .child(e)
@@ -830,7 +823,7 @@ impl Render for SongEditor {
                                     .gap_3()
                                     .pt_1()
                                     .child(
-                                        Button::new(ids::ADD_SECTION).cursor_pointer()
+                                        Button::new(ids::ADD_SECTION)
                                             .ghost()
                                             .small()
                                             .icon(Icon::new(KairoIcon::Plus))
@@ -852,7 +845,7 @@ impl Render for SongEditor {
                                         div()
                                             .ml_auto()
                                             .text_size(text::LABEL.size)
-                                            .text_color(k.text(TextStep::T600))
+                                            .text_color(k.text(TextStep::T500))
                                             .child("⌥↵ new slide · Backspace at the start joins it to the one above"),
                                     ),
                             ),

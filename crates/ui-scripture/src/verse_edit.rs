@@ -24,7 +24,7 @@ use kairo_domain::scripture::ScriptureVerse;
 use kairo_domain::scripture::query::{VERSE_LABEL_KEY, verse_reference, verse_reference_line};
 use kairo_ui_kit::components::modal::{MovableDialog, MovableDialogEvent};
 use kairo_ui_kit::components::section_heading;
-use kairo_ui_kit::tokens::{TextStep, radius, text};
+use kairo_ui_kit::tokens::{Step, TextStep, radius, text};
 use kairo_ui_kit::{KairoIcon, KairoThemeExt};
 
 use crate::card::{VerseCard, verse_text_style};
@@ -564,21 +564,29 @@ impl VerseEditor {
                     .id(SharedString::from(ids::verse(i)))
                     .test_support()
                     .role(Role::Button)
-                    .aria_label(match &piece {
-                        Some(p) => format!("{}, part {p}", part.label),
-                        None => part.label.clone(),
-                    })
+                    .aria_label(format!(
+                        "{}{}{}",
+                        part.label,
+                        piece
+                            .as_ref()
+                            .map_or_else(String::new, |p| format!(", part {p}")),
+                        if edited { ", edited" } else { "" }
+                    ))
+                    .aria_selected(selected)
+                    .tab_index(0)
+                    .focus_visible(|s| s.border_1().border_color(k.focus_ring()))
                     .w_full()
                     .items_start()
                     .gap_2()
                     .px_2()
                     .py_1p5()
-                    .rounded(radius::lg())
-                    .cursor_pointer()
+                    .rounded(radius::sm())
                     .when(selected, |d| {
-                        d.bg(k.row_fill(false)).text_color(k.row_text(false))
+                        d.bg(k.row_selected()).text_color(k.text_primary)
                     })
-                    .when(!selected, |d| d.hover(|s| s.bg(k.surface_tertiary)))
+                    .when(!selected, |d| {
+                        d.hover(|s| s.bg(k.ink(0.05))).active(|s| s.bg(k.ink(0.1)))
+                    })
                     .on_click(cx.listener(move |this, _, window, cx| this.select(i, window, cx)))
                     .child(
                         v_flex()
@@ -590,11 +598,12 @@ impl VerseEditor {
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .child(number),
                             )
-                            .children(
-                                piece.map(|p| {
-                                    div().text_size(text::MICRO.size).opacity(0.75).child(p)
-                                }),
-                            ),
+                            .children(piece.map(|p| {
+                                div()
+                                    .text_size(text::LABEL.size)
+                                    .text_color(k.text(TextStep::T400))
+                                    .child(p)
+                            })),
                     )
                     .child(
                         div()
@@ -612,7 +621,7 @@ impl VerseEditor {
                                 .mt_1()
                                 .size_1p5()
                                 .rounded_full()
-                                .bg(k.accent[5]),
+                                .bg(k.accent(Step::S300)),
                         )
                     })
             })
@@ -762,7 +771,6 @@ impl Render for VerseEditor {
                     .gap_2()
                     .child(
                         Button::new(ids::CANCEL)
-                            .cursor_pointer()
                             .ghost()
                             .small()
                             .label("Cancel")
@@ -770,7 +778,6 @@ impl Render for VerseEditor {
                     )
                     .child(
                         Button::new(ids::SAVE)
-                            .cursor_pointer()
                             .primary()
                             .small()
                             .label("Save")
@@ -796,7 +803,6 @@ impl Render for VerseEditor {
                     .gap_1()
                     .child(
                         Button::new(ids::SPLIT)
-                            .cursor_pointer()
                             .ghost()
                             .xsmall()
                             .icon(Icon::new(KairoIcon::Scissors))
@@ -807,7 +813,6 @@ impl Render for VerseEditor {
                     )
                     .child(
                         Button::new(ids::JOIN)
-                            .cursor_pointer()
                             .ghost()
                             .xsmall()
                             .label("Join with next")
@@ -816,7 +821,6 @@ impl Render for VerseEditor {
                     )
                     .child(
                         Button::new(ids::RESET)
-                            .cursor_pointer()
                             .ghost()
                             .xsmall()
                             .label("Undo changes")

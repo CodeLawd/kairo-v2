@@ -28,7 +28,7 @@ pub const CARD_MIN: f32 = 168.;
 pub const GAP_X: f32 = 14.;
 pub const GAP_Y: f32 = 12.;
 /// The name line under a card.
-pub const LABEL_HEIGHT: f32 = 22.;
+pub const LABEL_HEIGHT: f32 = 24.;
 /// How often paste availability is checked (Finder may copy files).
 pub const PASTE_POLL_MS: u64 = 2000;
 /// Keyboard resize step.

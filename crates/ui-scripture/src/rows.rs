@@ -6,6 +6,8 @@ use kairo_domain::scripture::ScriptureResult;
 use kairo_domain::scripture::query::{BookCompletion, expand_scripture_result};
 use serde_json::Value;
 
+use crate::card::{FRAME, LABEL_HEIGHT};
+
 /// `SendStatus`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SendStatus {
@@ -360,14 +362,13 @@ pub fn highlight(text: &str, query: &str) -> Vec<(String, bool)> {
 
 /// Gap between cards (`gap-3`).
 pub const CARD_GAP: f32 = 12.0;
-/// The black label bar under a slide (34 px, DECISIONS 113) plus the
-/// frame (1 px a side when live or picked).
-pub const CARD_CHROME: f32 = 34.0 + 2.0;
-/// A passage header bar (`min-h-9`) and its `mb-3`.
-pub const HEADER_HEIGHT: f32 = 36.0;
-pub const HEADER_GAP: f32 = 12.0;
-/// `pb-7` under each passage when there is more than one.
-pub const ROW_GAP: f32 = 28.0;
+/// The line under a slide plus the frame round it.
+pub const CARD_CHROME: f32 = LABEL_HEIGHT + FRAME * 2.0;
+/// A passage's heading, and the space under it.
+pub const HEADER_HEIGHT: f32 = 30.0;
+pub const HEADER_GAP: f32 = 4.0;
+/// Under each passage when there is more than one.
+pub const ROW_GAP: f32 = 16.0;
 
 /// One line of the grid: a passage header, or a run of cards.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -393,9 +394,9 @@ pub fn card_width(width: f32, cols: usize) -> f32 {
     ((width - CARD_GAP * (cols as f32 - 1.0)) / cols as f32).max(1.0)
 }
 
-/// A card's height: a 16:9 slide plus its label bar.
+/// A card's height: a 16:9 slide in its frame, plus the line under it.
 pub fn card_height(card_width: f32) -> f32 {
-    (card_width * 9.0 / 16.0).round() + CARD_CHROME
+    ((card_width - FRAME * 2.0).max(0.0) * 9.0 / 16.0).round() + CARD_CHROME
 }
 
 /// Whether a passage gets a header (several passages, or a note).

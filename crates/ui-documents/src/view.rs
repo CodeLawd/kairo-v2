@@ -40,14 +40,17 @@ use kairo_domain::documents::{
     documents_error_message, normalize_document_name, normalize_documents_settings,
 };
 use kairo_domain::keyboard_shortcuts::{
-    ShortcutKeyEvent, browser_key, command_for_shortcut, shortcut_from_event,
+    ShortcutKeyEvent, bindings_for, browser_key, command_for_shortcut, shortcut_from_event,
+    shortcut_label,
 };
 use kairo_domain::media::format_media_clock;
 use kairo_domain::settings::{ShortcutBindings, ShortcutCommand};
+use kairo_ui_kit::components::status::{self, key_cap, live_badge, next_tag, sending};
+use kairo_ui_kit::components::{ConfirmRequest, confirm};
 use kairo_ui_kit::components::{
     LibraryDragItem, LibraryKind, LibraryRow, LibrarySection, LibrarySectionEvent,
 };
-use kairo_ui_kit::tokens::{Hue, TextStep, radius, text};
+use kairo_ui_kit::tokens::{Hue, Step, TextStep, metrics, radius, text};
 use kairo_ui_kit::{KairoIcon, KairoThemeExt};
 use serde_json::json;
 use ui_media::MediaBackend;
@@ -66,6 +69,8 @@ use crate::model::{
 const SKIP: f64 = 5.;
 /// The seek bars' resolution.
 const SEEK_STEPS: f32 = 1000.;
+/// From this width the deck's title and its controls share one row.
+const ONE_ROW_TOOLBAR: f32 = 640.;
 
 /// Element ids, for tests.
 pub mod ids {
@@ -226,6 +231,11 @@ pub struct DocumentsPage {
     selected: Option<String>,
     page: usize,
     busy: bool,
+    /// The page being sent, and the Next (+) and Previous (-) presses since.
+    pushing: Option<usize>,
+    queued_steps: isize,
+    /// The page whose send failed last, until the next one.
+    not_sent: Option<(String, usize)>,
     status: String,
     error: Option<String>,
     renaming: Option<String>,
@@ -358,6 +368,9 @@ impl DocumentsPage {
             selected: None,
             page: 0,
             busy: false,
+            pushing: None,
+            queued_steps: 0,
+            not_sent: None,
             status: String::new(),
             error: None,
             renaming: None,
@@ -624,8 +637,10 @@ impl DocumentsPage {
         // Electron's live label says `Page` for decks too.
         let (id, name, unit) = (doc.id.clone(), doc.name.clone(), "Page");
         self.busy = true;
+        self.pushing = Some(target);
+        self.not_sent = None;
         self.error = None;
-        self.status = "Pushing…".into();
+        self.status = "Sending…".into();
         cx.notify();
         let call = ask(
             &self.backend,
@@ -638,6 +653,8 @@ impl DocumentsPage {
             let answer = call.await;
             let _ = this.update(cx, |this, cx| {
                 this.busy = false;
+                this.pushing = None;
+                let steps = std::mem::take(&mut this.queued_steps);
                 match answer {
                     Ok(DocumentsAnswer::Pushed { applied }) => {
                         let was_local = this.local.as_ref() == Some(&(id.clone(), target));
@@ -663,10 +680,14 @@ impl DocumentsPage {
                         }
                         this.restart_dwell(cx);
                         this.refresh_poll(cx);
+                        if steps != 0 {
+                            this.step(steps, cx);
+                        }
                     }
                     Ok(_) => this.status.clear(),
                     Err(e) => {
                         this.status.clear();
+                        this.not_sent = Some((id, target));
                         this.error = Some(clean(&e));
                     }
                 }
@@ -674,6 +695,12 @@ impl DocumentsPage {
             });
         })
         .detach();
+    }
+
+    /// The page the next → sends, or `None` when a press would do nothing now.
+    pub fn next_page(&self) -> Option<usize> {
+        let next = self.page + 1;
+        (!self.busy && next < self.current()?.pages.len()).then_some(next)
     }
 
     /// The live deck's page and page count, while one is live.
@@ -697,6 +724,10 @@ impl DocumentsPage {
         if self.selected.as_deref() != Some(id.as_str()) {
             self.selected = Some(id);
             self.renaming = None;
+        }
+        if self.pushing.is_some() {
+            self.queued_steps += delta;
+            return true;
         }
         self.page = page;
         let target = page as isize + delta;
@@ -726,13 +757,18 @@ impl DocumentsPage {
         true
     }
 
-    /// Clicker and keyboard paging.
+    /// Clicker and keyboard paging. Presses while a page is being sent add up
+    /// and go as one move once it lands.
     pub fn step(&mut self, delta: isize, cx: &mut Context<Self>) {
-        if self.current().is_none() || self.busy {
+        if self.pushing.is_some() {
+            self.queued_steps += delta;
             return;
         }
-        let target = self.page as isize + delta;
-        if target >= 0 {
+        let Some(last) = self.current().map(|d| d.pages.len() as isize - 1) else {
+            return;
+        };
+        let target = (self.page as isize + delta).clamp(0, last.max(0));
+        if target != self.page as isize {
             self.push(target as usize, cx);
         }
     }
@@ -1277,6 +1313,26 @@ impl DocumentsPage {
         .detach();
     }
 
+    /// Asks before a deck is deleted, by name.
+    fn ask_remove(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(name) = self.documents.iter().find(|d| d.id == id).map(|d| &d.name) else {
+            return;
+        };
+        let page = cx.entity();
+        confirm(
+            ConfirmRequest::new(format!("Delete “{name}”?"), "Delete")
+                .detail("The file you imported it from is not touched.")
+                .destructive(),
+            window,
+            cx,
+            move |ok, _, cx| {
+                if ok {
+                    page.update(cx, |p, cx| p.remove(id, cx));
+                }
+            },
+        );
+    }
+
     pub fn remove(&mut self, id: String, cx: &mut Context<Self>) {
         if self.busy {
             return;
@@ -1698,7 +1754,6 @@ impl Render for DocumentsPage {
                 .flex_none()
                 .px_4()
                 .py_2()
-                .bg(k.tints.red)
                 .text_size(text::XS.size)
                 .text_color(k.danger_text)
                 .child(e)
@@ -1741,7 +1796,21 @@ impl Render for DocumentsPage {
                                             .flex_1()
                                             .min_w_0()
                                             .min_h_0()
-                                            .children(self.render_header(cx))
+                                            .children(
+                                                // An open deck has it in its toolbar.
+                                                self.current()
+                                                    .is_none()
+                                                    .then(|| {
+                                                        self.render_header(cx).map(|header| {
+                                                            h_flex()
+                                                                .flex_none()
+                                                                .h(metrics::panel_header_height())
+                                                                .px_3p5()
+                                                                .child(header)
+                                                        })
+                                                    })
+                                                    .flatten(),
+                                            )
                                             .child(main),
                                     ),
                             )
@@ -1759,55 +1828,37 @@ impl DocumentsPage {
     fn render_header(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let k = *cx.kairo();
         let title = self.current().map(|d| {
-            h_flex()
-                .gap_1()
-                .min_w_0()
-                .child(
-                    div()
-                        .truncate()
-                        .text_color(k.text(TextStep::T200))
-                        .child(d.name.clone()),
-                )
-                .child(div().text_color(k.text(TextStep::T500)).child(format!(
-                    "· {}/{}",
-                    self.page + 1,
-                    d.pages.len()
-                )))
+            div()
+                .truncate()
+                .text_size(text::SM.size)
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(k.text_primary)
+                .child(d.name.clone())
         });
         let status = (self.busy && self.import.is_none() && !self.status.is_empty()).then(|| {
             div()
                 .id(ids::STATUS)
                 .test_support()
                 .truncate()
-                .text_color(k.accent(kairo_ui_kit::tokens::Step::S400))
+                .text_color(k.text(TextStep::T400))
                 .child(if self.canceling {
                     "Canceling…".to_string()
                 } else {
                     self.status.clone()
                 })
         });
-        let preview_only = (!self.busy && !self.status.is_empty()).then(|| {
-            div()
-                .truncate()
-                .text_color(k.text(TextStep::T400))
-                .child(self.status.clone())
-        });
-        if title.is_none() && status.is_none() && preview_only.is_none() {
+        if title.is_none() && status.is_none() {
             return None;
         }
         Some(
             h_flex()
                 .id(ids::HEADER)
                 .test_support()
-                .flex_none()
-                .h(px(28.))
-                .px_3()
                 .gap_3()
                 .min_w_0()
                 .text_size(text::XS.size)
                 .children(title)
                 .children(status)
-                .children(preview_only)
                 .into_any_element(),
         )
     }
@@ -1847,7 +1898,9 @@ impl DocumentsPage {
             ))
             .h_full()
             .min_h_0()
-            .bg(k.surface_secondary)
+            .bg(k.sidebar_list)
+            .border_r_1()
+            .border_color(k.surface_line)
             .child(
                 div().flex_none().px_3().pt_3().child(
                     h_flex()
@@ -1859,15 +1912,18 @@ impl DocumentsPage {
                         } else {
                             "Import slides"
                         })
+                        .tab_index(0)
                         .w_full()
-                        .gap_3()
-                        .px_3()
-                        .map(|d| if full { d.py_2p5() } else { d.py_1p5() })
-                        .rounded(radius::lg())
-                        .bg(k.surface_tertiary)
+                        .gap_2()
+                        .px_2p5()
+                        .py_1p5()
+                        .rounded(radius::base())
+                        .border_1()
+                        .border_color(k.surface_border)
+                        .focus_visible(|s| s.border_color(k.focus_ring()))
                         .when(!self.busy, |d| {
-                            d.cursor_pointer()
-                                .hover(|s| s.bg(k.surface_elevated))
+                            d.hover(|s| s.bg(k.ink(0.05)))
+                                .active(|s| s.bg(k.ink(0.1)))
                                 .on_click(move |_, _, cx| {
                                     page.update(cx, |p, cx| p.ask_import(None, cx))
                                 })
@@ -1877,35 +1933,21 @@ impl DocumentsPage {
                             // does nothing, as the pointer does.
                             d.opacity(0.7).on_click(|_, _, _| {})
                         })
-                        .child({
-                            let icon = Icon::new(if importing {
+                        .child(
+                            Icon::new(if importing {
                                 KairoIcon::Loader
                             } else {
                                 KairoIcon::Upload
-                            });
-                            if full {
-                                div()
-                                    .flex()
-                                    .flex_none()
-                                    .items_center()
-                                    .justify_center()
-                                    .size_8()
-                                    .rounded(radius::md())
-                                    .bg(k.control_accent)
-                                    .text_color(k.on_accent)
-                                    .child(icon)
-                                    .into_any_element()
-                            } else {
-                                icon.size_4().into_any_element()
-                            }
-                        })
+                            })
+                            .size_4(),
+                        )
                         .child(
                             v_flex()
                                 .min_w_0()
                                 .child(
                                     div()
-                                        .text_size(text::SM.size)
-                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_size(text::XS.size)
+                                        .font_weight(FontWeight::MEDIUM)
                                         .text_color(k.text_primary)
                                         .child(if importing {
                                             "Importing…"
@@ -1947,7 +1989,7 @@ impl DocumentsPage {
         let renaming = self.renaming.as_deref() == Some(d.id.as_str());
         let icon = div()
             .flex_none()
-            .opacity(0.6)
+            .text_color(k.text(TextStep::T500))
             .child(Icon::new(KairoIcon::FileText).size_3p5());
         if renaming {
             return h_flex()
@@ -1955,8 +1997,8 @@ impl DocumentsPage {
                 .px_1p5()
                 .py_1()
                 .mb_0p5()
-                .rounded(radius::sm())
-                .bg(k.row_fill(false))
+                .rounded(radius::base())
+                .bg(k.row_selected())
                 .child(icon)
                 .child(
                     div()
@@ -1975,6 +2017,10 @@ impl DocumentsPage {
                 .into_any_element();
         }
         let count = d.pages.len();
+        let live = self
+            .live
+            .as_ref()
+            .is_some_and(|live| live.0 == d.id && self.local.as_ref() != Some(live));
         let (open, rename, rename_menu, remove_menu) =
             (cx.entity(), cx.entity(), cx.entity(), cx.entity());
         let (id, rid, mid, xid) = (d.id.clone(), d.id.clone(), d.id.clone(), d.id.clone());
@@ -1990,18 +2036,23 @@ impl DocumentsPage {
             .role(Role::Button)
             .aria_label(d.name.clone())
             .aria_selected(active)
+            .when(live, |d| d.aria_description("Live"))
+            .tab_index(0)
             .gap_2()
             .px_1p5()
             .py_1()
             .mb_0p5()
-            .rounded(radius::sm())
-            .cursor_pointer()
+            .rounded(radius::base())
+            .border_1()
+            .border_color(gpui_kit::transparent_black())
+            .focus_visible(|s| s.border_color(k.focus_ring()))
             .when(active, |e| {
-                e.bg(k.row_fill(false)).text_color(k.row_text(false))
+                e.bg(k.row_selected()).text_color(k.text_primary)
             })
             .when(!active, |e| {
                 e.text_color(k.text(TextStep::T400))
                     .hover(|s| s.bg(k.ink(0.05)))
+                    .active(|s| s.bg(k.ink(0.1)))
             })
             .on_drag(drag, |item, _, _, cx| cx.new(|_| item.clone()))
             .on_click(move |e, window, cx| {
@@ -2034,7 +2085,9 @@ impl DocumentsPage {
                     PopupMenuItem::new("Delete")
                         .icon(Icon::new(KairoIcon::Trash2))
                         .disabled(busy)
-                        .on_click(move |_, _, cx| x.update(cx, |p, cx| p.remove(xid.clone(), cx))),
+                        .on_click(move |_, window, cx| {
+                            x.update(cx, |p, cx| p.ask_remove(xid.clone(), window, cx))
+                        }),
                 )
             })
             .child(icon)
@@ -2052,14 +2105,15 @@ impl DocumentsPage {
                     .child(
                         div()
                             .mt_0p5()
-                            .text_size(text::MICRO.size)
-                            .text_color(k.text(TextStep::T600))
+                            .text_size(text::LABEL.size)
+                            .text_color(k.text(TextStep::T500))
                             .child(format!(
                                 "{count} {}",
                                 if count == 1 { "slide" } else { "slides" }
                             )),
                     ),
             )
+            .when(live, |d| d.child(live_badge(cx)))
             .into_any_element()
     }
 
@@ -2078,7 +2132,6 @@ impl DocumentsPage {
             .body("Show a PowerPoint or PDF slide by slide.")
             .action(
                 Button::new(ids::IMPORT_EMPTY)
-                    .cursor_pointer()
                     .primary()
                     .small()
                     .icon(Icon::new(KairoIcon::Upload))
@@ -2155,21 +2208,16 @@ impl DocumentsPage {
         } else {
             "Slideshow".to_string()
         };
-        h_flex()
-            .flex_none()
-            .h(px(44.))
-            .px_3()
+        let header = div().flex_1().min_w_0().children(self.render_header(cx));
+        let controls = h_flex()
             .gap_3()
             .justify_between()
-            .border_b_1()
-            .border_color(k.surface_line)
             .child(
                 h_flex()
                     .relative()
                     .gap_0p5()
                     .child(
                         Button::new(ids::SLIDESHOW)
-                            .cursor_pointer()
                             .small()
                             .ghost()
                             .selected(self.playing)
@@ -2194,7 +2242,6 @@ impl DocumentsPage {
                     )
                     .child(
                         Button::new(ids::SLIDESHOW_SETTINGS)
-                            .cursor_pointer()
                             .small()
                             .ghost()
                             .icon(Icon::new(KairoIcon::SlidersHorizontal))
@@ -2234,18 +2281,30 @@ impl DocumentsPage {
                     )
                     .child(
                         Button::new(ids::REMOVE)
-                            .cursor_pointer()
                             .small()
                             .ghost()
                             .icon(Icon::new(KairoIcon::Trash2))
                             .accessibility_label("Remove imported document")
-                            .tooltip("Remove imported copy")
+                            .tooltip("Delete deck…")
                             .disabled(self.busy)
-                            .on_click(move |_, _, cx| {
-                                remove.update(cx, |p, cx| p.remove(id.clone(), cx))
+                            .on_click(move |_, window, cx| {
+                                remove.update(cx, |p, cx| p.ask_remove(id.clone(), window, cx))
                             }),
                     ),
-            )
+            );
+        let row = || h_flex().h(metrics::panel_header_height()).gap_3();
+        v_flex()
+            .flex_none()
+            .px_3p5()
+            .border_b_1()
+            .border_color(k.ink(0.085))
+            .map(|d| {
+                if f32::from(self.grid_bounds.get().size.width) >= ONE_ROW_TOOLBAR {
+                    d.child(row().child(header).child(controls))
+                } else {
+                    d.child(row().child(header)).child(controls.pb_2())
+                }
+            })
             .into_any_element()
     }
 
@@ -2257,7 +2316,6 @@ impl DocumentsPage {
             .map(|&s| {
                 let page = cx.entity();
                 Button::new(SharedString::from(ids::preset(s as u32)))
-                    .cursor_pointer()
                     .xsmall()
                     .ghost()
                     .selected(self.settings.slideshow_sec == s)
@@ -2316,7 +2374,7 @@ impl DocumentsPage {
                 )
                 .child(
                     Checkbox::new(ids::AUTO_START)
-                        .label("Start on first push")
+                        .label("Start when the first page goes live")
                         .checked(self.settings.slideshow_auto_start)
                         .on_click(move |v, _, cx| {
                             auto.update(cx, |p, cx| {
@@ -2326,9 +2384,9 @@ impl DocumentsPage {
                 )
                 .child(
                     div()
-                        .text_size(text::MICRO.size)
+                        .text_size(text::LABEL.size)
                         .text_color(k.text(TextStep::T500))
-                        .child("Pushing a page by hand or with a clicker restarts the timer."),
+                        .child("Changing the page yourself restarts the timer."),
                 ),
             "slideshow-menu-enter",
             cx,
@@ -2348,7 +2406,7 @@ impl DocumentsPage {
                 .py_2()
                 .text_size(text::XS.size)
                 .text_color(k.text(TextStep::T400))
-                .child("Push this slide to play its embedded video.")
+                .child("Show this slide to play its video.")
                 .into_any_element();
         };
         let rows: Vec<AnyElement> = p
@@ -2400,7 +2458,6 @@ impl DocumentsPage {
                             .gap_1()
                             .child(
                                 Button::new(SharedString::from(ids::video_toggle(i)))
-                                    .cursor_pointer()
                                     .xsmall()
                                     .ghost()
                                     .icon(Icon::new(if playing {
@@ -2421,7 +2478,6 @@ impl DocumentsPage {
                             )
                             .child(
                                 Button::new(SharedString::from(ids::video_restart(i)))
-                                    .cursor_pointer()
                                     .xsmall()
                                     .ghost()
                                     .icon(Icon::new(KairoIcon::RotateCcw))
@@ -2435,7 +2491,6 @@ impl DocumentsPage {
                             )
                             .child(
                                 Button::new(SharedString::from(ids::video_back(i)))
-                                    .cursor_pointer()
                                     .xsmall()
                                     .ghost()
                                     .icon(Icon::new(KairoIcon::SkipBack))
@@ -2450,7 +2505,6 @@ impl DocumentsPage {
                             )
                             .child(
                                 Button::new(SharedString::from(ids::video_forward(i)))
-                                    .cursor_pointer()
                                     .xsmall()
                                     .ghost()
                                     .icon(Icon::new(KairoIcon::SkipForward))
@@ -2538,6 +2592,21 @@ impl DocumentsPage {
             .as_ref()
             .filter(|(id, _)| *id == doc_id)
             .map(|(_, p)| *p);
+        let local = self
+            .local
+            .as_ref()
+            .filter(|(id, _)| *id == doc_id)
+            .map(|(_, p)| *p);
+        let not_sent = self
+            .not_sent
+            .as_ref()
+            .filter(|(id, _)| *id == doc_id && self.error.is_some())
+            .map(|(_, p)| *p);
+        let (pushing, next) = (self.pushing, self.next_page());
+        // The key shown is the one set for Next, which works anywhere on the page.
+        let next_key: Option<SharedString> = bindings_for(ShortcutCommand::Next, &self.shortcuts)
+            .first()
+            .map(|key| shortcut_label(key).into());
         let picked = self.page;
         let busy = self.busy;
         div()
@@ -2580,17 +2649,57 @@ impl DocumentsPage {
                                     ..((r + 1) * columns).min(pages.len()))
                                     .map(|i| {
                                         let page = cx.entity();
-                                        let is_live = live == Some(i);
-                                        // Like the Bible cards: the slide and a bar
-                                        // under it with its number, in one frame.
-                                        let frame = if is_live {
-                                            k.live
-                                        } else if picked == i {
-                                            k.white
+                                        // A preview with no screen connected is not live.
+                                        let is_live = live == Some(i) && local != Some(i);
+                                        let is_picked = picked == i;
+                                        let is_next = next == Some(i);
+                                        let state = if is_live {
+                                            "Live"
+                                        } else if pushing == Some(i) {
+                                            "Sending…"
+                                        } else if not_sent == Some(i) {
+                                            "Not sent"
+                                        } else if is_next {
+                                            "Next"
                                         } else {
-                                            k.ink(0.12)
+                                            ""
                                         };
-                                        let marked = is_live || picked == i;
+                                        // Inside the slide's edge and always there, so no
+                                        // state moves it.
+                                        let frame = div().absolute().inset_0().map(|d| {
+                                            if is_live {
+                                                d.border_2().border_color(k.live_edge)
+                                            } else if is_picked {
+                                                d.border_2().border_color(k.accent(Step::S500))
+                                            } else if is_next {
+                                                d.border_1().border_color(k.text(TextStep::T400))
+                                            } else {
+                                                d.border_1()
+                                                    .border_color(k.ink(0.12))
+                                                    .group_hover("slide-card", |s| {
+                                                        s.border_color(k.ink(0.3))
+                                                    })
+                                            }
+                                        });
+                                        let status = match state {
+                                            "Live" => Some(live_badge(cx).into_any_element()),
+                                            "Sending…" => Some(sending(cx).into_any_element()),
+                                            "Not sent" => {
+                                                Some(status::not_sent(cx).into_any_element())
+                                            }
+                                            "Next" => Some(
+                                                h_flex()
+                                                    .gap_1p5()
+                                                    .child(next_tag(cx))
+                                                    .children(
+                                                        next_key
+                                                            .clone()
+                                                            .map(|key| key_cap(key, cx)),
+                                                    )
+                                                    .into_any_element(),
+                                            ),
+                                            _ => None,
+                                        };
                                         v_flex()
                                             .id(SharedString::from(ids::slide(i)))
                                             .test_support()
@@ -2600,22 +2709,29 @@ impl DocumentsPage {
                                                 if is_pdf { "page" } else { "slide" },
                                                 i + 1
                                             ))
+                                            .aria_selected(is_picked)
+                                            .when(!state.is_empty(), |d| d.aria_description(state))
+                                            .group("slide-card")
                                             .w(px(column))
                                             .flex_none()
-                                            .overflow_hidden()
-                                            .border(px(if marked { 1. } else { 0.5 }))
-                                            .border_color(frame)
-                                            .bg(gpui_kit::black())
-                                            .when(!marked, |d| {
-                                                d.hover(|s| s.border_color(k.ink(0.3)))
+                                            .rounded_b(radius::sm())
+                                            .map(|d| {
+                                                if is_live {
+                                                    d.bg(k.live_tint())
+                                                } else if is_picked {
+                                                    d.bg(k.row_selected())
+                                                } else {
+                                                    d.active(|s| s.bg(k.ink(0.1)))
+                                                }
                                             })
                                             .when(!busy, |d| {
-                                                d.cursor_pointer().on_click(move |_, _, cx| {
+                                                d.on_click(move |_, _, cx| {
                                                     page.update(cx, |p, cx| p.push(i, cx))
                                                 })
                                             })
                                             .child(
                                                 div()
+                                                    .relative()
                                                     .w_full()
                                                     .h(px(thumb_h))
                                                     .overflow_hidden()
@@ -2624,52 +2740,30 @@ impl DocumentsPage {
                                                         img(std::path::PathBuf::from(&pages[i]))
                                                             .size_full()
                                                             .object_fit(ObjectFit::Contain),
-                                                    ),
+                                                    )
+                                                    .child(frame),
                                             )
                                             .child(
                                                 h_flex()
                                                     .h(px(model::CAPTION))
-                                                    .px_3()
-                                                    .gap_2()
-                                                    .bg(k.surface_secondary)
-                                                    .text_size(text::SM.size)
-                                                    .text_color(k.text(TextStep::T200))
-                                                    .child(
-                                                        h_flex()
-                                                            .flex_1()
-                                                            .min_w_0()
-                                                            .gap_1p5()
-                                                            .font_weight(FontWeight::MEDIUM)
-                                                            .text_color(if is_live {
-                                                                k.live
-                                                            } else {
-                                                                k.text(TextStep::T200)
-                                                            })
-                                                            .child(if is_pdf {
-                                                                "Page"
-                                                            } else {
-                                                                "Slide"
-                                                            })
-                                                            .when(has_video[i], |d| {
-                                                                d.child(
-                                                                    Icon::new(KairoIcon::Film)
-                                                                        .size_3p5()
-                                                                        .text_color(
-                                                                            k.text(TextStep::T500),
-                                                                        ),
-                                                                )
-                                                            }),
-                                                    )
-                                                    .child(
-                                                        div()
-                                                            .flex_none()
-                                                            .text_color(if is_live {
-                                                                k.live
-                                                            } else {
-                                                                k.text(TextStep::T500)
-                                                            })
-                                                            .child((i + 1).to_string()),
-                                                    ),
+                                                    .px_1()
+                                                    .gap_1p5()
+                                                    .text_size(text::LABEL.size)
+                                                    .text_color(k.text(TextStep::T300))
+                                                    .child(div().flex_none().child(format!(
+                                                        "{} {}",
+                                                        if is_pdf { "Page" } else { "Slide" },
+                                                        i + 1
+                                                    )))
+                                                    .when(has_video[i], |d| {
+                                                        d.child(
+                                                            Icon::new(KairoIcon::Film)
+                                                                .size_3()
+                                                                .text_color(k.text(TextStep::T500)),
+                                                        )
+                                                    })
+                                                    .child(div().flex_1())
+                                                    .children(status),
                                             )
                                             .into_any_element()
                                     })
@@ -2718,9 +2812,13 @@ impl DocumentsPage {
                 .gap_3()
                 .px_3()
                 .py_2()
-                .rounded(radius::md())
-                .cursor_pointer()
-                .when(chosen, |r| r.bg(k.white.opacity(0.08)))
+                .rounded(radius::base())
+                .tab_index(0)
+                .border_1()
+                .border_color(gpui_kit::transparent_black())
+                .focus_visible(|s| s.border_color(k.focus_ring()))
+                .active(|s| s.bg(k.ink(0.1)))
+                .when(chosen, |r| r.bg(k.row_selected()))
                 .when(!chosen, |r| r.hover(|s| s.bg(k.ink(0.05))))
                 .on_click(move |_, _, cx| {
                     page.update(cx, |p, cx| p.choose_import_library(id.clone(), cx))
@@ -2732,14 +2830,11 @@ impl DocumentsPage {
                         .rounded_full()
                         .border_1()
                         .border_color(if chosen {
-                            k.accent(kairo_ui_kit::tokens::Step::S500)
+                            k.control_accent
                         } else {
                             k.surface_border
                         })
-                        .when(chosen, |d| {
-                            d.border_4()
-                                .border_color(k.accent(kairo_ui_kit::tokens::Step::S500))
-                        }),
+                        .when(chosen, |d| d.border_4().border_color(k.control_accent)),
                 )
                 .child(
                     div()
@@ -2764,7 +2859,7 @@ impl DocumentsPage {
             v_flex()
                 .child(
                     div()
-                        .text_size(px(17.))
+                        .text_size(text::BASE.size)
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(k.text_primary)
                         .child("Add to a library"),
@@ -2772,7 +2867,7 @@ impl DocumentsPage {
                 .child(
                     div()
                         .mt_1()
-                        .text_size(px(12.))
+                        .text_size(text::LABEL.size)
                         .text_color(k.text(TextStep::T500))
                         .child("Imported. Choose the library it goes into."),
                 )
@@ -2793,11 +2888,9 @@ impl DocumentsPage {
                         .gap_2()
                         .child(
                             Button::new(ids::IMPORT_LIBRARY_GO)
-                                .cursor_pointer()
                                 .primary()
                                 .w_full()
                                 .with_size(gpui_kit::component::Size::Medium)
-                                .h(px(40.))
                                 .label("Done")
                                 .on_click(move |_, _, cx| {
                                     go.update(cx, |p, cx| p.confirm_import_library(cx))
@@ -2805,11 +2898,9 @@ impl DocumentsPage {
                         )
                         .child(
                             Button::new(ids::IMPORT_LIBRARY_CANCEL)
-                                .cursor_pointer()
                                 .secondary()
                                 .w_full()
                                 .with_size(gpui_kit::component::Size::Medium)
-                                .h(px(40.))
                                 .label("Skip")
                                 .on_click(move |_, _, cx| {
                                     cancel.update(cx, |p, cx| p.cancel_import_library(cx))
@@ -2827,7 +2918,7 @@ impl DocumentsPage {
         let failed = p.failed();
         let percent = p.percent();
         // `DocumentImportModal.tsx`: a file tile (cyan PDF, orange slides)
-        // with a status badge, the title, the file name, then progress or
+        // (marked when it failed), the title, the file name, then progress or
         // the reason, and full-width buttons.
         let (icon, tint) = match p.format {
             Some(DocumentFormat::Pdf) | None => (KairoIcon::FileText, k.hue(Hue::Cyan)),
@@ -2841,8 +2932,8 @@ impl DocumentsPage {
                 .role(Role::Alert)
                 .mt_4()
                 .text_center()
-                .text_size(px(13.))
-                .line_height(px(21.))
+                .text_size(text::XS.size)
+                .line_height(px(20.))
                 .text_color(k.text(TextStep::T400))
                 .child(p.error_line().unwrap_or_default())
                 .into_any_element()
@@ -2855,28 +2946,28 @@ impl DocumentsPage {
                         .id("documents-import-progress")
                         .role(Role::ProgressIndicator)
                         .aria_label("Import progress")
-                        .h(px(8.))
+                        .h(px(6.))
                         .w_full()
-                        .rounded_full()
+                        .rounded(radius::sm())
                         .bg(k.surface_tertiary)
                         .overflow_hidden()
                         .child(match percent {
                             Some(pc) => div()
                                 .h_full()
                                 .w(gpui_kit::relative(pc as f32 / 100.))
-                                .rounded_full()
+                                .rounded(radius::sm())
                                 .bg(k.control_accent),
                             None => div()
                                 .h_full()
                                 .w_full()
-                                .rounded_full()
+                                .rounded(radius::sm())
                                 .bg(k.control_accent.opacity(0.6)),
                         }),
                 )
                 .child(
                     h_flex()
                         .justify_between()
-                        .text_size(px(12.))
+                        .text_size(text::LABEL.size)
                         .text_color(k.text(TextStep::T500))
                         .child(
                             div()
@@ -2888,26 +2979,19 @@ impl DocumentsPage {
                 )
                 .into_any_element()
         };
-        let wide = |b: Button| {
-            b.w_full()
-                .with_size(gpui_kit::component::Size::Medium)
-                .h(px(40.))
-                .text_size(px(13.))
-        };
+        let wide = |b: Button| b.w_full().with_size(gpui_kit::component::Size::Medium);
         let buttons = if failed {
             v_flex()
                 .mt_6()
                 .gap_2()
                 .child(wide(
                     Button::new(ids::IMPORT_RETRY)
-                        .cursor_pointer()
                         .primary()
                         .label("Choose file again")
                         .on_click(move |_, _, cx| retry.update(cx, |p, cx| p.retry_import(cx))),
                 ))
                 .child(wide(
                     Button::new(ids::IMPORT_CLOSE)
-                        .cursor_pointer()
                         .secondary()
                         .label("Close")
                         .on_click(move |_, _, cx| close.update(cx, |p, cx| p.close_import(cx))),
@@ -2915,7 +2999,6 @@ impl DocumentsPage {
         } else {
             v_flex().mt_6().child(wide(
                 Button::new(ids::IMPORT_CANCEL)
-                    .cursor_pointer()
                     .secondary()
                     .label(if self.canceling {
                         "Canceling…"
@@ -2926,31 +3009,21 @@ impl DocumentsPage {
                     .on_click(move |_, _, cx| cancel.update(cx, |p, cx| p.cancel_import(cx))),
             ))
         };
-        let badge = div()
-            .absolute()
-            .bottom(px(-8.))
-            .right(px(-8.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .size(px(28.))
-            .rounded_full()
-            .border_4()
-            .border_color(k.surface_elevated)
-            .bg(if failed {
-                k.live
-            } else {
-                k.accent(kairo_ui_kit::tokens::Step::S500)
-            })
-            .text_color(k.on_accent)
-            .child(
-                Icon::new(if failed {
-                    KairoIcon::AlertCircle
-                } else {
-                    KairoIcon::Loader
-                })
-                .size(px(14.)),
-            );
+        // Only a failure is marked: the bar already says an import is running.
+        let badge = failed.then(|| {
+            div()
+                .absolute()
+                .bottom(px(-8.))
+                .right(px(-8.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(24.))
+                .rounded(radius::base())
+                .bg(k.surface_elevated)
+                .text_color(k.danger_text)
+                .child(Icon::new(KairoIcon::AlertCircle).size(px(16.)))
+        });
         Some(modal(
             ids::IMPORT_DIALOG,
             p.title(),
@@ -2972,16 +3045,16 @@ impl DocumentsPage {
                                 .rounded(radius::lg())
                                 .bg(k.surface_tertiary)
                                 .border_1()
-                                .border_color(k.white.opacity(0.1))
+                                .border_color(k.ink(0.1))
                                 .text_color(tint)
                                 .child(Icon::new(icon).size(px(28.))),
                         )
-                        .child(badge),
+                        .children(badge),
                 )
                 .child(
                     div()
                         .mt_5()
-                        .text_size(px(17.))
+                        .text_size(text::BASE.size)
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(k.text_primary)
                         .child(p.title()),
@@ -2991,7 +3064,7 @@ impl DocumentsPage {
                         .mt_1()
                         .max_w_full()
                         .truncate()
-                        .text_size(px(12.))
+                        .text_size(text::LABEL.size)
                         .text_color(k.text(TextStep::T500))
                         .child(p.name_line().to_owned()),
                 )
@@ -3044,13 +3117,13 @@ impl DocumentsPage {
                             .aria_label("Slide converter download")
                             .h(px(6.))
                             .w_full()
-                            .rounded_full()
+                            .rounded(radius::sm())
                             .overflow_hidden()
                             .bg(k.surface_tertiary)
                             .child(
                                 div()
                                     .h_full()
-                                    .rounded_full()
+                                    .rounded(radius::sm())
                                     .bg(k.control_accent)
                                     .when(installing, |d| d.w_full())
                                     .when(!installing, |d| {
@@ -3124,7 +3197,6 @@ impl DocumentsPage {
                         .when(!busy && view != ConverterView::Unsupported, |d| {
                             d.child(
                                 Button::new(ids::CONVERTER_DOWNLOAD)
-                                    .cursor_pointer()
                                     .primary()
                                     .w_full()
                                     .icon(Icon::new(KairoIcon::Download))
@@ -3140,7 +3212,6 @@ impl DocumentsPage {
                         })
                         .child(
                             Button::new(ids::CONVERTER_CANCEL)
-                                .cursor_pointer()
                                 .w_full()
                                 .label(if busy { "Stop download" } else { "Cancel" })
                                 .on_click(move |_, _, cx| {
@@ -3150,7 +3221,6 @@ impl DocumentsPage {
                         .when(can_simplify && !busy, |d| {
                             d.child(
                                 Button::new(ids::CONVERTER_SIMPLIFIED)
-                                    .cursor_pointer()
                                     .ghost()
                                     .w_full()
                                     .label("Import a simplified version instead")

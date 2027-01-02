@@ -26,14 +26,14 @@ use gpui_kit::component::color_picker::{ColorPicker, ColorPickerEvent, ColorPick
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::component::switch::Switch;
-use gpui_kit::component::{Disableable, Icon, Sizable, h_flex, v_flex};
+use gpui_kit::component::{Disableable, Icon, Selectable, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
     AnyElement, App, AppContext, Bounds, Context, CursorStyle, Entity, EventEmitter, FocusHandle,
     Focusable, FontWeight, Hsla, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
     MouseDownEvent, MouseMoveEvent, ObjectFit, ParentElement, Pixels, Render, Role, SharedString,
     StatefulInteractiveElement, Styled, StyledImage, Subscription, Task, Window, canvas, div, img,
-    point, px, relative, size,
+    point, px, relative, size, transparent_black,
 };
 use kairo_domain::js::{clamp, now_ms};
 use kairo_domain::program::{
@@ -47,10 +47,10 @@ use kairo_domain::prop_geometry::{
 };
 use kairo_domain::serde_util::Extra;
 use kairo_ui_kit::components::{
-    MovableDialog, MovableDialogEvent, NumberField, NumberFieldChanged, NumberModel, SegmentOption,
-    SegmentedControl, section_heading,
+    ConfirmRequest, MovableDialog, MovableDialogEvent, NumberField, NumberFieldChanged,
+    NumberModel, SegmentOption, SegmentedControl, confirm, section_heading, status,
 };
-use kairo_ui_kit::tokens::{TextStep, radius, text};
+use kairo_ui_kit::tokens::{TextStep, metrics, radius, text};
 use kairo_ui_kit::{KairoIcon, KairoThemeExt};
 
 use crate::booth::Booth;
@@ -709,6 +709,49 @@ impl PropsEditor {
         }
     }
 
+    /// Asks before deleting a prop or a timer, and says what it does to the screens.
+    fn ask_delete(
+        &mut self,
+        timer: bool,
+        id: String,
+        name: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let program = self.program(cx);
+        let detail = if timer {
+            let timers = &self.presentation(cx).timers;
+            if screen_timer_def(timers, program.screen_timer_id.as_deref()).id == id {
+                "The screens change to another timer. This can\u{2019}t be undone."
+            } else {
+                "This can\u{2019}t be undone."
+            }
+        } else if program.active_prop_ids.contains(&id) {
+            "It is live and comes off the screens. This can\u{2019}t be undone."
+        } else {
+            "This can\u{2019}t be undone."
+        };
+        let view = cx.entity().downgrade();
+        confirm(
+            ConfirmRequest::new(format!("Delete \u{201c}{name}\u{201d}?"), "Delete")
+                .detail(detail)
+                .destructive(),
+            window,
+            cx,
+            move |delete, _, cx| {
+                if delete {
+                    let _ = view.update(cx, |t, cx| {
+                        if timer {
+                            t.remove_timer(&id, cx)
+                        } else {
+                            t.remove_prop(&id, cx)
+                        }
+                    });
+                }
+            },
+        );
+    }
+
     pub fn add_timer(&mut self, cx: &mut Context<Self>) {
         let mut next = self.presentation(cx).clone();
         if next.timers.len() >= MAX_PROGRAM_TIMERS {
@@ -1339,34 +1382,51 @@ impl PropsEditor {
             .id
             .clone();
         let prop_view = self.view_for(None, cx);
-        let row = |id: SharedString, selected: bool| {
+        let row = |id: SharedString, selected: bool, live: bool| {
             h_flex()
                 .id(id)
                 .test_support()
                 .role(Role::Button)
+                .aria_selected(selected)
+                .tab_index(0)
                 .w_full()
-                .gap_2p5()
-                .px_2()
-                .py_1p5()
-                .rounded(radius::lg())
-                .cursor_pointer()
-                // Keys here edit the object on the stage, never this list.
-                .when(selected, |d| {
-                    d.bg(k.row_fill(false)).text_color(k.row_text(false))
+                .gap_2()
+                .px_1p5()
+                .py_1()
+                .rounded(radius::sm())
+                .border_2()
+                .border_color(if live {
+                    k.live_edge
+                } else {
+                    transparent_black()
                 })
-                .when(!selected, |d| d.hover(|s| s.bg(k.surface_tertiary)))
+                .focus_visible(move |s| s.border_color(k.focus_ring()))
+                .when(live, |d| d.bg(k.live_tint()))
+                // Keys here edit the object on the stage, never this list.
+                .when(selected, |d| d.bg(k.row_selected()))
+                .when(!selected, |d| {
+                    d.hover(move |s| s.bg(k.ink(0.05)))
+                        .active(move |s| s.bg(k.ink(0.10)))
+                })
         };
         let props = p.props.iter().map(|prop| {
             let selected =
                 self.selected_timer.is_none() && current.as_deref() == Some(prop.id.as_str());
             let on = program.active_prop_ids.contains(&prop.id);
-            let (pick, del, id, del_id) =
-                (this.clone(), this.clone(), prop.id.clone(), prop.id.clone());
+            let (pick, del, id, del_id, del_name) = (
+                this.clone(),
+                this.clone(),
+                prop.id.clone(),
+                prop.id.clone(),
+                prop.name.clone(),
+            );
             div()
                 .relative()
                 .group("prop-row")
                 .child(
-                    row(SharedString::from(ids::prop(&prop.id)), selected)
+                    row(SharedString::from(ids::prop(&prop.id)), selected, on)
+                        // The delete button sits here.
+                        .pr(px(30.))
                         .aria_label(prop.name.clone())
                         .on_click(move |_, _, cx| {
                             let id = id.clone();
@@ -1378,41 +1438,39 @@ impl PropsEditor {
                                 .flex_1()
                                 .min_w_0()
                                 .truncate()
-                                .text_size(text::SM.size)
-                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_size(text::XS.size)
+                                .font_weight(FontWeight::MEDIUM)
                                 .child(prop.name.clone()),
                         )
                         .when(on, |d| {
                             d.child(
-                                div()
+                                status::live_badge(cx)
                                     .id(SharedString::from(format!("props-prop-on-{}", prop.id)))
-                                    .flex_none()
-                                    .size_1p5()
-                                    .rounded_full()
-                                    .bg(k.live)
                                     .role(Role::Status)
-                                    .aria_label("On screen"),
+                                    .aria_label("Live"),
                             )
                         }),
                 )
                 .child(
                     div()
                         .absolute()
-                        .right_1p5()
-                        .top_1p5()
-                        .invisible()
-                        .group_hover("prop-row", |s| s.visible())
+                        .right_1()
+                        .top_0()
+                        .bottom_0()
+                        .flex()
+                        .items_center()
                         .child(
                             Button::new(SharedString::from(ids::delete_prop(&prop.id)))
-                                .cursor_pointer()
                                 .xsmall()
                                 .ghost()
                                 .icon(Icon::new(KairoIcon::Trash2))
                                 .accessibility_label(format!("Delete {}", prop.name))
-                                .tooltip("Delete prop")
-                                .on_click(move |_, _, cx| {
-                                    let id = del_id.clone();
-                                    del.update(cx, |t, cx| t.remove_prop(&id, cx))
+                                .tooltip("Delete prop\u{2026}")
+                                .on_click(move |_, window, cx| {
+                                    let (id, name) = (del_id.clone(), del_name.clone());
+                                    del.update(cx, |t, cx| {
+                                        t.ask_delete(false, id, name, window, cx)
+                                    })
                                 }),
                         ),
                 )
@@ -1429,7 +1487,7 @@ impl PropsEditor {
                 extra: Extra::new(),
             };
             let (pick, id) = (this.clone(), t.id.clone());
-            row(SharedString::from(ids::timer(&t.id)), selected)
+            row(SharedString::from(ids::timer(&t.id)), selected, false)
                 .aria_label(t.name.clone())
                 .on_click(move |_, _, cx| {
                     let id = id.clone();
@@ -1441,8 +1499,8 @@ impl PropsEditor {
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .text_size(text::SM.size)
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_size(text::XS.size)
+                        .font_weight(FontWeight::MEDIUM)
                         .child(t.name.clone()),
                 )
                 .when(screens, |d| {
@@ -1450,11 +1508,11 @@ impl PropsEditor {
                         div()
                             .id(SharedString::from(format!("props-timer-on-{}", t.id)))
                             .flex_none()
-                            .size_1p5()
-                            .rounded_full()
-                            .bg(k.accent[4])
+                            .text_size(text::LABEL.size)
+                            .text_color(k.text(TextStep::T400))
                             .role(Role::Status)
-                            .aria_label("On screens"),
+                            .aria_label("Screen timer")
+                            .child("In use"),
                     )
                 })
         });
@@ -1466,14 +1524,13 @@ impl PropsEditor {
                       on: Entity<Self>,
                       timer: bool| {
             h_flex()
-                .h_10()
+                .h(metrics::panel_header_height())
                 .flex_none()
                 .gap_2()
                 .px_3()
                 .child(section_heading(title, cx).flex_1())
                 .child(
                     Button::new(id)
-                        .cursor_pointer()
                         .ghost()
                         .small()
                         .icon(Icon::new(KairoIcon::Plus))
@@ -1493,7 +1550,7 @@ impl PropsEditor {
         };
         v_flex()
             .flex_none()
-            .w(px(220.))
+            .w(px(240.))
             .h_full()
             .min_h_0()
             .bg(k.surface_secondary)
@@ -1553,22 +1610,17 @@ impl PropsEditor {
         let full = design
             .as_ref()
             .is_none_or(|d| d.objects.len() >= MAX_PROP_OBJECTS);
-        let tools = h_flex()
-            .p_0p5()
-            .rounded(radius::lg())
-            .bg(k.surface_secondary)
-            .children(Tool::ALL.into_iter().map(|tool| {
-                let this = this.clone();
-                Button::new(SharedString::from(ids::tool(tool.key())))
-                    .cursor_pointer()
-                    .ghost()
-                    .small()
-                    .icon(Icon::new(tool.icon()))
-                    .label(tool.label())
-                    .tooltip(format!("Add {}", tool.label().to_lowercase()))
-                    .disabled(full)
-                    .on_click(move |_, _, cx| this.update(cx, |t, cx| t.add_object(tool, cx)))
-            }));
+        let tools = h_flex().gap_1().children(Tool::ALL.into_iter().map(|tool| {
+            let this = this.clone();
+            Button::new(SharedString::from(ids::tool(tool.key())))
+                .ghost()
+                .small()
+                .icon(Icon::new(tool.icon()))
+                .label(tool.label())
+                .tooltip(format!("Add {}", tool.label().to_lowercase()))
+                .disabled(full)
+                .on_click(move |_, _, cx| this.update(cx, |t, cx| t.add_object(tool, cx)))
+        }));
         let body: AnyElement = match &design {
             None => {
                 let this = this.clone();
@@ -1576,7 +1628,7 @@ impl PropsEditor {
                     .icon(KairoIcon::Layers)
                     .body("A prop sits over the slides: a logo in the corner, a welcome banner, a giving card. Build one here, then show it from Props in the live panel.")
                     .action(
-                        Button::new(ids::EMPTY_NEW).cursor_pointer()
+                        Button::new(ids::EMPTY_NEW)
                             .primary()
                             .small()
                             .icon(Icon::new(KairoIcon::Plus))
@@ -1595,10 +1647,11 @@ impl PropsEditor {
             .child(
                 h_flex()
                     .flex_none()
+                    .h(metrics::panel_header_height())
                     .justify_center()
                     .px_4()
-                    .pt_3()
-                    .pb_2()
+                    .border_b_1()
+                    .border_color(k.ink(0.085))
                     .child(tools),
             )
             .child(div().flex_1().min_h_0().relative().child(body))
@@ -1651,7 +1704,7 @@ impl PropsEditor {
                 .w(px(ow))
                 .h(px(oh))
                 .cursor(CursorStyle::OpenHand)
-                .when(is_selected, |d| d.border_2().border_color(k.accent[5]))
+                .when(is_selected, |d| d.border_2().border_color(k.control_accent))
                 .when(!is_selected, |d| {
                     d.hover(|s| s.border_1().border_color(k.ink(0.5)))
                 })
@@ -1700,7 +1753,7 @@ impl PropsEditor {
                             .rounded(px(2.))
                             .bg(k.white)
                             .border_1()
-                            .border_color(k.accent[5])
+                            .border_color(k.control_accent)
                             .cursor(cursor)
                             .when(left, |d| d.left(px(-6.)))
                             .when(!left, |d| d.right(px(-6.)))
@@ -1827,7 +1880,7 @@ impl PropsEditor {
                     .min_h_0()
                     .overflow_y_scroll()
                     .px_3p5()
-                    .py_4()
+                    .py_2()
                     .child(body),
             )
             .when(design.is_some(), |d| {
@@ -1839,7 +1892,6 @@ impl PropsEditor {
                         .border_color(k.surface_line)
                         .child(
                             Button::new(ids::SAVE)
-                                .cursor_pointer()
                                 .primary()
                                 .small()
                                 .w_full()
@@ -1891,12 +1943,17 @@ impl PropsEditor {
                     .test_support()
                     .role(Role::Button)
                     .aria_label(format!("{} {}", kind_label(o), object_summary(o)))
+                    .tab_index(0)
                     .gap_2()
-                    .px_3()
-                    .py_2()
+                    .px_1p5()
+                    .h(px(28.))
+                    .rounded(radius::sm())
+                    .border_1()
+                    .border_color(transparent_black())
+                    .focus_visible(move |s| s.border_color(k.focus_ring()))
                     .text_size(text::XS.size)
-                    .cursor_pointer()
-                    .hover(|s| s.bg(k.surface_tertiary))
+                    .hover(move |s| s.bg(k.ink(0.05)))
+                    .active(move |s| s.bg(k.ink(0.10)))
                     .on_click(move |_, _, cx| {
                         let id = id.clone();
                         pick.update(cx, |t, cx| t.select_object(Some(id), cx))
@@ -1913,20 +1970,28 @@ impl PropsEditor {
             })
             .collect();
         let remove = {
-            let (this, id) = (this.clone(), d.id.clone());
+            let (this, id, name) = (this.clone(), d.id.clone(), d.name.clone());
+            let last = timer && self.presentation(cx).timers.len() <= 1;
             Button::new(ids::REMOVE)
-                .cursor_pointer()
                 .ghost()
+                .text_color(k.danger_text)
+                .disabled(last)
+                .when(last, |b| b.tooltip("Kairo keeps at least one timer"))
                 .small()
                 .w_full()
                 .icon(Icon::new(KairoIcon::Trash2))
-                .label(if timer { "Delete timer" } else { "Delete prop" })
-                .on_click(move |_, _, cx| {
-                    let id = id.clone();
-                    this.update(cx, |t, cx| match id.strip_prefix("timer:") {
-                        Some(tid) => t.remove_timer(tid, cx),
-                        None => t.remove_prop(&id, cx),
-                    })
+                .label(if timer {
+                    "Delete timer\u{2026}"
+                } else {
+                    "Delete prop\u{2026}"
+                })
+                .on_click(move |_, window, cx| {
+                    let name = name.clone();
+                    let (timer, id) = match id.strip_prefix("timer:") {
+                        Some(tid) => (true, tid.to_owned()),
+                        None => (false, id.clone()),
+                    };
+                    this.update(cx, |t, cx| t.ask_delete(timer, id, name, window, cx))
                 })
         };
         let switch = {
@@ -1942,15 +2007,11 @@ impl PropsEditor {
                 })
         };
         v_flex()
-            .gap_4()
             .when(timer, |d| {
                 d.child(
                     div()
                         .id(ids::NOTE)
                         .test_support()
-                        .rounded(radius::md())
-                        .bg(k.surface)
-                        .px_2p5()
                         .py_2()
                         .text_size(text::LABEL.size)
                         .text_color(k.text(TextStep::T400))
@@ -1969,8 +2030,6 @@ impl PropsEditor {
                 "Objects",
                 if objects.is_empty() {
                     vec![div()
-                        .px_3()
-                        .py_3()
                         .text_size(text::XS.size)
                         .text_color(k.text(TextStep::T500))
                         .child("Nothing yet. Add text, a shape or an image.")
@@ -1982,10 +2041,10 @@ impl PropsEditor {
             ))
             .child(
                 div()
-                    .px_1()
+                    .py_2()
                     .text_size(text::LABEL.size)
-                    .text_color(k.text(TextStep::T500))
-                    .child("Objects stack in this order, top of the list in front. Drag on the stage to place them; drag a corner to size them."),
+                    .text_color(k.text(TextStep::T400))
+                    .child("The top of the list is in front."),
             )
             .child(remove)
             .into_any_element()
@@ -2008,10 +2067,10 @@ impl PropsEditor {
             .unwrap_or(0);
         let count = d.objects.len();
         let is_timer = matches!(o, PropObject::Timer { .. });
-        let mut col = v_flex().gap_4().child(
+        let mut col = v_flex().child(
             h_flex()
+                .h(px(30.))
                 .justify_between()
-                .px_1()
                 .child(
                     div()
                         .text_size(text::SM.size)
@@ -2021,9 +2080,9 @@ impl PropsEditor {
                 .child({
                     let (this, id) = (this.clone(), f.id.clone());
                     Button::new(ids::DELETE_OBJECT)
-                        .cursor_pointer()
                         .ghost()
                         .xsmall()
+                        .text_color(k.danger_text)
                         .icon(Icon::new(KairoIcon::Trash2))
                         .label("Delete")
                         .disabled(is_timer)
@@ -2041,9 +2100,7 @@ impl PropsEditor {
 
         let align_group = |key: &'static str, current: PropAlign, this: Entity<Self>| {
             h_flex()
-                .p_0p5()
-                .rounded(radius::md())
-                .bg(k.surface_tertiary)
+                .gap_0p5()
                 .children(
                     [
                         (PropAlign::Left, "left", KairoIcon::AlignLeft),
@@ -2055,11 +2112,10 @@ impl PropsEditor {
                         let this = this.clone();
                         let on = current == a;
                         Button::new(SharedString::from(ids::align(&format!("{key}-{name}"))))
-                            .cursor_pointer()
                             .xsmall()
                             .icon(Icon::new(icon))
-                            .when(on, |b| b.primary())
-                            .when(!on, |b| b.ghost())
+                            .ghost()
+                            .selected(on)
                             .toggled(on)
                             .accessibility_label(format!("Align {name}"))
                             .tooltip(format!("Align {name}"))
@@ -2147,13 +2203,12 @@ impl PropsEditor {
                     cx,
                 );
                 col = col.child(group(
-                    "Text",
+                    "",
                     vec![
                         div()
                             .id(ids::TEXT)
                             .test_support()
-                            .px_3()
-                            .py_2p5()
+                            .pb_1()
                             .child(Textarea::new(&self.text).h(px(64.)).aria_label("Text"))
                             .into_any_element(),
                         row("Size", div().w(px(96.)).child(size).into_any_element(), cx),
@@ -2215,14 +2270,23 @@ impl PropsEditor {
                     window,
                     cx,
                 );
-                col = col.child(group("Timer", vec![
-                    div().px_3().py_2p5().text_size(text::LABEL.size).text_color(k.text(TextStep::T500)).child("Shows the timer that is on screens. Place and size it like any other prop object.").into_any_element(),
-                    row("Size", div().w(px(96.)).child(size).into_any_element(), cx),
-                    row("Colour", colour, cx),
-                    row("Time-up", overrun, cx),
-                    row("Bold", bold_switch(*bold, this.clone()), cx),
-                    row("Text align", align_group("timer", *align, this.clone()), cx),
-                ], cx));
+                col = col.child(group(
+                    "",
+                    vec![
+                        div()
+                            .pb_1()
+                            .text_size(text::LABEL.size)
+                            .text_color(k.text(TextStep::T400))
+                            .child("Shows the timer that is on screens.")
+                            .into_any_element(),
+                        row("Size", div().w(px(96.)).child(size).into_any_element(), cx),
+                        row("Colour", colour, cx),
+                        row("Time-up", overrun, cx),
+                        row("Bold", bold_switch(*bold, this.clone()), cx),
+                        row("Text align", align_group("timer", *align, this.clone()), cx),
+                    ],
+                    cx,
+                ));
             }
             PropObject::Shape {
                 shape,
@@ -2292,7 +2356,7 @@ impl PropsEditor {
                     );
                     rows.push(row("Corners", r, cx));
                 }
-                col = col.child(group("Shape", rows, cx));
+                col = col.child(group("", rows, cx));
             }
             PropObject::Image {
                 media_path, fit, ..
@@ -2300,7 +2364,6 @@ impl PropsEditor {
                 let change = {
                     let this = this.clone();
                     Button::new(ids::CHANGE_IMAGE)
-                        .cursor_pointer()
                         .xsmall()
                         .label("Change")
                         .on_click(move |_, _, cx| this.update(cx, |t, cx| t.change_image(cx)))
@@ -2334,7 +2397,7 @@ impl PropsEditor {
                         .into_any_element()
                 };
                 col = col.child(group(
-                    "Image",
+                    "",
                     vec![
                         row(
                             "File",
@@ -2364,9 +2427,7 @@ impl PropsEditor {
                              current: f64,
                              this: Entity<Self>| {
             h_flex()
-                .p_0p5()
-                .rounded(radius::md())
-                .bg(k.surface_tertiary)
+                .gap_0p5()
                 .children(
                     items
                         .into_iter()
@@ -2374,11 +2435,10 @@ impl PropsEditor {
                             let this = this.clone();
                             let on = (current - value).abs() < 0.005;
                             Button::new(SharedString::from(ids::slide(key)))
-                                .cursor_pointer()
                                 .xsmall()
                                 .icon(Icon::new(icon))
-                                .when(on, |b| b.primary())
-                                .when(!on, |b| b.ghost())
+                                .ghost()
+                                .selected(on)
                                 .toggled(on)
                                 .accessibility_label(format!(
                                     "Align {} on the slide",
@@ -2523,7 +2583,6 @@ impl PropsEditor {
                 .gap_1p5()
                 .child(
                     Button::new(ids::FORWARD)
-                        .cursor_pointer()
                         .xsmall()
                         .icon(Icon::new(KairoIcon::ArrowUp))
                         .label("Forward")
@@ -2534,7 +2593,6 @@ impl PropsEditor {
                 )
                 .child(
                     Button::new(ids::BACK)
-                        .cursor_pointer()
                         .xsmall()
                         .icon(Icon::new(KairoIcon::ArrowDown))
                         .label("Back")
@@ -2569,7 +2627,7 @@ impl PropsEditor {
                 row(
                     "Opacity",
                     h_flex()
-                        .gap_1()
+                        .gap_3()
                         .child(opacity)
                         .child(
                             div()
@@ -2592,11 +2650,9 @@ impl PropsEditor {
 
 fn row(label: &str, control: AnyElement, cx: &App) -> AnyElement {
     h_flex()
-        .min_h_9()
+        .min_h(px(32.))
         .justify_between()
         .gap_3()
-        .px_3()
-        .py_1p5()
         .text_size(text::XS.size)
         .text_color(cx.kairo().text(TextStep::T300))
         .child(div().flex_none().child(label.to_owned()))
@@ -2604,24 +2660,20 @@ fn row(label: &str, control: AnyElement, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
+/// Rows over a hairline. An empty `title` is a group the line above it names.
 fn group(title: &str, rows: Vec<AnyElement>, cx: &App) -> AnyElement {
-    let k = *cx.kairo();
     v_flex()
-        .gap_1p5()
-        .child(
-            div()
-                .px_1()
-                .text_size(text::XS.size)
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(title.to_owned()),
-        )
-        .child(
-            v_flex()
-                .overflow_hidden()
-                .rounded(radius::lg())
-                .bg(k.surface)
-                .children(rows),
-        )
+        .pb_2()
+        .border_b_1()
+        .border_color(cx.kairo().ink(0.085))
+        .when(!title.is_empty(), |d| {
+            d.child(
+                h_flex()
+                    .h(px(30.))
+                    .child(section_heading(title.to_owned(), cx)),
+            )
+        })
+        .children(rows)
         .into_any_element()
 }
 
