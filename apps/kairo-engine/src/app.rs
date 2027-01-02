@@ -1891,6 +1891,8 @@ impl ApplicationHandler<Message> for Engine {
                     tracing::info!("client {id} connected; grace cancelled");
                 }
                 self.send_event(Event::Displays(self.displays.clone()));
+                // The app holds recording to be unavailable until it hears.
+                self.send_capture();
                 for surface in &self.surfaces {
                     if let Some(status) = surface.status.clone() {
                         self.send_event(Event::SurfaceStatus {

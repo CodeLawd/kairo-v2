@@ -32,6 +32,7 @@ async fn engine_client_follows_program_surface_rules() {
     options.grace = Duration::from_secs(2);
     options.heartbeat_timeout = common::STALL;
     let engine = EngineHandle::spawn(options);
+    let mut events = engine.subscribe();
     let mut status = engine.watch_status();
     loop {
         match status.borrow_and_update().clone() {
@@ -51,6 +52,20 @@ async fn engine_client_follows_program_surface_rules() {
             .expect("engine start")
             .unwrap();
     }
+    // Recording's state arrives unasked, or Start stays off for good.
+    let capture = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if let Ok(EngineEvent::Engine(Event::Capture(value))) = events.recv().await {
+                break value
+                    .decode::<kairo_domain::capture::CaptureStatus>()
+                    .unwrap();
+            }
+        }
+    })
+    .await
+    .expect("capture status on connect");
+    assert_eq!(capture.available, cfg!(target_os = "macos"));
+    assert!(!capture.recording);
     let surfaces = EngineSurfaces::new(engine.clone());
     let mut screen = make_overlay_output("screen", OverlayOutputKind::Screen);
     screen.enabled = true;
